@@ -1,7 +1,6 @@
 // Liczy metryki aranzacji dla listy plikow MIDI (sciezki UTF-8, po jednej w wierszu; po tabulatorze
 // opcjonalnie numer kanalu melodii).
 //   evaluate <lista> [--router perceptual|oldest|converter] [--params plik] [--seconds N] [--csv plik]
-//                    [--lookahead takty]  podglad akordu, 0 = bez
 //   evaluate <lista> --serve            wektory parametrow ze stdin, sredni wynik na stdout (strojenie)
 //   evaluate <lista> --dump plik.bin    cechy kanalow do nauki rozpoznawania melodii
 #include "common/BaselineRouters.h"
@@ -38,7 +37,7 @@ struct Result {
     std::vector<float> features;
 };
 
-template <class Router> static Result run(const Song& song, const RouterParams& params, double limit, bool dump, int lookahead) {
+template <class Router> static Result run(const Song& song, const RouterParams& params, double limit, bool dump) {
     auto arranger = std::make_unique<BasicArranger<Router>>();
     arranger->router.params = params;
     Metrics metrics;
@@ -54,8 +53,8 @@ template <class Router> static Result run(const Song& song, const RouterParams& 
     int noiseId = 0, sampleId = 0;
     for (long tick = 0; tick * static_cast<double>(Arranger::DT) < end; tick++) {
         const double now = tick * static_cast<double>(Arranger::DT);
-        const double horizon = now + lookahead * static_cast<double>(Arranger::DT);
-        for (; lookahead > 0 && announced < events.size() && events[announced].seconds <= horizon; announced++) {
+        const double horizon = now + Arranger::LOOKAHEAD_TICKS * static_cast<double>(Arranger::DT);
+        for (; announced < events.size() && events[announced].seconds <= horizon; announced++) {
             const MidiFileEvent& e = events[announced];
             e.status == 0xF0 ? arranger->announce(e.sysex) : arranger->announce(e.status, e.d1, e.d2, std::ceil(e.seconds / Arranger::DT) * Arranger::DT);
         }
@@ -126,7 +125,6 @@ int wmain(int argc, wchar_t** argv) try {
     std::wstring router = L"perceptual", csv, dump, paramFile;
     double seconds = 1e9;
     bool serve = false;
-    int lookahead = Arranger::LOOKAHEAD_TICKS;
     for (int i = 2; i < argc; i++) {
         const std::wstring a = argv[i];
         if (a == L"--serve") serve = true;
@@ -135,7 +133,6 @@ int wmain(int argc, wchar_t** argv) try {
         else if (a == L"--csv") csv = argv[++i];
         else if (a == L"--dump") dump = argv[++i];
         else if (a == L"--params") paramFile = argv[++i];
-        else if (a == L"--lookahead") lookahead = std::stoi(argv[++i]);
         else if (a == L"--seconds") seconds = std::stod(argv[++i]);
         else throw std::runtime_error("nieznana opcja");
     }
@@ -161,9 +158,9 @@ int wmain(int argc, wchar_t** argv) try {
     const auto evaluateAll = [&](const RouterParams& p) {
         std::vector<Result> r(songs.size());
         parallel(songs.size(), [&](size_t i) {
-            r[i] = router == L"oldest"      ? run<baseline::StealOldest>(songs[i], p, seconds, false, lookahead)
-                   : router == L"converter" ? run<baseline::ConverterRules>(songs[i], p, seconds, false, lookahead)
-                                            : run<NoteRouter>(songs[i], p, seconds, !dump.empty(), lookahead);
+            r[i] = router == L"oldest"      ? run<baseline::StealOldest>(songs[i], p, seconds, false)
+                   : router == L"converter" ? run<baseline::ConverterRules>(songs[i], p, seconds, false)
+                                            : run<NoteRouter>(songs[i], p, seconds, !dump.empty());
         });
         return r;
     };

@@ -18,7 +18,7 @@ struct Base {
 
 // Typowy syntezator: wolny glos, potem wybrzmiewajacy, potem najstarszy.
 struct StealOldest : Base {
-    void route(std::vector<Note>& notes, const std::vector<Note>&, const ChannelAnalyzer&, double) {
+    void route(std::vector<Note>& notes, const Preview&, const ChannelAnalyzer&, double) {
         std::array<Note*, MELODIC_VOICES> held{};
         for (Note& n : notes)
             if (n.voice >= 0) held[static_cast<size_t>(n.voice)] = &n;
@@ -42,7 +42,7 @@ struct StealOldest : Base {
 // Zasady PlayScore z konwertera bez wiedzy o przyszlosci i bez ChannelAssigner:
 // partia gra tylko na kanale swojej fali, wygrywa wyzszy i glosniejszy dzwiek.
 struct ConverterRules : Base {
-    void route(std::vector<Note>& notes, const std::vector<Note>&, const ChannelAnalyzer&, double now) {
+    void route(std::vector<Note>& notes, const Preview&, const ChannelAnalyzer&, double now) {
         std::array<Note*, MELODIC_VOICES> held{};
         for (Note& n : notes)
             if (n.voice >= 0) held[static_cast<size_t>(n.voice)] = &n;

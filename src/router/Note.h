@@ -2,6 +2,7 @@
 #include "../music/Program.h"
 #include <array>
 #include <cmath>
+#include <vector>
 
 // Grajaca nuta MIDI. Istnieje takze wtedy, gdy zaden kanal NES jej nie gra, bo nadal
 // swiadczy o roli swojej partii.
@@ -13,11 +14,12 @@ struct Note {
     const Program* program = nullptr;
     double start = 0.0;
     double releaseTime = -1.0;
+    double endsAt = 1e9;   // z podgladu: kiedy zostanie puszczona; 1e9 = jeszcze nie wiadomo
     bool keyDown = true;   // klawisz wcisniety
     bool sounding = true;  // klawisz albo pedal
     bool decided = false;  // router juz raz o niej rozstrzygnal
     int voice = -1;
-    bool ending = false;   // z podgladu wiadomo, ze zaraz zostanie puszczona
+    bool ending = false;   // skonczy sie, zanim wybrzmi caly nadchodzacy akord
 
     // Aktualizowane co takt silnika
     float pitch = 0.0f;    // klawisz z pitch bendem i strojeniem
@@ -26,6 +28,13 @@ struct Note {
     float amplitude = 0.0f; // docelowa glosnosc na kanale NES, 0..1
 
     float age(double now) const { return static_cast<float>(now - start); }
+};
+
+// Co router wie o najblizszej przyszlosci.
+struct Preview {
+    std::vector<Note> chord; // wejda w ciagu kilkunastu ms: reszta tego samego akordu
+    std::vector<Note> later; // wejda pozniej, ale przed `horizon`
+    double horizon = 0.0;
 };
 
 namespace loudness {

@@ -34,14 +34,16 @@ struct DrumHit {
 // dziala w pluginie i w narzedziach strojacych, ktore odtwarzaja korpus bez syntezy.
 // Nuty akordu rzadko przychodza w tej samej chwili, wiec kazde zdarzenie jest najpierw zapowiadane
 // (announce), a LOOKAHEAD_TICKS pozniej wykonywane (midiMessage). Dzieki temu juz pierwsza nuta akordu
-// jest oceniana na tle calego akordu. Opoznienie jest stale, wiec rytm sie nie zmienia.
+// jest oceniana na tle calego akordu, a router wie, co zaraz wejdzie i ktore nuty sa krotkie.
+// Opoznienie jest stale, wiec rytm sie nie zmienia.
 // 240 Hz zamiast 60: przydzial jest rownie dobry, a atak spoznia sie najwyzej o 4 ms, nie o 17.
 // ============================================================================
 template <class Router> class BasicArranger {
 public:
     static constexpr int TICK_RATE = 240;
     static constexpr float DT = 1.0f / TICK_RATE;
-    static constexpr int LOOKAHEAD_TICKS = 5; // 21 ms: tyle rozjezdzaja sie akordy, dalej sa juz osobne szybkie nuty
+    static constexpr int LOOKAHEAD_TICKS = 48; // 200 ms: dluzszy podglad prawie nic juz nie poprawia
+    static constexpr double CHORD = 5.0 / TICK_RATE; // 21 ms: tyle rozjezdzaja sie akordy, dalej sa juz osobne szybkie nuty
 
     Router router;
     ChannelAnalyzer analyzer;
@@ -53,6 +55,7 @@ public:
         midi.reset();
         ahead.reset();
         upcoming.clear();
+        announced.clear();
         upcomingDrums.clear();
         analyzer.reset();
         router.reset();
@@ -73,22 +76,45 @@ public:
         d1 &= 0x7F;
         d2 &= 0x7F;
         switch (status & 0xF0) {
-        case 0x80: announceOff(ch, d1); break;
+        case 0x80: announceOff(ch, d1, start); break;
         case 0x90:
             if (!d2)
-                announceOff(ch, d1);
+                announceOff(ch, d1, start);
             else if (const auto sound = drumFor(c, d1))
                 upcomingDrums.push_back({sound->usesSample(), ch, d1, start, drumValue(*sound, midiGain(d2, c, ahead.masterVolume))});
-            else if (const Program& program = PROGRAM_TABLE[c.program]; isMelodic(program))
-                upcoming.push_back({.channel = ch, .key = d1, .velocity = d2, .program = &program, .start = start});
+            else if (const Program& program = PROGRAM_TABLE[c.program]; !c.drums && isMelodic(program)) {
+                Note n{.channel = ch, .key = d1, .velocity = d2, .program = &program, .start = start};
+                n.pitch = static_cast<float>(d1) + c.pitchOffset();
+                n.level = levelOf(n, c, ahead.masterVolume);
+                upcoming.push_back(n);
+                std::erase_if(announced, [&](const Note& o) { return o.channel == ch && o.key == d1; });
+                announced.push_back(n);
+                analyzer.noteOn(n, announced);
+            }
             break;
-        case 0xB0: ahead.controlChange(ch, d1, d2); break;
-        case 0xC0: ahead.setProgram(ch, d1); break;
-        case 0xE0: ahead.channels[static_cast<size_t>(ch)].bend = (d2 << 7 | d1) - 8192; break;
+        case 0xB0:
+            ahead.controlChange(ch, d1, d2);
+            if (d1 == 1)
+                analyzer.expressive(ch, start);
+            else if (d1 == 120 || d1 >= 123)
+                std::erase_if(announced, [ch](const Note& n) { return n.channel == ch; });
+            break;
+        case 0xC0:
+            ahead.setProgram(ch, d1);
+            analyzer.setProgram(ch, d1);
+            analyzer.programChanged(ch);
+            break;
+        case 0xE0:
+            ahead.channels[static_cast<size_t>(ch)].bend = (d2 << 7 | d1) - 8192;
+            analyzer.expressive(ch, start);
+            break;
         default: break;
         }
     }
-    void announce(std::span<const uint8_t> sysex) { ahead.sysEx(sysex); }
+    void announce(std::span<const uint8_t> sysex) {
+        if (ahead.sysEx(sysex) == MidiState::SysEx::SystemReset)
+            announced.clear();
+    }
 
     void midiMessage(uint8_t status, uint8_t d1, uint8_t d2) {
         const int ch = status & 0x0F;
@@ -98,15 +124,8 @@ public:
         case 0x80: noteOff(ch, d1); break;
         case 0x90: d2 ? noteOn(ch, d1, d2) : noteOff(ch, d1); break;
         case 0xB0: controlChange(ch, d1, d2); break;
-        case 0xC0:
-            midi.setProgram(ch, d1);
-            analyzer.setProgram(ch, d1);
-            analyzer.programChanged(ch);
-            break;
-        case 0xE0:
-            midi.channels[static_cast<size_t>(ch)].bend = (d2 << 7 | d1) - 8192;
-            analyzer.expressive(ch, time);
-            break;
+        case 0xC0: midi.setProgram(ch, d1); break;
+        case 0xE0: midi.channels[static_cast<size_t>(ch)].bend = (d2 << 7 | d1) - 8192; break;
         default: break;
         }
     }
@@ -132,7 +151,7 @@ public:
         for (Note& n : notes)
             n.amplitude = amplitudeOf(n);
         if (++sinceAnalysis >= ANALYSIS_TICKS) {
-            analyzer.update(notes, time, DT * ANALYSIS_TICKS);
+            analyzer.update(announced, time + LOOKAHEAD_TICKS * DT, DT * ANALYSIS_TICKS);
             sinceAnalysis = 0;
         }
         if (dirty || ++sinceRoute >= REROUTE_TICKS) {
@@ -171,20 +190,36 @@ private:
     }
     static bool isMelodic(const Program& p) { return p.wave == Wave::Pulse || p.wave == Wave::Triangle || p.wave == Wave::Saw; }
 
-    void announceOff(int ch, int key) {
-        if (!ahead.channels[static_cast<size_t>(ch)].sustain)
+    void announceOff(int ch, int key, double start) {
+        const auto same = [ch, key](const Note& n) { return n.channel == ch && n.key == key; };
+        std::erase_if(announced, same);
+        if (ahead.channels[static_cast<size_t>(ch)].sustain)
+            return;
+        bool waiting = false;
+        for (Note& n : upcoming)
+            if (same(n)) {
+                n.endsAt = std::min(n.endsAt, start);
+                waiting = true;
+            }
+        if (!waiting)
             for (Note& n : notes)
-                if (n.channel == ch && n.key == key)
-                    n.ending = true;
+                if (same(n))
+                    n.endsAt = std::min(n.endsAt, start);
     }
 
     void route() {
+        for (Note& n : notes)
+            n.ending = n.endsAt <= time + CHORD;
+        preview.chord.clear();
+        preview.later.clear();
+        preview.horizon = time + LOOKAHEAD_TICKS * DT;
         for (Note& n : upcoming) {
             const MidiChannel& c = ahead.channels[static_cast<size_t>(n.channel)];
             n.level = levelOf(n, c, ahead.masterVolume);
             n.pitch = static_cast<float>(n.key) + c.pitchOffset();
+            (n.start <= time + CHORD ? preview.chord : preview.later).push_back(n);
         }
-        router.route(notes, upcoming, analyzer, time);
+        router.route(notes, preview, analyzer, time);
     }
 
     void noteOn(int ch, int key, int velocity) {
@@ -209,8 +244,10 @@ private:
         Note n{.id = ++lastId, .channel = ch, .key = key, .velocity = velocity, .program = &program, .start = time};
         n.pitch = static_cast<float>(key) + c.pitchOffset();
         n.level = levelOf(n, c, midi.masterVolume);
+        for (const Note& u : upcoming)
+            if (u.channel == ch && u.key == key && std::abs(u.start - time) < DT)
+                n.endsAt = u.endsAt;
         notes.push_back(n);
-        analyzer.noteOn(n, notes);
         dirty = true;
     }
 
@@ -232,7 +269,6 @@ private:
     void controlChange(int ch, uint8_t number, uint8_t value) {
         midi.controlChange(ch, number, value);
         switch (number) {
-        case 1: analyzer.expressive(ch, time); break;
         case 64:
         case 121:
             if (!midi.channels[static_cast<size_t>(ch)].sustain)
@@ -334,7 +370,7 @@ private:
 
     bool sampleContested(int key) const {
         for (const UpcomingDrum& next : upcomingDrums)
-            if (next.sample && next.key != key)
+            if (next.sample && next.key != key && next.start <= time + CHORD)
                 return true;
         return sampleHit.sound && static_cast<float>(time - sampleHit.start) < 0.75f * sampleHit.sound->seconds();
     }
@@ -346,7 +382,7 @@ private:
         const float amplitude = midiGain(velocity, c, midi.masterVolume);
         const float value = drumValue(sound, amplitude);
         for (const UpcomingDrum& next : upcomingDrums) // zaraz przerwie je mocniejsze uderzenie
-            if (next.sample == sound.usesSample() && next.key != key && next.value > value)
+            if (next.start <= time + CHORD && next.sample == sound.usesSample() && next.key != key && next.value > value)
                 return false;
         if (slot.sound) {
             const float left = 1.0f - static_cast<float>(time - slot.start) / slot.sound->seconds();
@@ -365,7 +401,9 @@ private:
 
     std::vector<Note> notes;
     MidiState ahead; // stan MIDI po zapowiedzianych zdarzeniach
-    std::vector<Note> upcoming;
+    std::vector<Note> upcoming;  // zapowiedziane, jeszcze nie zagrane
+    std::vector<Note> announced; // klawisze wcisniete wedlug zapowiedzi: na nich uczy sie analyzer
+    Preview preview;
     std::vector<UpcomingDrum> upcomingDrums;
     double time = 0.0;
     int lastId = 0;

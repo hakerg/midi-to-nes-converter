@@ -12,7 +12,7 @@ import numpy as np
 from scipy.io import wavfile
 import bass_render as br
 SR, N, H = 44100, 8192, 2048
-LATENCY = round(5 / 240 * SR)  # podglad akordu (Arranger::LOOKAHEAD_TICKS)
+LATENCY = round(48 / 240 * SR)  # podglad (Arranger::LOOKAHEAD_TICKS)
 f = np.fft.rfftfreq(N, 1 / SR); note = 69 + 12 * np.log2(np.maximum(f, 1) / 440); pc = np.round(note).astype(int) % 12
 
 def feats(x):
