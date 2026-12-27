@@ -24,6 +24,11 @@
 //   sciezka   - brak nuty z partii podpisanej w pliku jako melodia (tylko utwory z etykieta)
 //   pustka    - glosna nuta pominieta, choc przez wiekszosc jej trwania milczal kanal pulse
 //   zaglosno  - ciche tlo na trojkacie, ktory gra je na pelnej glosnosci (dluga nuta liczy sie wiecej)
+// Osobno (Lead) liczy melodie prowadzaca: tu kazda usterka to 1, bo jedna potrafi zepsuc caly utwor.
+//   ucieta    - nuta milknie wczesniej niz w MIDI, a nie przejela jej nastepna nuta melodii
+//   brak      - nuty nie ma, choc sasiednia nuta melodii zabrzmiala
+//   barwa     - zmiana fali miedzy kolejnymi nutami
+// Melodie prowadzaca ustala z samych nut i z wiedzy o calym utworze (findLead), niezaleznie od routera.
 // Linia = najwyzszy albo najnizszy glos kanalu MIDI. Usterka wazy tyle, ile glosnosc nuty wzgledem najglosniejszej w poblizu.
 // ============================================================================
 struct Faults {
@@ -32,6 +37,10 @@ struct Faults {
                                                                   "melodia", "bas", "akord", "sciezka", "pustka", "zaglosno"};
     static constexpr double EMPTY_WEIGHT = 0.3; // cisza razi mniej niz blad, ale bez tej kary oplacaloby sie grac malo
     std::array<double, KINDS> perMinute{};
+    struct Lead { double cut = 0.0, missing = 0.0, wave = 0.0; double total() const { return cut + missing + wave; } } lead;
+    struct Spot { char kind; double time; int channel, key; };
+    std::vector<Spot> spots; // gdzie sa usterki melodii prowadzacej: u = ucieta, b = brak, f = fala
+    double leadRight = 0.0; // jak czesto rozpoznana melodia to partia podpisana w pliku
     double voices = 0.0; // srednia liczba grajacych kanalow
 
     double total() const {
@@ -57,10 +66,12 @@ struct Faults {
         parts();
         outline(melodyChannel);
         emptiness(V);
+        findLead(melodyChannel);
         double end = 0.0, sounding = 0.0;
         for (const auto& n : N) end = std::max(end, n.end);
         for (const double d : duration) sounding += d;
         for (double& x : perMinute) x /= end / 60.0;
+        for (double* x : {&lead.cut, &lead.missing, &lead.wave}) *x /= end / 60.0;
         voices = sounding / end;
         N = {};
     }
@@ -251,6 +262,69 @@ private:
         if (melodyChannel >= 0)
             for (const size_t i : lineOf[static_cast<size_t>(melodyChannel)])
                 if (!heard(i) && length(i) > 0.06) perMinute[Track] += 1.0;
+    }
+
+    // Partia, ktorej gorny glos w oknie +-LEAD_WINDOW najczesciej jest najwyzszy sposrod glosnych.
+    static constexpr double LEAD_WINDOW = 4.0;
+    void findLead(int melodyChannel) {
+        constexpr double STEP = 0.1;
+        double end = 0.0;
+        for (const auto& n : N) end = std::max(end, n.end);
+        const auto frames = static_cast<size_t>(end / STEP) + 1;
+        std::vector<std::array<int, 16>> top(frames);
+        std::vector<std::array<float, 16>> level(frames), count(frames);
+        for (size_t t = 0; t < frames; t++) { top[t].fill(-1); level[t].fill(-99.0f); count[t].fill(0.0f); }
+        for (const auto& n : N)
+            for (size_t t = static_cast<size_t>(n.start / STEP + 0.999); t < frames && static_cast<double>(t) * STEP < std::min(n.end, n.fades); t++) {
+                const auto c = static_cast<size_t>(n.channel);
+                top[t][c] = std::max(top[t][c], n.key);
+                level[t][c] = std::max(level[t][c], n.level);
+                count[t][c]++;
+            }
+        std::vector<std::array<float, 16>> sum(frames + 1);
+        sum[0].fill(0.0f);
+        for (size_t t = 0; t < frames; t++) {
+            const float loudest = std::ranges::max(level[t]);
+            int highest = -1;
+            for (size_t c = 0; c < 16; c++)
+                if (level[t][c] > loudest - 9.0f) highest = std::max(highest, top[t][c]);
+            for (size_t c = 0; c < 16; c++) {
+                float x = 0.0f;
+                if (top[t][c] >= 0) x = std::exp2((level[t][c] - loudest) / 10.0f) * (top[t][c] >= highest && level[t][c] > loudest - 9.0f ? 1.0f : 0.2f) / std::sqrt(count[t][c]);
+                sum[t + 1][c] = sum[t][c] + x;
+            }
+        }
+        const auto leadAt = [&](double s) {
+            const auto a = static_cast<size_t>(std::max(0.0, s - LEAD_WINDOW) / STEP), b = std::min(frames, static_cast<size_t>((s + LEAD_WINDOW) / STEP));
+            size_t best = 0;
+            for (size_t c = 1; c < 16; c++)
+                if (sum[b][c] - sum[a][c] > sum[b][best] - sum[a][best]) best = c;
+            return static_cast<int>(best);
+        };
+        if (melodyChannel >= 0) {
+            double right = 0.0, all = 0.0;
+            for (size_t t = 0; t < frames; t++)
+                if (top[t][static_cast<size_t>(melodyChannel)] >= 0) { all++; right += leadAt(static_cast<double>(t) * STEP) == melodyChannel; }
+            leadRight = right / std::max(1.0, all);
+        }
+        const auto wave = [](int t) { return std::max(t, 7); };
+        for (int c = 0; c < 16; c++) {
+            const auto& line = lineOf[static_cast<size_t>(c)];
+            for (size_t k = 0; k < line.size(); k++) {
+                const size_t i = line[k];
+                if (melodyChannel >= 0 ? c != melodyChannel : leadAt(N[i].start) != c) continue;
+                const bool near = k > 0 && N[i].start - N[line[k - 1]].end < 1.0, before = near && played(line[k - 1]);
+                const bool after = k + 1 < line.size() && N[line[k + 1]].start - N[i].end < 1.0 && played(line[k + 1]);
+                if (!played(i)) {
+                    if (length(i) > 0.06 && (before || after) && !hidden(i, before ? line[k - 1] : line[k + 1])) { lead.missing++; spots.push_back({'b', N[i].start, c, N[i].key}); }
+                    continue;
+                }
+                double stop = std::min(N[i].end, N[i].fades);
+                if (k + 1 < line.size()) stop = std::min(stop, N[line[k + 1]].start);
+                if (stop - (first[i] + duration[i]) > std::max(0.08, 0.15 * (stop - N[i].start))) { lead.cut++; spots.push_back({'u', first[i] + duration[i], c, N[i].key}); }
+                if (before && wave(tone[i]) != wave(tone[line[k - 1]])) { lead.wave++; spots.push_back({'f', N[i].start, c, N[i].key}); }
+            }
+        }
     }
 
     void emptiness(const std::vector<Trace::Segment>& V) {

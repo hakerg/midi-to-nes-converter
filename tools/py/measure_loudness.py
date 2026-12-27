@@ -1,6 +1,6 @@
 """Mierzy glosnosc instrumentow GM i perkusji w pluginie VST: model Zwickera (ISO 532-1, mosqito), wynik w fonach.
 Uzycie: measure_loudness.py <vsthost64.exe> <plugin.dll> <usage.json> <wynik.json> [opoznienie pluginu w s] [--spl dB dla pelnej skali] [--drums]
-Wpisy 128 + n to zestaw perkusyjny o programie n. --drums mierzy tylko perkusje i programy grane szumem, gen_loudness.py perkusji nie koryguje, wiec sluzy to tylko do porownan.
+Wpisy 128 + n to zestaw perkusyjny o programie n. --drums mierzy tylko perkusje i programy grane szumem, gen_loudness.py nie zmieni wtedy pozostalych korekt.
 Fony i sony to ta sama glosnosc: +10 fonow = 2 razy glosniej w sonach."""
 import json, os, sys
 os.environ.update(OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')

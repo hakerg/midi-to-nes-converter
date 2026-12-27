@@ -18,6 +18,7 @@ struct Voice {
     float amplitude = 0;  // 0..1, 0 = cisza
     int duty = 3;         // skala VRC6
     int muteTicks = 0;    // krotka przerwa rozdzielajaca powtorzone dzwieki
+    bool doubling = false; // powtarza nute innego kanalu, zeby ja pogrubic
 };
 
 struct DrumHit {
@@ -61,6 +62,7 @@ public:
         router.reset();
         notes.clear();
         voices = {};
+        doubled = {};
         noiseHit = {};
         sampleHit = {};
         for (int ch = 0; ch < 16; ch++)
@@ -177,6 +179,10 @@ private:
     static constexpr int ANALYSIS_TICKS = 8;
     static constexpr float MIN_NOTE = 0.03f; // krotsze nuty nie daja wrazenia wysokosci
     static constexpr float SILENT_DB = -28.0f;
+    static constexpr float DETUNE = 0.15f;      // pol tonu; podwojona melodia dudni jak chorus
+    static constexpr float HALF = 0.71f;        // dwa kanaly razem tak glosne jak jeden
+    static constexpr float ACCENT = 1.5f;       // o ile glosniejszy jest sam poczatek nuty
+    static constexpr float ACCENT_TIME = 0.06f; // s
     static constexpr float REFERENCE = 0.62f; // amplituda nuty o velocity i volume 100, przy niej mierzono LoudnessTable.h
 
     struct UpcomingDrum {
@@ -221,6 +227,40 @@ private:
             (n.start <= time + CHORD ? preview.chord : preview.later).push_back(n);
         }
         router.route(notes, preview, analyzer, time);
+        chooseDoubling();
+    }
+
+    // Wolny kanal pulse powtarza melodie lekko odstrojony, jak chorus. Gdy wolnego nie ma, oddaje go dolny glos akordu, byle nie bas utworu.
+    // Rozstrzyga sie to tylko przy ataku, wiec zadna grajaca nuta przez to nie milknie.
+    void chooseDoubling() {
+        const Note* lead = nullptr;
+        const auto rank = [this](const Note& n) { return analyzer.melody(n.channel) + n.pitch * 0.001f; };
+        for (const Note& n : notes)
+            if (n.voice >= 0 && n.voice != TRIANGLE && n.sounding && (!lead || rank(n) > rank(*lead))) lead = &n;
+        if (!lead || lead->id == doubled.note || lead->age(time) > CHORD) return;
+        std::array<const Note*, MELODIC_VOICES> playing{};
+        for (const Note& n : notes)
+            if (n.voice >= 0) playing[static_cast<size_t>(n.voice)] = &n;
+        int found = -1;
+        for (int v = PULSE1; v <= VRC_PULSE2; v++)
+            if (!playing[static_cast<size_t>(v)] && (found < 0 || v == doubled.voice)) found = v;
+        if (found < 0) {
+            float least = 1e9f;
+            for (int v = PULSE1; v <= VRC_PULSE2; v++) {
+                const Note& n = *playing[static_cast<size_t>(v)];
+                const bool inner = std::ranges::any_of(playing, [&](const Note* o) { return o && o->channel == n.channel && o->pitch > n.pitch + 0.5f; });
+                const bool bass = std::ranges::none_of(playing, [&](const Note* o) { return o && o->pitch < n.pitch - 0.5f; });
+                const float cost = n.channel == lead->channel ? -1.0f : analyzer.melody(n.channel);
+                if (n.id != lead->id && inner && !bass && n.age(time) <= CHORD && cost < least) {
+                    least = cost;
+                    found = v;
+                }
+            }
+            if (found < 0) return;
+            for (Note& n : notes)
+                if (n.voice == found) n.voice = -1;
+        }
+        doubled = {lead->id, found};
     }
 
     void noteOn(int ch, int key, int velocity) {
@@ -346,11 +386,24 @@ private:
                 v.noteId = n.id;
                 v.channel = n.channel;
             }
+            v.doubling = false;
             v.duty = n.program->duty;
             v.pitch = n.pitch;
             v.amplitude = v.muteTicks > 0 ? 0.0f : amplitude;
             v.muteTicks = std::max(0, v.muteTicks - 1);
         }
+        if (doubled.voice >= 0 && !used[static_cast<size_t>(doubled.voice)])
+            for (const Note& n : notes)
+                if (n.id == doubled.note && n.voice >= 0) {
+                    Voice& first = voices[static_cast<size_t>(n.voice)];
+                    Voice& v = voices[static_cast<size_t>(doubled.voice)];
+                    used[static_cast<size_t>(doubled.voice)] = true;
+                    v = first;
+                    v.doubling = true;
+                    v.pitch += DETUNE;
+                    v.amplitude = first.amplitude > 0.0f ? amplitudeOf(n, Wave::Pulse) * HALF : 0.0f;
+                    first.amplitude *= HALF;
+                }
         for (size_t i = 0; i < used.size(); i++) {
             if (!used[i]) {
                 voices[i].noteId = 0;
@@ -360,17 +413,24 @@ private:
     }
 
     // Krzywa GM, proporcje instrumentow i wysokosci z Sound Canvas VA, do tego obwiednia instrumentu.
-    float amplitudeOf(const Note& n) const {
+    float amplitudeOf(const Note& n) const { return amplitudeOf(n, n.voice == TRIANGLE ? Wave::Triangle : n.voice == SAW ? Wave::Saw : Wave::Pulse); }
+    float amplitudeOf(const Note& n, Wave wave) const {
         // Bas na trojkacie nie gasnie: gra od ataku do puszczenia.
         const float envelope = n.voice == TRIANGLE ? 0.0f : n.envelope;
         if (envelope < SILENT_DB)
             return 0.0f;
         const MidiChannel& c = midi.channels[static_cast<size_t>(n.channel)];
-        const Wave wave = n.voice == TRIANGLE ? Wave::Triangle : n.voice == SAW ? Wave::Saw : Wave::Pulse;
         const double held = n.releaseTime >= 0.0 ? std::min(time, n.releaseTime) : time; // puszczony klawisz przerywa narastanie
-        const float amplitude = midiGain(n.velocity, c, midi.masterVolume) * n.program->attack(n.age(held) + DT) *
+        const float accent = 1.0f + ACCENT * std::max(0.0f, 1.0f - n.age(time) / ACCENT_TIME);
+        const float amplitude = midiGain(n.velocity, c, midi.masterVolume) * n.program->attack(n.age(held) + DT) * accent *
                                 std::pow(10.0f, (envelope + loudness::gainDb(*n.program, wave, n.pitch)) / 20.0f);
-        return std::min(amplitude, n.voice == SAW ? 1.4f : 1.0f); // pila ma zapas: 42 stopnie zamiast 30
+        return std::min(amplitude, wave == Wave::Saw ? 1.4f : 1.0f); // pila ma zapas: 42 stopnie zamiast 30
+    }
+
+    static float noiseGainDb(const MidiChannel& c, int key) {
+        if (!c.drums)
+            return loudness::at(PROGRAM_GAIN[c.program], static_cast<float>(key));
+        return key < 27 || key > 87 ? 0.0f : DRUM_GAIN[static_cast<size_t>(drums::kitOf(c.program))][static_cast<size_t>(key - 27)];
     }
 
     static float drumValue(const DrumSound& sound, float amplitude) { return sound.weight * (0.4f + 0.6f * std::min(1.0f, amplitude)); }
@@ -386,7 +446,7 @@ private:
     bool hit(const DrumSound& sound, int ch, int key, int velocity) {
         DrumHit& slot = sound.usesSample() ? sampleHit : noiseHit;
         const MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
-        const float amplitude = midiGain(velocity, c, midi.masterVolume);
+        float amplitude = midiGain(velocity, c, midi.masterVolume);
         const float value = drumValue(sound, amplitude);
         for (const UpcomingDrum& next : upcomingDrums) // zaraz przerwie je mocniejsze uderzenie
             if (next.start <= time + CHORD && next.sample == sound.usesSample() && next.key != key && next.value > value)
@@ -397,6 +457,8 @@ private:
             if (!sameHit && value < slot.value * std::max(0.0f, left) * router.params.drumSteal)
                 return false;
         }
+        if (!sound.usesSample())
+            amplitude *= std::pow(10.0f, noiseGainDb(c, key) / 20.0f);
         slot = {.sound = sound, .hitId = slot.hitId + 1, .channel = ch, .key = key, .velocity = velocity, .start = time, .amplitude = std::min(1.0f, amplitude), .value = value};
         return true;
     }
@@ -414,6 +476,7 @@ private:
     std::vector<UpcomingDrum> upcomingDrums;
     double time = 0.0;
     int lastId = 0;
+    struct { int note = 0, voice = -1; } doubled; // melodia powtarzana drugim kanalem
     int sinceRoute = 0;
     int sinceAnalysis = 0;
     bool dirty = false;

@@ -50,6 +50,9 @@ public:
 private:
     static constexpr int CHANNELS = 16;
     static constexpr float LEGATO = 0.06f;   // s; krotsze nakladanie sie nut to legato, nie dwuglos
+    static constexpr double OVERLAP = 0.12;  // s; dluzsze nakladanie sie to juz na pewno dwa glosy
+    static constexpr float HOLD_OUTER = 6.0f; // wiecej niz suma wszystkich premii nowej nuty wewnetrznej
+    static constexpr double REST = 1.0;      // s; tak dlugo partia w pauzie wciaz wyznacza skraj utworu
     static constexpr float SMOOTHING = 3.0f; // s
     static constexpr float LINE_GAP = 1.0f;  // s; po dluzszej ciszy partia zaczyna nowa linie
     static constexpr double TOGETHER = 0.03; // s; tak blisko siebie wchodza nuty jednego akordu
@@ -65,6 +68,8 @@ private:
         std::array<double, MELODIC_VOICES> lastVoices; // kiedy ostatnio gralo naraz k+1 glosow
         double lastPlayed = -100.0; // kiedy ostatnio byla slyszalna
         float weight = 0.0f, melody = 0.0f, doubled = 0.0f, pitch = 60.0f;
+        float top = 0.0f, bottom = 0.0f; // skrajne glosy z ostatniej chwili, gdy bylo ja wyraznie slychac
+        double lastLoud = -100.0;
         float side = 0.0f; // > 0: dolny glos partii bywa najnizszy w utworze czesciej, niz gorny najwyzszy
         bool low = false;  // wtedy, gdy brakuje kanalow, zostaje dolny
         const Program* program = nullptr;
@@ -108,17 +113,27 @@ private:
         for (const Note& n : upcoming)
             hear(n);
 
-        float highest = -1.0f, lowest = 999.0f; // skrajne wsrod nut wyraznie slyszalnych
+        float highest = -1.0f, lowest = 999.0f; // skrajne wsrod nut wyraznie slyszalnych, takze partii w krotkiej pauzie
+        std::array<bool, CHANNELS> present{};
         const auto extend = [&](const Note& n) {
             if (n.level > loudest - 12.0f) {
-                highest = std::max(highest, n.pitch);
-                lowest = std::min(lowest, n.pitch);
+                Part& p = parts[static_cast<size_t>(n.channel)];
+                if (!present[static_cast<size_t>(n.channel)]) p.top = p.bottom = n.pitch;
+                present[static_cast<size_t>(n.channel)] = true;
+                p.top = std::max(p.top, n.pitch);
+                p.bottom = std::min(p.bottom, n.pitch);
+                p.lastLoud = now;
             }
         };
         for (const Note& n : notes)
             if (audible(n)) extend(n);
         for (const Note& n : upcoming)
             extend(n);
+        for (const Part& p : parts)
+            if (now - p.lastLoud < REST) {
+                highest = std::max(highest, p.top);
+                lowest = std::min(lowest, p.bottom);
+            }
         loudestNow = loudest > -150.0f ? loudest : 0.0f;
         const float blend = std::min(1.0f, static_cast<float>(now - lastObserved) / SMOOTHING);
         lastObserved = now;
@@ -227,6 +242,15 @@ private:
         });
     }
 
+    // Czy trzymana nuta to osobny glos, czy tylko zachodzi na nastepna nute tej samej linii (legato).
+    // Glos trwa jeszcze dlugo, konczy sie razem z nowymi nutami albo dopiero po nich.
+    bool holds(const Note& n, const std::vector<Note>& notes, const Preview& preview) const {
+        if (!n.keyDown || n.envelope <= -12.0f) return false;
+        const double end = std::min(n.endsAt, preview.horizon), left = end - now;
+        if (left > OVERLAP || left > 0.3 * (end - n.start)) return true;
+        return std::ranges::none_of(notes, [&](const Note& o) { return o.channel == n.channel && !o.decided && o.endsAt > n.endsAt + 0.01; });
+    }
+
     float fit(const Part& p, int voice) const {
         const Wave wave = p.program->wave;
         if (voice == TRIANGLE) // nie umie gasnac, wiec nie zagra np. fortepianu
@@ -267,8 +291,9 @@ private:
         for (int v = 0; v < MELODIC_VOICES; v++)
             if (const Note* n = lines[static_cast<size_t>(v)].note; n && audible(*n)) {
                 Demand& d = demands[static_cast<size_t>(n->channel)];
-                const double half = n->start + 0.5 * (std::min(n->endsAt, preview.horizon) - n->start);
-                d.cuts[static_cast<size_t>(d.sounding++)] = now < half - 0.01 ? params.cut : params.cutLate;
+                // Nuta trzymana dluzej, niz siega podglad, kosztuje pelna stawke, a puszczana wlasnie teraz prawie nic.
+                const float left = static_cast<float>(std::clamp((std::min(n->endsAt, preview.horizon) - now) / (preview.horizon - now), 0.0, 1.0));
+                d.cuts[static_cast<size_t>(d.sounding++)] = params.cut * left * std::clamp(1.0f + n->envelope / 15.0f, 0.0f, 1.0f);
                 d.wave = waveOf(v);
             }
         for (Demand& d : demands)
@@ -405,6 +430,7 @@ private:
         Note* note;       // nullptr = dopiero nadejdzie
         float pitch, score;
         bool isNew;
+        bool holds = false; // trzymana nuta, ktora jest osobnym glosem
     };
 
     void place(int ch, std::vector<Note>& notes, const Preview& preview, double now) {
@@ -425,13 +451,21 @@ private:
                 candidates.push_back({nullptr, n.pitch, 0.0f, true});
 
         const bool chords = now - parts[static_cast<size_t>(ch)].lastVoices[1] <= params.hold;
-        const auto [low, high] = std::ranges::minmax_element(candidates, {}, &Candidate::pitch);
-        const float lowest = low->pitch, highest = high->pitch;
+        float lowest = 999.0f, highest = -1.0f; // nuta, ktora i tak zaraz sie skonczy, nie wyznacza skraju
+        for (Candidate& c : candidates) {
+            c.holds = !c.isNew && holds(*c.note, notes, preview);
+            if (!c.isNew && !c.holds && c.note->keyDown) continue;
+            lowest = std::min(lowest, c.pitch);
+            highest = std::max(highest, c.pitch);
+        }
         const bool bassPart = parts[static_cast<size_t>(ch)].low;
         for (Candidate& c : candidates) {
             const float fresh = c.isNew ? 1.0f : std::clamp(1.0f + c.note->envelope / 15.0f, 0.0f, 1.0f);
             c.score = c.isNew ? 2.0f : 0.5f * std::exp(-c.note->age(now));
-            if (chords) { // w jednoglosie zawsze wygrywa nowa nuta
+            const bool outer = bassPart ? c.pitch <= lowest + 0.1f : c.pitch >= highest - 0.1f;
+            if (outer && c.holds)
+                c.score += HOLD_OUTER; // glos, za ktorym idzie ucho, nie urywa sie dla glosu wewnetrznego
+            if (chords && (c.isNew || c.holds || !c.note->keyDown)) { // w jednoglosie zawsze wygrywa nowa nuta
                 if (c.pitch >= highest - 0.1f) c.score += (bassPart ? 1.0f : 2.5f) * fresh;
                 if (c.pitch <= lowest + 0.1f) c.score += (bassPart ? 2.5f : 1.5f) * fresh;
             }

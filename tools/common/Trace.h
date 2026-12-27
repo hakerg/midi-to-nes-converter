@@ -7,7 +7,7 @@
 
 // Co gra kazdy kanal NES w calym utworze.
 struct Trace {
-    struct PlayedNote { int id, channel, key, velocity, program; double start, end; float level, excess, tolerance; }; // nuta MIDI, takze pominieta
+    struct PlayedNote { int id, channel, key, velocity, program; double start, end; float level, excess, tolerance; double fades = 1e9; }; // nuta MIDI, takze pominieta; fades: kiedy sama wybrzmi
     struct Segment { int voice, note; double start, end; int timbre; float amplitude; };
     std::vector<PlayedNote> notes; // rosnaco wedlug id, czyli czasu ataku
     std::vector<Segment> segments; // wedlug czasu konca
@@ -31,6 +31,8 @@ private:
         const auto key = static_cast<float>(n.key);
         n.excess = loudness::triangleExcess(program, key, midi);
         n.tolerance = loudness::triangleTolerance(program, key);
+        for (float t = 0.05f; t < 20.0f; t += 0.05f)
+            if (program.envelopeDb(t, n.key) < -12.0f) { n.fades = n.start + t; break; }
     }
 
     template <class Router> void play(const MidiFile& file, const RouterParams& params, double limit) {
@@ -62,7 +64,8 @@ private:
                     if (n.sounding) it->second.end = now + DT;
                 }
             for (size_t v = 0; v < current.size(); v++) {
-                const auto& voice = arranger->voices[v];
+                Voice voice = arranger->voices[v];
+                if (voice.doubling) voice.noteId = 0; // drugi raz ta sama nuta
                 if (voice.noteId == current[v]) {
                     loudest[v] = std::max(loudest[v], voice.amplitude);
                     continue;

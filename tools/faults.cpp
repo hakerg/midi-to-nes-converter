@@ -1,6 +1,7 @@
 // Slyszalne usterki na minute (common/Faults.h) dla listy plikow MIDI: sciezki UTF-8, po jednej w wierszu,
 // po tabulatorze opcjonalnie numer kanalu melodii.
-//   faults <lista> [--params plik]... [--router perceptual|oldest|converter] [--each] [--seconds N]
+//   faults <lista> [--params plik]... [--router perceptual|oldest|converter] [--each] [--where] [--seconds N]
+//       --where wypisuje miejsca usterek melodii prowadzacej
 //   faults <lista> --serve [--seconds N]    wektory parametrow ze stdin, usterki kazdego utworu na stdout (tune.py)
 #include "common/BaselineRouters.h"
 #include "common/Faults.h"
@@ -22,13 +23,14 @@ int wmain(int argc, wchar_t** argv) try {
         return 1;
     }
     std::vector<std::filesystem::path> paramFiles;
-    bool serve = false, each = false;
+    bool serve = false, each = false, where = false;
     std::wstring router = L"perceptual";
     double seconds = 1e9;
     for (int i = 2; i < argc; i++) {
         const std::wstring a = argv[i];
         if (a == L"--serve") serve = true;
         else if (a == L"--each") each = true;
+        else if (a == L"--where") each = where = true;
         else if (a == L"--params" && i + 1 < argc) paramFiles.emplace_back(argv[++i]);
         else if (a == L"--router" && i + 1 < argc) router = argv[++i];
         else if (a == L"--seconds" && i + 1 < argc) seconds = std::stod(argv[++i]);
@@ -76,34 +78,42 @@ int wmain(int argc, wchar_t** argv) try {
     }
     std::cout << std::fixed << std::setprecision(1) << std::setw(14) << "";
     for (const auto name : Faults::NAMES) std::cout << std::setw(10) << name;
-    std::cout << std::setw(10) << "RAZEM" << std::setw(10) << "kanalow" << '\n';
+    std::cout << std::setw(10) << "RAZEM" << std::setw(10) << "kanalow" << "  | melodia prowadzaca: ucieta, brak, barwa, razem\n";
     const auto row = [](const Faults& f) {
         for (const double x : f.perMinute) std::cout << std::setw(10) << x;
-        std::cout << std::setw(10) << f.total() << std::setw(10) << f.voices;
+        std::cout << std::setw(10) << f.total() << std::setw(10) << f.voices << "  | " << std::setw(6) << f.lead.cut << std::setw(6) << f.lead.missing << std::setw(6) << f.lead.wave << std::setw(6) << f.lead.total();
     };
     if (paramFiles.empty()) paramFiles.emplace_back();
     for (const auto& file : paramFiles) {
         const auto r = count(file.empty() ? RouterParams{} : loadParams(file));
         Faults mean;
+        double right = 0.0, labelled = 0.0;
         std::vector<size_t> order;
         for (size_t i = 0; i < r.size(); i++) {
             if (!songs[i].file) continue;
             order.push_back(i);
             for (size_t k = 0; k < Faults::KINDS; k++) mean.perMinute[k] += r[i].perMinute[k];
             mean.voices += r[i].voices;
+            mean.lead.cut += r[i].lead.cut; mean.lead.missing += r[i].lead.missing; mean.lead.wave += r[i].lead.wave;
+            right += r[i].leadRight; labelled += songs[i].melody >= 0;
         }
         for (double& x : mean.perMinute) x /= static_cast<double>(order.size());
         mean.voices /= static_cast<double>(order.size());
+        for (double* x : {&mean.lead.cut, &mean.lead.missing, &mean.lead.wave}) *x /= static_cast<double>(order.size());
         std::ranges::sort(order, std::greater{}, [&](size_t i) { return r[i].total(); });
         std::cout << std::left << std::setw(14) << (file.empty() ? "domyslne" : file.stem().string().substr(0, 13)) << std::right;
         row(mean);
-        std::cout << "  mediana " << r[order[order.size() / 2]].total() << "  n " << order.size() << '\n';
+        std::cout << "  mediana " << r[order[order.size() / 2]].total() << "  n " << order.size();
+        if (labelled > 0.0) std::cout << "  rozpoznana " << 100.0 * right / labelled << '%';
+        std::cout << '\n';
         if (each)
             for (const size_t i : order) {
                 std::cout << std::setw(14) << "";
                 row(r[i]);
                 const auto name = songs[i].path.filename().u8string();
                 std::cout << "  " << std::string(name.begin(), name.end()).substr(0, 70) << '\n';
+                if (where)
+                    for (const auto& s : r[i].spots) std::cout << "      " << s.kind << std::setprecision(2) << ' ' << s.time << std::setprecision(1) << " s, kanal " << s.channel << ", klawisz " << s.key << '\n';
             }
     }
     return 0;

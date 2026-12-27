@@ -20,7 +20,9 @@ The plugin plays everything 200 ms late, so it knows that much of the future. Be
 2. **Role detection** (`ChannelAnalyzer`). For each MIDI channel it tracks how often it is the top or bottom voice, how monophonic, loud and varied it is, and so on. A softmax regression, trained on songs whose melody track is labelled, turns this into the probability that the channel carries the melody.
 3. **Planning by part** (`NoteRouter`). NES channels are given to parts (MIDI channels), not to single notes. The four pulse channels sound alike, so it only matters how many of them each part gets and who gets the saw and the triangle. That is few enough combinations to find the best one exactly at every attack. A split gains for the weight of its parts (melody most, further chord notes less) and loses for every audible fault it would cause: a cut note, a line that falls silent or changes waveform, a missing top note. A silent part keeps a weak claim to its channels. A part in unison with a more important one gives way; a bass that belongs on the triangle counts as more important there, since it takes no pulse from anyone. The triangle always plays at full volume, so a part that should be much quieter is kept off it.
 4. **One sound per part.** Saw and triangle do sound different, so a chord is never spread over different waveforms.
-5. **Choosing notes.** When a part has more notes than channels, it keeps the voice that is outermost in the whole song: usually the top one, the bottom one if nothing else plays the bass. Voices never cross: notes and channels are matched in pitch order with the smallest total leap.
+5. **Choosing notes.** When a part has more notes than channels, it keeps the voice that is outermost in the whole song: usually the top one, the bottom one if nothing else plays the bass. While that voice holds a note, no inner voice of the same part can take its channel. A note that merely overlaps the next one (legato) is not held in this sense and gives way. Voices never cross: notes and channels are matched in pitch order with the smallest total leap.
+
+6. **Doubling the melody.** A free pulse channel repeats the lead 15 cents sharp, which sounds like a chorus. If no channel is free, the lower note of a chord that starts at the same moment gives up its own, unless it is the bass. The two channels together are as loud as one was.
 
 Decisions are made only at an attack: a skipped note never enters late, and a sounding note never moves to another channel.
 
@@ -28,9 +30,11 @@ Noise and DPCM work separately: a new hit replaces the old one only if it is wor
 
 ## Loudness
 
-The balance between instruments follows Roland Sound Canvas VA. Each GM program was measured on both synths at eight pitches with the Zwicker model (ISO 532-1), and the difference became a gain table by program and key (`LoudnessTable.h`). Release times were measured there too.
+The balance between instruments follows Roland Sound Canvas VA. Each GM program was measured on both synths at eight pitches with the Zwicker model (ISO 532-1), and the difference became a gain table by program and key (`LoudnessTable.h`). Noise drums have a gain for each key of each kit. In 808-type kits the snare uses two channels, noise and DPCM; it was measured as one sound, and the noise layer balances the sum. The NES mixer is not linear, so a hit sounds louder or quieter depending on where the last DPCM sample ended; hits were therefore measured both alone and after a kick, and averaged. Attack, decay and release times were measured on Sound Canvas VA too.
 
-Three things were taken from Sound Canvas VA, scored worse in GroovaScore (see below) and were undone: gains for noise drums, slower attacks and decays, and letting notes below half a volume step fall silent. Noise drums play at the converter's levels, attack and decay come from a soundfont, and the quietest notes play at the lowest step.
+The one exception is very quiet notes: they play at the lowest of the 16 volume steps instead of falling silent.
+
+Two things were added on top because they score better in GroovaScore (see below). Pulses are one step narrower than in the converter (1/4 instead of 1/2, 1/8 instead of 1/4), and every note starts with a 60 ms accent. Loudness was measured again with both in place: sustained and plucked instruments differ from Sound Canvas VA by 0.7 phons (standard deviation), 2.6 at most.
 
 Velocity, volume and expression follow the GM curve, 40 log10(x/127) dB each, also as in Sound Canvas VA.
 
@@ -40,30 +44,41 @@ How much a part matters to the router is a separate number: the same GM curve pl
 
 **GroovaScore** (the MusicJudge paper) is a neural model that rates music by ear, without a reference. Its instrumental version was chosen because it agrees with the listener's verdicts on earlier versions of this plugin: it prefers the better one in 64-70% of 130 songs. SongEval failed the same test. GroovaScore's licence allows only non-commercial research, so neither the model nor the script that runs it is in this repository.
 
-It was used in three steps, on 112 songs. First, undoing one sound change at a time, which led to the corrections above. Second, switching off one routing rule at a time: 11 of 28 parameters made no difference together, so they were removed. Third, tuning the remaining weights. Result on 130 other songs:
+About 90 ideas were scored on 112 songs, all with the same model. What it showed:
+
+- Helpful: doubling the melody, the attack accent, narrower pulses. Together they gain more than all tuning of the router's weights.
+- Useless or harmful: arpeggios instead of missing chord notes, putting skipped notes on free channels, echo, vibrato, changing the duty during a note, a preview longer than 200 ms.
+- Not to be trusted: a low-pass filter raises the score in 99% of songs, but it does the same to Sound Canvas VA itself, so this is a taste of the model and not a flaw of the plugin. Effects outside the chip are left out anyway.
+- 11 of 28 routing parameters made no difference together and were removed.
+
+Result on 120 other songs, never used for tuning or for choosing between ideas:
 
 | Compared with | Songs where this version scores higher |
 |---|---|
-| the previous version | 66% |
-| the version before loudness balancing | 56% (within the margin of error) |
+| the version before loudness balancing | 76% |
+| the version with loudness balancing (a20993d) | 88% |
+| the version before this one | 82% |
 
-The model would go further and drop chords altogether, giving each part one voice. That scores higher still, but the listener had complained about missing chords, so the chord weights (`second`, `further`) stay as they were.
+The model does not notice a melody note that is cut short: turning off the rule that protects it changes nothing in the score. That is why the lead melody is measured separately.
+
+**Lead melody.** `faults` also reports, separately, how often the lead line breaks: a note cut short, a note missing between played ones, a change of waveform. These are plain counts, since one such break can ruin a song. The lead is the part whose top voice is most often the highest of the loud ones within 4 seconds either way, or the labelled track where a file has one. `faults --where` lists the times.
 
 **`faults`** counts audible faults per minute in what the NES channels play: cut notes, lines that flicker, missing top or bottom notes, uneven chords, a triangle that is too loud. A fault weighs as much as its note is loud compared with everything else sounding at that moment, in sones. The kinds are not weighed against each other, because nobody has measured how much each one bothers a listener, so the total is only a warning light.
 
-| Faults per minute | Oldest-note stealing | Previous version | This version |
+| Per minute | Before loudness balancing | a20993d | This version |
 |---|---|---|---|
-| 62 ShinkoNetCavy songs | 355.9 | 40.2 | 57.9 |
-| 68 songs with a labelled melody | 245.1 | 22.7 | 32.8 |
-| 378 mixed songs | 264.7 | 26.1 | 35.1 |
+| Lead breaks, 62 ShinkoNetCavy songs | 1.6 | 1.6 | **0.6** |
+| Lead breaks, 68 songs with a labelled melody | 1.0 | 0.8 | **0.4** |
+| Lead breaks, 378 mixed songs | 2.3 | 2.4 | **1.5** |
+| All faults, ShinkoNetCavy | 46.9 | 40.2 | 78.2 |
 
-The two measures disagree about the last step. The rise comes mostly from missing bottom notes, uneven chords and cut notes.
+The first column is the old router with the current sound. The total rises because doubling takes channels from chords, which counts as uneven chords and skipped notes; the listener finds breaks in the melody far worse than those.
 
 `evaluate` guards against buying cleanliness with silence. It weighs notes by partial loudness and reports how much of the melody and bass survives in the same 508 songs:
 
 | Router | Melody | Bass | Labelled melody (68 other songs) |
 |---|---|---|---|
-| **this plugin** | **0.958** | **0.898** | **0.950** |
+| **this plugin** | **0.966** | **0.902** | **0.962** |
 | converter rules, without song lookahead | 0.885 | 0.748 | 0.878 |
 | oldest-note stealing | 0.845 | 0.807 | 0.858 |
 
@@ -92,7 +107,7 @@ The two measures disagree about the last step. The rise comes mostly from missin
 
 | Script | Purpose |
 |---|---|
-| `calibrate_programs.py`, `gen_tables.py` | measure envelopes of GM instruments on a VST synth, generate (from two measurements) `ProgramTable.h` and `SampleData.h` |
+| `calibrate_programs.py`, `gen_tables.py` | measure envelopes of GM instruments on a VST synth, generate `ProgramTable.h` and `SampleData.h` |
 | `measure_loudness.py`, `usage.py`, `gen_loudness.py` | measure instrument loudness on a VST synth, find the pitches each instrument usually plays, generate `LoudnessTable.h` |
 | `compare_channels.py` | compare the balance between channels of real songs with Sound Canvas VA |
 | `find_labels.py`, `make_lists.py` | find songs with a named melody track, split songs into training and test lists |
