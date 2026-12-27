@@ -106,7 +106,6 @@ public:
     }
 
     float melody(int ch) const { return channels[static_cast<size_t>(ch)].melody; }
-    float bass(int ch) const { return channels[static_cast<size_t>(ch)].bass; }
     bool active(int ch, double now) const {
         const Channel& c = channels[static_cast<size_t>(ch)];
         return c.count > 0 && now - c.lastOnset < 4.0;
@@ -159,7 +158,7 @@ private:
         float topShare = 0.3f, lowShare = 0.2f, mono = 0.7f, relLevel = -0.6f;
         float repeat = 0.2f, step = 0.4f, gap = 0.4f, coverage = 0.0f;
         float pitchMean = 60.0f, velocity = 0.7f, expressive = 0.0f;
-        float melody = 0.0f, bass = 0.0f;
+        float melody = 0.0f;
         const Program* program = nullptr;
     };
 
@@ -180,9 +179,6 @@ private:
                 v += WEIGHTS[i] * f[i];
             z[static_cast<size_t>(ch)] = std::exp(std::clamp(v, -15.0f, 15.0f));
             total += z[static_cast<size_t>(ch)];
-            const float low = 0.5f * c.lowShare + (c.program->wave == Wave::Triangle ? 0.5f : 0.0f) +
-                              (c.pitchMean < 48.0f ? 0.15f : c.pitchMean > 60.0f ? -0.4f : 0.0f);
-            c.bass = std::clamp(low, 0.0f, 1.0f);
         }
         if (total <= 0.0f)
             return;

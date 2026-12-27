@@ -373,12 +373,6 @@ private:
         return std::min(amplitude, n.voice == SAW ? 1.4f : 1.0f); // pila ma zapas: 42 stopnie zamiast 30
     }
 
-    static float noiseGainDb(const MidiChannel& c, int key) {
-        if (!c.drums)
-            return loudness::at(PROGRAM_GAIN[c.program], static_cast<float>(key));
-        return key < 27 || key > 87 ? 0.0f : DRUM_GAIN[static_cast<size_t>(drums::kitOf(c.program))][static_cast<size_t>(key - 27)];
-    }
-
     static float drumValue(const DrumSound& sound, float amplitude) { return sound.weight * (0.4f + 0.6f * std::min(1.0f, amplitude)); }
 
     bool sampleContested(int key) const {
@@ -392,7 +386,7 @@ private:
     bool hit(const DrumSound& sound, int ch, int key, int velocity) {
         DrumHit& slot = sound.usesSample() ? sampleHit : noiseHit;
         const MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
-        float amplitude = midiGain(velocity, c, midi.masterVolume);
+        const float amplitude = midiGain(velocity, c, midi.masterVolume);
         const float value = drumValue(sound, amplitude);
         for (const UpcomingDrum& next : upcomingDrums) // zaraz przerwie je mocniejsze uderzenie
             if (next.start <= time + CHORD && next.sample == sound.usesSample() && next.key != key && next.value > value)
@@ -403,8 +397,6 @@ private:
             if (!sameHit && value < slot.value * std::max(0.0f, left) * router.params.drumSteal)
                 return false;
         }
-        if (!sound.usesSample())
-            amplitude *= std::pow(10.0f, noiseGainDb(c, key) / 20.0f);
         slot = {.sound = sound, .hitId = slot.hitId + 1, .channel = ch, .key = key, .velocity = velocity, .start = time, .amplitude = std::min(1.0f, amplitude), .value = value};
         return true;
     }

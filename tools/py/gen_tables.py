@@ -1,18 +1,20 @@
 """Generuje src/music/ProgramTable.h i src/music/SampleData.h.
 Fala i wypelnienie pochodza z InstrumentBase.h (MidiToFamiTrackerConverter), obwiednie z calibrate_programs.py.
-Uzycie: gen_tables.py <katalog konwertera> <programs.json> <katalog src/music>"""
+Uzycie: gen_tables.py <katalog konwertera> <atak i opadanie.json> <wybrzmienie.json> <katalog src/music>
+Pierwszy pomiar pochodzi z soundfontu, drugi z Sound Canvas VA: ataki i opadanie z SCVA brzmialy na NES gorzej."""
 import json, re, sys
 import numpy as np
 
-conv, cal, out = sys.argv[1:4]
+conv, cal, tail, out = sys.argv[1:5]
 src = open(conv + '/InstrumentBase.h', encoding='utf-8').read()
-P = json.load(open(cal))
+P, R = json.load(open(cal)), json.load(open(tail))
 wave = {}
 for m in re.finditer(r'gm\[(\d+)\] = \{ Preset\((\w+), ([\w.]+), \w+(?:, (\w+))?', src):
     wave[int(m[1])] = (m[2], m[3], m[4] or '')
 rows = []
+keys = lambda m: [k for k in ('48', '60', '72') if m[k]['peak'] > -70]
 for i in range(128):
-    ks = [k for k in ('48', '60', '72') if P[str(i)][k]['peak'] > -70]
+    ks = keys(P[str(i)])
     if not ks: rows.append((i, 5, 0, 0, 0, 200)); continue
     q = []
     for k in ks:
@@ -21,8 +23,9 @@ for i in range(128):
         a1 = pk + 6; a2 = min(48, pk + 36)
         knee = min(0., lv(a1 - 1, a1 + 2)); r1 = -knee / .3
         end = lv(a2 - 2, a2 + 1); r2 = max(0., (knee - end) / ((a2 - a1) * .05))
-        q.append((c['attack'], r1, knee, r2, min(600., max(15., c['release']))))
-    at, r1, kn, r2, rel = np.median(q, 0)
+        q.append((min(120., c['attack']) / 3, r1, knee, r2)) # pomiar trwa do szczytu, tabela liczy do polowy amplitudy
+    at, r1, kn, r2 = np.median(q, 0)
+    rel = np.median([min(600., max(15., R[str(i)][k]['release'])) for k in keys(R[str(i)])] or [200])
     if r2 < 4: r2 = 0
     if r2 == 0 and kn > -7: r1 = kn = 0       # brzmienie podtrzymywane; dudnienia chorusa pomijamy
     rows.append((i, at, r1, kn, min(60, r2), rel))
