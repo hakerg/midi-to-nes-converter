@@ -5,31 +5,18 @@
 //   evaluate <lista> --dump plik.bin    cechy kanalow do nauki rozpoznawania melodii
 #include "common/BaselineRouters.h"
 #include "common/Metrics.h"
+#include "common/Parallel.h"
 #include "common/ParamsFile.h"
-#include <atomic>
-#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <memory>
-#include <mutex>
 #include <sstream>
-#include <thread>
 
 struct Song {
     std::filesystem::path path;
     int melody = -1;
     std::unique_ptr<MidiFile> file;
 };
-
-static void parallel(size_t count, const std::function<void(size_t)>& job) {
-    std::atomic<size_t> next = 0;
-    std::vector<std::jthread> pool;
-    const unsigned threads = std::max(1u, std::thread::hardware_concurrency() * 3 / 4);
-    for (unsigned t = 0; t < threads; t++)
-        pool.emplace_back([&] {
-            for (size_t i; (i = next++) < count;) job(i);
-        });
-}
 
 struct Result {
     Scores scores;

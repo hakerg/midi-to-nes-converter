@@ -18,9 +18,9 @@ The plugin plays everything 200 ms late, so it knows that much of the future. Be
 
 1. **Looking ahead** (`Arranger`, `Synth`). Every event is announced on arrival and played 200 ms later. The delay is constant, so rhythm does not change. Notes due within 21 ms count as one chord, since chord notes often arrive a few milliseconds apart. The rest of the preview tells the router which parts are about to enter and which notes are short. Longer previews, tried up to 1 s, gain little more.
 2. **Role detection** (`ChannelAnalyzer`). For each MIDI channel it tracks how often it is the top or bottom voice, how monophonic, loud and varied it is, and so on. A softmax regression, trained on songs whose melody track is labelled, turns this into the probability that the channel carries the melody.
-3. **Planning by part** (`NoteRouter`). NES channels are given to parts (MIDI channels), not to single notes. A part asks for as many voices as it plays at once. The first voice of every part counts more than further chord notes, and melody counts most. A part that keeps playing holds its channels against newcomers, and loses that advantage only in a longer rest. A part in unison with a more important one gives way. A channel is kept free for a part about to enter. When most parts stop at once and the preview does not show them returning, a section has ended, and a newly entering part may complete its chords on their silent channels. A part that gets no channel stays silent instead of slipping odd notes into gaps.
-4. **One sound per part.** The four pulse channels sound alike, so moving between them is inaudible, but saw and triangle are not. A chord is therefore never spread over different waveforms.
-5. **Choosing notes.** When a part has more notes than channels, it keeps the voice that is outermost in the whole song: usually the top one, the bottom one if nothing else plays the bass. A note that a better one of its part would cut before half its length does not start at the expense of a longer note, and a held note resists being cut that early. Voices never cross: notes and channels are matched in pitch order with the smallest total leap.
+3. **Planning by part** (`NoteRouter`). NES channels are given to parts (MIDI channels), not to single notes. The four pulse channels sound alike, so it only matters how many of them each part gets and who gets the saw and the triangle. That is few enough combinations to find the best one exactly at every attack. A split gains for the weight of its parts (melody most, further chord notes less) and loses for every audible fault it would cause: a cut note, a line that falls silent or changes waveform, a chord thinner than the one before. A silent part keeps a weak claim to its channels. A part in unison with a more important one gives way.
+4. **One sound per part.** Saw and triangle do sound different, so a chord is therefore never spread over different waveforms.
+5. **Choosing notes.** When a part has more notes than channels, it keeps the voice that is outermost in the whole song: usually the top one, the bottom one if nothing else plays the bass. Notes already played by a more important part are dropped first. A note that a better one of its part would cut before half its length does not start at the expense of a longer note, and a held note resists being cut that early. Voices never cross: notes and channels are matched in pitch order with the smallest total leap.
 
 Decisions are made only at an attack: a skipped note never enters late, and a sounding note never moves to another channel.
 
@@ -28,27 +28,29 @@ Noise and DPCM work separately: a new hit replaces the old one only if it is wor
 
 ## How it is measured
 
-`faults.py` counts audible faults per minute in what the NES channels play. It rewards neither the number of notes played nor similarity to the original: leaving out a whole part is not a fault. Each fault weighs as much as the loudness of its note. 62 songs from the ShinkoNetCavy collection, not used for tuning:
+`faults` counts audible faults per minute in what the NES channels play. It rewards neither the number of notes played nor similarity to the original: leaving out a whole part is not a fault. Each fault weighs as much as the loudness of its note. Averages for 62 songs from the ShinkoNetCavy collection, not used for tuning:
 
-| Faults per minute | Note-by-note router | First part-based router | This plugin |
+| Faults per minute | Oldest-note stealing | Previous version | This plugin |
 |---|---|---|---|
-| Line changes waveform | 54.6 | 11.3 | **0.6** |
-| Line flickers on and off | 4.0 | 2.1 | **1.3** |
-| Foreign note inside a line | 125.6 | 1.2 | **0.3** |
-| Note cut before half its length | 36.1 | **3.3** | **3.3** |
-| Note enters after its attack | 42.4 | **0** | **0** |
-| Top note of the song missing | **0.7** | 2.5 | 3.3 |
-| Bottom note of the song missing | **0.9** | 2.9 | 1.6 |
-| Chord thinner than its neighbour | **12.3** | 19.5 | 23.1 |
-| **Total** | 276.7 | 42.7 | **33.4** |
+| Line changes waveform | 198.8 | 0.6 | **0.4** |
+| Line flickers on and off | 28.0 | **1.3** | 1.6 |
+| Stray note of a silent part | 2.4 | **1.4** | 1.6 |
+| Note cut before half its length | 53.1 | 3.0 | **2.9** |
+| Top note of the song missing | 10.2 | 3.3 | **2.0** |
+| Bottom note of the song missing | 5.8 | **1.6** | 2.2 |
+| Chord thinner than its neighbour | 21.5 | 23.5 | **18.7** |
+| Loud note skipped while a pulse is idle | **0** | 5.5 | 2.6 |
+| **Total** | 319.8 | 40.2 | **32.0** |
 
-The order agrees with a listener's verdict on two songs, which is all the validation it has. `tune.py` (CMA-ES) minimises the total. `trace` and `roll.py` draw what each channel plays.
+Other songs not used for tuning: 21.5 to **16.7** for 68 with a labelled melody, 25.8 to **21.5** for 378 mixed ones. Of all 508, 315 improved and 87 got worse by more than 0.5.
+
+`tune.py` (CMA-ES) set the weights on 1047 songs. No kind of fault may rise there in any group of songs, so the result does not depend on how the kinds are weighed against each other. The measure itself is a model of a listener, checked only against one person's verdicts on two songs. It ignores drums and does not notice a part playing on a waveform that is not its own, so the two weights behind these are set by hand.
 
 `evaluate` guards against buying cleanliness with silence. It weighs notes by partial loudness and reports how much of the melody and bass survives:
 
 | Router | Melody | Bass | Labelled melody (68 other songs) |
 |---|---|---|---|
-| **this plugin** | **0.975** | **0.920** | **0.961** |
+| **this plugin** | **0.961** | **0.910** | **0.948** |
 | converter rules, without song lookahead | 0.881 | 0.705 | 0.873 |
 | oldest-note stealing | 0.794 | 0.789 | 0.861 |
 
@@ -78,8 +80,7 @@ The order agrees with a listener's verdict on two songs, which is all the valida
 | `calibrate_programs.py`, `gen_tables.py` | measure GM instruments on a soundfont, generate the tables in `src/music` |
 | `find_labels.py`, `make_lists.py` | find songs with a named melody track, split songs into training and test lists |
 | `train_melody.py` | train melody detection from `evaluate --dump` |
-| `tune.py` | tune `RouterParams` |
-| `faults.py` | count audible faults |
+| `tune.py` | tune `RouterParams` with `faults --serve` |
 | `roll.py` | draw what each channel plays |
 | `audio_check.py` | compare with a soundfont render |
 

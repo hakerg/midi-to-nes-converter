@@ -13,15 +13,15 @@ enum VoiceId { PULSE1, PULSE2, VRC_PULSE1, VRC_PULSE2, SAW, TRIANGLE, MELODIC_VO
 // Rozdziela kanaly NES miedzy partie (kanaly MIDI), a nie miedzy pojedyncze nuty.
 // ----------------------------------------------------------------------------
 // Sluch laczy w melodie dzwieki o tej samej barwie i bliskiej wysokosci. Dlatego partia dostaje kanal
-// na wlasnosc i trzyma go takze w pauzach, a kolejne nuty jednej linii graja na tym samym kanale.
-// Partia, dla ktorej kanalu nie ma, milczy w calosci zamiast wtracac pojedyncze nuty.
-//   1. plan:  kazda partia zglasza tyle glosow, ile gra naraz; glosy dostaja kanaly od najcenniejszego,
-//             przy czym pierwszy glos kazdej partii liczy sie bardziej niz dalsze skladniki akordow
-//   2. wybor: gdy partia gra wiecej nut, niz ma kanalow, zostaja skrajne (melodia i bas akordu)
+// na dluzej, a partia, dla ktorej kanalu nie ma, milczy w calosci zamiast wtracac pojedyncze nuty.
+//   1. plan:  przy kazdym ataku wybierany jest najlepszy z wszystkich podzialow kanalow. Podzial zyskuje
+//             za wage partii (melodia najwiecej, dalsze skladniki akordu mniej), a traci za kazda slyszalna
+//             usterke: ucieta nute, zmiane barwy, linie, ktora milknie, akord cienszy od poprzedniego
+//   2. wybor: gdy partia gra wiecej nut, niz ma kanalow, zostaja skrajne (melodia i bas akordu),
+//             a najpierw odpadaja te, ktore gra juz inna partia
 //   3. nuta trafia na ten z kanalow swojej partii, ktory ostatnio gral najblizej
 //   4. podglad: kanal czeka na partie, ktora zaraz wejdzie; nuta, ktora i tak zostalaby zaraz ucieta,
 //             nie zaczyna sie kosztem dluzszej
-//   5. zmiana sekcji: gdy wiekszosc partii konczy naraz, nowa partia uzupelnia akord ich kanalami
 // Decyzje zapadaja tylko przy ataku. Nuta raz pominieta juz nie wchodzi, a grajaca nie zmienia kanalu.
 // ============================================================================
 class NoteRouter {
@@ -41,11 +41,10 @@ public:
         if (std::ranges::all_of(notes, &Note::decided))
             return;
         findSilent(notes, preview);
-        plan();
-        if (sectionEnded())
-            completeChords();
+        plan(notes, preview);
         for (int ch = 0; ch < CHANNELS; ch++)
             place(ch, notes, preview, now);
+        remember(notes);
         for (Note& n : notes)
             n.decided = true;
     }
@@ -53,9 +52,9 @@ public:
 private:
     static constexpr int CHANNELS = 16;
     static constexpr float LEGATO = 0.06f;   // s; krotsze nakladanie sie nut to legato, nie dwuglos
-    static constexpr float LEGATO_STEP = 7.5f; // polton; szerszy odstep to od razu osobny glos
     static constexpr float SMOOTHING = 3.0f; // s
-    static constexpr double SETTLED = 2.0;   // s; partia grajaca krocej nalezy do nowej sekcji
+    static constexpr float LINE_GAP = 1.0f;  // s; po dluzszej ciszy partia zaczyna nowa linie
+    static constexpr double TOGETHER = 0.03; // s; tak blisko siebie wchodza nuty jednego akordu
 
     struct Line { // kanal NES
         int owner = -1;
@@ -66,11 +65,14 @@ private:
     };
     struct Part { // kanal MIDI
         std::array<double, MELODIC_VOICES> lastVoices; // kiedy ostatnio gralo naraz k+1 glosow
+        double lastPlayed = -100.0; // kiedy ostatnio byla slyszalna
         float weight = 0.0f, melody = 0.0f, bass = 0.0f, doubled = 0.0f, pitch = 60.0f;
         float side = 0.0f; // > 0: dolny glos partii bywa najnizszy w utworze czesciej, niz gorny najwyzszy
         bool low = false;  // wtedy, gdy brakuje kanalow, zostaje dolny
         const Program* program = nullptr;
-        double entered = -100.0; // poczatek gry po ostatniej dluzszej przerwie
+        int wave = -1;             // na jakiej fali ostatnio grala
+        double lastAttack = -100.0; // ostatni akord (albo pojedyncza nuta):
+        int size = 0, heard = 0;    // ile mial nut i ile z nich zagrano
         Part() { lastVoices.fill(-100.0); }
     };
 
@@ -84,6 +86,7 @@ private:
                 Line& l = lines[static_cast<size_t>(n.voice)];
                 l.note = &n;
                 if (n.sounding) {
+                    parts[static_cast<size_t>(n.channel)].lastPlayed = now;
                     l.lastUse = now;
                     l.pitch = n.pitch;
                 }
@@ -123,8 +126,6 @@ private:
                 continue;
             const bool entering = now - p.lastVoices[0] > params.hold;
             const float a = entering ? 1.0f : blend;
-            if (entering)
-                p.entered = now;
             p.weight += (weightOf(level[static_cast<size_t>(ch)]) - p.weight) * a;
             p.melody += (analyzer.melody(ch) - p.melody) * a;
             p.bass += (analyzer.bass(ch) - p.bass) * a;
@@ -166,7 +167,6 @@ private:
                         p.pitch = n.pitch;
                     }
                 p.weight = weightOf(level);
-                p.entered = now;
                 p.melody = analyzer.melody(ch);
                 p.bass = analyzer.bass(ch);
             }
@@ -185,48 +185,14 @@ private:
         std::ranges::for_each(preview.later, playing);
     }
 
-    bool settled(size_t ch) const { return now - parts[ch].entered > SETTLED; }
-
-    // Pauza jednej partii to oddech. Gdy naraz milknie kilka, wiecej niz gra dalej, skonczyla sie sekcja.
-    bool sectionEnded() const {
-        int stopped = 0, going = 0;
-        for (size_t ch = 0; ch < parts.size(); ch++) {
-            stopped += silent[ch] && now - parts[ch].lastVoices[0] < params.hold;
-            going += !silent[ch] && settled(ch);
-        }
-        return stopped >= 3 && stopped > going;
-    }
-
-    // Kanaly zarezerwowane przez partie skonczonej sekcji dostaja brakujace glosy akordow nowych partii.
-    void completeChords() {
-        for (int ch = 0; ch < CHANNELS; ch++) {
-            const Part& p = parts[static_cast<size_t>(ch)];
-            const auto lead = std::ranges::find(lines, ch, &Line::target);
-            if (lead == lines.end() || silent[static_cast<size_t>(ch)] || settled(static_cast<size_t>(ch)))
-                continue;
-            const int wave = waveOf(static_cast<int>(lead - lines.begin()));
-            auto k = static_cast<size_t>(std::ranges::count(lines, ch, &Line::target));
-            for (int v = 0; v < MELODIC_VOICES && k < MELODIC_VOICES && p.lastVoices[k] == now; v++) {
-                Line& l = lines[static_cast<size_t>(v)];
-                const bool idle = l.target < 0 || silent[static_cast<size_t>(l.target)];
-                if (l.target == ch || !idle || waveOf(v) != wave || fit(p, v) < 0.5f || (l.note && audible(*l.note)))
-                    continue;
-                l.target = ch;
-                k++;
-            }
-        }
-    }
-
     float weightOf(float level) const { return std::exp(params.loudness * 0.0693f * (level - loudestNow)); }
 
     // Ile glosow gra partia. Nakladanie sie kolejnych nut w legato to wciaz jedna linia.
     int voicesOf(int ch, const std::vector<Note>& notes, const std::vector<Note>& upcoming, double now) {
         int held = 0, fresh = 0;
-        float freshPitch = 0.0f;
         Part& p = parts[static_cast<size_t>(ch)];
         const auto attack = [&](const Note& n) {
             fresh++;
-            freshPitch = n.pitch;
             p.pitch = fresh == 1 ? n.pitch : std::min(p.pitch, n.pitch);
         };
         for (const Note& n : upcoming)
@@ -235,7 +201,7 @@ private:
             if (n.channel == ch && n.age(now) < LEGATO && audible(n)) attack(n);
         for (const Note& n : notes)
             if (n.channel == ch && n.age(now) >= LEGATO && audible(n))
-                held += fresh == 0 || std::abs(n.pitch - freshPitch) > LEGATO_STEP || held > 0;
+                held += fresh == 0 || n.endsAt > now + params.legato;
         return held + fresh;
     }
 
@@ -268,52 +234,174 @@ private:
     }
 
     static int waveOf(int voice) { return voice == SAW || voice == TRIANGLE ? voice : PULSE1; } // pulse obu ukladow brzmia tak samo
-    static bool sameWave(int a, int b) { return waveOf(a) == waveOf(b); }
 
-    void plan() {
-        std::array<int, CHANNELS> given{}, first{};
+    struct Demand { // sytuacja partii w chwili planowania
+        int attacks = 0;            // ile nut wlasnie wchodzi
+        int covered = 0;            // ile z nich i tak slychac, bo gra je wazniejsza partia
+        bool top = false, bottom = false;
+        std::array<float, MELODIC_VOICES> cuts{}; // ile kosztuje przerwanie jej grajacych nut, od najtanszej
+        int sounding = 0, wave = -1;
+    };
+
+    void listDemands(const std::vector<Note>& notes, const Preview& preview) {
+        demands = {};
+        const Note *highest = nullptr, *lowest = nullptr;
+        const auto attack = [&](const Note& n) { demands[static_cast<size_t>(n.channel)].attacks++; };
+        const auto extend = [&](const Note& n) {
+            if (n.level < loudestNow - 7.0f) return;
+            if (!highest || n.pitch > highest->pitch) highest = &n;
+            if (!lowest || n.pitch < lowest->pitch) lowest = &n;
+        };
+        for (const Note& n : notes) {
+            if (audible(n) && (n.voice >= 0 || !n.decided)) extend(n);
+            if (!n.decided) {
+                attack(n);
+                demands[static_cast<size_t>(n.channel)].covered += doubles(n, notes);
+            }
+        }
+        for (const Note& n : preview.chord) {
+            attack(n);
+            extend(n);
+        }
+        if (highest && !highest->decided) demands[static_cast<size_t>(highest->channel)].top = true;
+        if (lowest && !lowest->decided && lowest->pitch < 55.0f) demands[static_cast<size_t>(lowest->channel)].bottom = true;
+        for (int v = 0; v < MELODIC_VOICES; v++)
+            if (const Note* n = lines[static_cast<size_t>(v)].note; n && audible(*n)) {
+                Demand& d = demands[static_cast<size_t>(n->channel)];
+                const double half = n->start + 0.5 * (std::min(n->endsAt, preview.horizon) - n->start);
+                d.cuts[static_cast<size_t>(d.sounding++)] = now < half - 0.01 ? params.cut : params.cutLate;
+                d.wave = waveOf(v);
+            }
+        for (Demand& d : demands)
+            std::sort(d.cuts.begin(), d.cuts.begin() + d.sounding);
+    }
+
+    // Ile warte jest danie partii `count` kanalow danej fali (count = 0: milczy).
+    float worth(int ch, int wave, int count) const {
+        const Part& p = parts[static_cast<size_t>(ch)];
+        const Demand& d = demands[static_cast<size_t>(ch)];
+        const float needed = 1.0f - params.doubled * p.doubled;
+        const bool line = now - p.lastAttack < LINE_GAP + 0.5f && p.size > 0; // przyblizenie: przerwe liczymy od ataku
+        float x = 0.0f;
+        const float fits = count ? fit(p, wave) : 0.0f;
+        for (int k = 0; k < count; k++) {
+            const float rest = std::min(1.0f, static_cast<float>(now - p.lastVoices[static_cast<size_t>(k)]) / params.hold);
+            float value = (k == 0 ? 1.0f + params.melody * p.melody + params.bass * p.bass : params.second * std::pow(params.further, static_cast<float>(k - 1)));
+            value *= (1.0f - rest * rest) * (silent[static_cast<size_t>(ch)] ? params.reserve : 1.0f); // rezerwacja kanalu w pauzie slabnie
+            if (p.wave == wave && k < std::max(p.heard, d.sounding)) {
+                const float pause = std::clamp(static_cast<float>(now - p.lastPlayed) / params.hold, 0.0f, 1.0f);
+                value *= 1.0f + (params.stick - 1.0f) * (1.0f - pause * pause) * (k == 0 ? 1.0f : params.chordGrip);
+            }
+            x += value * fits * needed;
+        }
+        if (line && d.attacks > 0) {
+            if (p.heard > 0 && count == 0) x -= params.leave * needed;
+            if (p.heard == 0 && count > 0) x -= params.enter;
+            if (p.heard > 0 && count > 0 && p.wave >= 0 && p.wave != wave) x -= params.shift;
+            const int played = std::min(count + d.covered, d.attacks);
+            if (d.attacks == p.size && p.heard > 0 && played > 0 && played != p.heard)
+                x -= (played < p.heard ? params.thin : params.thick) * (std::min(played, p.heard) == 1 ? 1.0f : 0.3f);
+        }
+        const int kept = wave == d.wave ? count : 0;
+        for (int k = 0; k < d.sounding - kept; k++)
+            x -= d.cuts[static_cast<size_t>(k)];
+        if (count == 0)
+            x -= (d.top ? params.top : 0.0f) + (d.bottom ? params.bottom : 0.0f);
+        return x * p.weight;
+    }
+
+    // Kanaly pulse brzmia tak samo, wiec wystarczy ustalic, ile ich dostaje kazda partia, a kto pile i trojkat.
+    // Stanow jest tylko 5 * 2 * 2, dlatego najlepszy podzial da sie znalezc dokladnie (jak w problemie plecakowym).
+    // Akord partii nie miesza fal, wiec na pile albo trojkacie gra ona jednym glosem.
+    void plan(const std::vector<Note>& notes, const Preview& preview) {
+        listDemands(notes, preview);
+        constexpr int PULSES = 4, STATES = (PULSES + 1) * 4;
+        struct Choice { int wave = -1, count = 0; };
+        std::array<float, STATES> best;
+        best.fill(-1e9f);
+        best[0] = 0.0f;
+        std::array<std::array<Choice, STATES>, CHANNELS> choice{};
+        const auto state = [](int pulses, int rest) { return pulses * 4 + rest; };
+        for (int ch = 0; ch < CHANNELS; ch++) {
+            const Part& p = parts[static_cast<size_t>(ch)];
+            if (!p.program || now - p.lastVoices[0] > params.hold)
+                continue;
+            std::array<float, PULSES + 3> gain; // 0..4 pulse, pila, trojkat
+            for (int n = 0; n <= PULSES; n++)
+                gain[static_cast<size_t>(n)] = n && now - p.lastVoices[static_cast<size_t>(n - 1)] > params.hold ? -1e9f : worth(ch, PULSE1, n);
+            gain[PULSES + 1] = worth(ch, SAW, 1);
+            gain[PULSES + 2] = worth(ch, TRIANGLE, 1);
+            std::array<float, STATES> after;
+            after.fill(-1e9f);
+            for (int used = 0; used <= PULSES; used++)
+                for (int rest = 0; rest < 4; rest++) {
+                    const float before = best[static_cast<size_t>(state(used, rest))];
+                    if (before < -1e8f) continue;
+                    const auto offer = [&](int s, float x, Choice c) {
+                        if (before + x > after[static_cast<size_t>(s)]) {
+                            after[static_cast<size_t>(s)] = before + x;
+                            choice[static_cast<size_t>(ch)][static_cast<size_t>(s)] = c;
+                        }
+                    };
+                    for (int n = 0; used + n <= PULSES; n++) offer(state(used + n, rest), gain[static_cast<size_t>(n)], {PULSE1, n});
+                    if (!(rest & 1)) offer(state(used, rest | 1), gain[PULSES + 1], {SAW, 1});
+                    if (!(rest & 2)) offer(state(used, rest | 2), gain[PULSES + 2], {TRIANGLE, 1});
+                }
+            best = after;
+        }
+        std::array<int, CHANNELS> pulses{};
         for (Line& l : lines)
             l.target = -1;
-        for (int step = 0; step < MELODIC_VOICES; step++) {
-            float best = 0.0f;
-            int bestPart = -1, bestVoice = -1;
-            for (int ch = 0; ch < CHANNELS; ch++) {
-                const Part& p = parts[static_cast<size_t>(ch)];
-                const int k = given[static_cast<size_t>(ch)];
-                if (!p.program || k >= MELODIC_VOICES || now - p.lastVoices[static_cast<size_t>(k)] > params.hold)
-                    continue;
-                float value = p.weight * (1.0f - params.doubled * p.doubled);
-                const float rest = static_cast<float>(now - p.lastVoices[static_cast<size_t>(k)]) / params.hold;
-                value *= 1.0f - rest * rest; // rezerwacja kanalu w pauzie slabnie
-                value *= k == 0 ? 1.0f + params.melody * p.melody + params.bass * p.bass
-                                : params.second * std::pow(params.further, static_cast<float>(k - 1));
-                for (int v = 0; v < MELODIC_VOICES; v++) {
-                    const Line& l = lines[static_cast<size_t>(v)];
-                    if (l.target >= 0)
-                        continue;
-                    float x = value * fit(p, v);
-                    if (k > 0 && !sameWave(first[static_cast<size_t>(ch)], v)) // akord partii nie miesza fal
-                        x *= params.mixed;
-                    if (l.owner == ch) {
-                        // Przewaga wlasciciela slabnie dopiero w dluzszej pauzie, a nie miedzy nutami.
-                        const float silence = std::clamp(static_cast<float>(now - l.lastUse) / params.hold, 0.0f, 1.0f);
-                        const float grip = (params.stick - 1.0f) * (1.0f - silence * silence);
-                        x *= 1.0f + (k == 0 ? grip : grip * params.chordGrip); // skladnik akordu ustepuje nowej partii
-                    }
-                    if (x > best) {
-                        best = x;
-                        bestPart = ch;
-                        bestVoice = v;
-                    }
-                }
+        int s = static_cast<int>(std::ranges::max_element(best) - best.begin());
+        for (int ch = CHANNELS; ch-- > 0;) {
+            const Part& p = parts[static_cast<size_t>(ch)];
+            if (!p.program || now - p.lastVoices[0] > params.hold)
+                continue;
+            const Choice c = choice[static_cast<size_t>(ch)][static_cast<size_t>(s)];
+            if (c.count == 0) continue;
+            if (c.wave == PULSE1) {
+                pulses[static_cast<size_t>(ch)] = c.count;
+                s -= state(c.count, 0);
+            } else {
+                lines[static_cast<size_t>(c.wave)].target = ch;
+                s -= c.wave == SAW ? 1 : 2;
             }
-            if (bestPart < 0)
-                break;
-            lines[static_cast<size_t>(bestVoice)].target = bestPart;
-            if (!given[static_cast<size_t>(bestPart)])
-                first[static_cast<size_t>(bestPart)] = bestVoice;
-            given[static_cast<size_t>(bestPart)]++;
         }
+        // Najpierw kanaly, na ktorych partia wlasnie gra, potem jej dotychczasowe, potem wolne, na koncu zajete przez inne.
+        for (int pass = 0; pass < 4; pass++)
+            for (int ch = 0; ch < CHANNELS; ch++)
+                while (pulses[static_cast<size_t>(ch)] > 0) {
+                    int found = -1;
+                    for (int v = PULSE1; v <= VRC_PULSE2; v++) {
+                        const Line& l = lines[static_cast<size_t>(v)];
+                        const bool busy = l.note && audible(*l.note);
+                        if (l.target >= 0 || (pass == 0 && !(busy && l.note->channel == ch)) || (pass == 1 && (busy || l.owner != ch)) || (pass == 2 && busy))
+                            continue;
+                        const auto better = [&](const Line& o) { // z grajacych zostaje skrajna, z wolnych najdluzej nieuzywany
+                            return pass == 0 ? (parts[static_cast<size_t>(ch)].low ? l.pitch < o.pitch : l.pitch > o.pitch) : l.lastUse < o.lastUse;
+                        };
+                        if (found < 0 || better(lines[static_cast<size_t>(found)])) found = v;
+                    }
+                    if (found < 0) break;
+                    lines[static_cast<size_t>(found)].target = ch;
+                    pulses[static_cast<size_t>(ch)]--;
+                }
+    }
+
+    // Zapamietuje, ile nut kazdego akordu zagrano: od tego zalezy, co bedzie brzmialo jak zmiana.
+    void remember(const std::vector<Note>& notes) {
+        for (const Note& n : notes) {
+            if (n.decided) continue;
+            Part& p = parts[static_cast<size_t>(n.channel)];
+            if (now - p.lastAttack > TOGETHER) {
+                p.size = p.heard = 0;
+                p.lastAttack = now;
+            }
+            p.size++;
+            p.heard += n.voice >= 0 || doubles(n, notes);
+        }
+        for (int v = 0; v < MELODIC_VOICES; v++)
+            if (const Note* n = lines[static_cast<size_t>(v)].note) parts[static_cast<size_t>(n->channel)].wave = waveOf(v);
     }
 
     struct Candidate {
@@ -353,6 +441,8 @@ private:
             }
             if (!c.note)
                 continue;
+            if (c.isNew && chords && doubles(*c.note, notes))
+                c.score -= params.unison;
             const double start = c.note->start, half = start + 0.5 * (std::min(c.note->endsAt, preview.horizon) - start);
             if (!c.isNew)
                 c.score += now < half - 0.01 ? params.keepHeld : 0.0f;
@@ -417,6 +507,7 @@ private:
     std::vector<Candidate> candidates;
     std::vector<int> freeVoices;
     std::array<bool, CHANNELS> silent{};
+    std::array<Demand, CHANNELS> demands{};
     double lastObserved = 0.0, now = 0.0;
     float loudestNow = 0.0f; // dB
 };
