@@ -7,13 +7,14 @@ Nie nagradza liczby zagranych nut ani podobienstwa do oryginalu: partia pominiet
   spoznione - nuta wchodzi po ataku
   melodia   - brak nuty, ktora jest najwyzsza i jedna z najglosniejszych w calym utworze w tej chwili
   bas       - brak najnizszej
+  akord     - z dwoch kolejnych akordow partii, w MIDI rownie licznych, jeden gra mniej glosow niz drugi
 Linia = najwyzszy albo najnizszy glos kanalu MIDI. Usterka wazy tyle, ile glosnosc nuty wzgledem najglosniejszej w poblizu.
 Uzycie: faults.py <trace.exe> <lista> [ile] [params.txt...] [--each]"""
 import bisect, os, subprocess, sys, tempfile
 from concurrent.futures import ProcessPoolExecutor
 from collections import defaultdict
 import numpy as np
-NAMES = ['barwa', 'migotanie', 'wtracenia', 'uciete', 'spoznione', 'melodia', 'bas', 'RAZEM', 'glosow']
+NAMES = ['barwa', 'migotanie', 'wtracenia', 'uciete', 'spoznione', 'melodia', 'bas', 'akord', 'RAZEM', 'glosow']
 
 def distance(a, b):
     if a == b: return 0.0
@@ -35,7 +36,7 @@ def analyse(path, events=None):
     for c, k, s, e, l in N.values():
         for t in range(int(s), int(e) + 1): sec[t] = max(sec[t], l)
     w = {i: 2 ** ((n[4] - max(sec[int(n[2]) + d] for d in (-1, 0, 1))) / 10) for i, n in N.items()}
-    out = np.zeros(7)
+    out = np.zeros(8)
     def fault(k, i, x=1.0):
         out[k] += w[i] * x
         if events is not None and x > 0: events.append((N[i][2], NAMES[k], N[i][0], N[i][1], round(w[i] * x, 2)))
@@ -65,6 +66,16 @@ def analyse(path, events=None):
                 if all(sign * N[i][1] >= sign * N[j][1] for j in held + chord): line.append(i)
             lines.append(line)
         if lines[0] == lines[1]: lines.pop()
+        chords = []
+        for i in ids:
+            if N[i][3] - N[i][2] <= .1: continue
+            if chords and N[i][2] - N[chords[-1][0]][2] < .03: chords[-1].append(i)
+            else: chords.append([i])
+        for a, b in zip(chords, chords[1:]):
+            if len(a) != len(b) or len(a) < 2 or N[b[0]][2] - max(N[i][3] for i in a) > 1.0: continue
+            p, q = (sum(i in first or covered(i) for i in c) for c in (a, b))
+            if p and q and p != q: # utrata calej harmonii razi bardziej niz jednego z kilku skladnikow
+                fault(7, max((i for i in (a if p < q else b) if i not in first and not covered(i)), key=w.get), 1.0 if min(p, q) == 1 else .3)
         done = set(); flicker = [defaultdict(list) for _ in lines]
         for x, line in enumerate(lines):
             for i, j in zip(line, line[1:]):
@@ -118,6 +129,6 @@ if __name__ == '__main__':
         for par in argv[4:] or [None]:
             r = [(f, x) for f, x in zip(fs, p.map(one, [(exe, f, par) for f in fs])) if x]
             m = np.array([x for _, x in r]); name = os.path.basename(par)[:14] if par else 'domyslne'
-            print('%-14s' % name + '  '.join('%9.1f' % v for v in m.mean(0)), ' mediana %.1f  p90 %.1f  n %d' % (np.median(m[:, 7]), np.quantile(m[:, 7], .9), len(r)))
+            print('%-14s' % name + '  '.join('%9.1f' % v for v in m.mean(0)), ' mediana %.1f  p90 %.1f  n %d' % (np.median(m[:, 8]), np.quantile(m[:, 8], .9), len(r)))
             if each:
-                for f, x in sorted(r, key=lambda q: -q[1][7]): print('  %7.1f  %s  %s' % (x[7], ' '.join('%6.1f' % v for v in x[:7]), os.path.basename(f)[:70]))
+                for f, x in sorted(r, key=lambda q: -q[1][8]): print('  %7.1f  %s  %s' % (x[8], ' '.join('%6.1f' % v for v in x[:8]), os.path.basename(f)[:70]))

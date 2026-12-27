@@ -21,6 +21,7 @@ enum VoiceId { PULSE1, PULSE2, VRC_PULSE1, VRC_PULSE2, SAW, TRIANGLE, MELODIC_VO
 //   3. nuta trafia na ten z kanalow swojej partii, ktory ostatnio gral najblizej
 //   4. podglad: kanal czeka na partie, ktora zaraz wejdzie; nuta, ktora i tak zostalaby zaraz ucieta,
 //             nie zaczyna sie kosztem dluzszej
+//   5. zmiana sekcji: gdy wiekszosc partii konczy naraz, nowa partia uzupelnia akord ich kanalami
 // Decyzje zapadaja tylko przy ataku. Nuta raz pominieta juz nie wchodzi, a grajaca nie zmienia kanalu.
 // ============================================================================
 class NoteRouter {
@@ -36,10 +37,13 @@ public:
     // Zapisuje wynik w Note::voice.
     void route(std::vector<Note>& notes, const Preview& preview, const ChannelAnalyzer& analyzer, double now) {
         observe(notes, preview.chord, analyzer, now);
-        foresee(preview.later, now);
+        foresee(preview.later, analyzer, now);
         if (std::ranges::all_of(notes, &Note::decided))
             return;
+        findSilent(notes, preview);
         plan();
+        if (sectionEnded())
+            completeChords();
         for (int ch = 0; ch < CHANNELS; ch++)
             place(ch, notes, preview, now);
         for (Note& n : notes)
@@ -51,6 +55,7 @@ private:
     static constexpr float LEGATO = 0.06f;   // s; krotsze nakladanie sie nut to legato, nie dwuglos
     static constexpr float LEGATO_STEP = 7.5f; // polton; szerszy odstep to od razu osobny glos
     static constexpr float SMOOTHING = 3.0f; // s
+    static constexpr double SETTLED = 2.0;   // s; partia grajaca krocej nalezy do nowej sekcji
 
     struct Line { // kanal NES
         int owner = -1;
@@ -65,6 +70,7 @@ private:
         float side = 0.0f; // > 0: dolny glos partii bywa najnizszy w utworze czesciej, niz gorny najwyzszy
         bool low = false;  // wtedy, gdy brakuje kanalow, zostaje dolny
         const Program* program = nullptr;
+        double entered = -100.0; // poczatek gry po ostatniej dluzszej przerwie
         Part() { lastVoices.fill(-100.0); }
     };
 
@@ -117,6 +123,8 @@ private:
                 continue;
             const bool entering = now - p.lastVoices[0] > params.hold;
             const float a = entering ? 1.0f : blend;
+            if (entering)
+                p.entered = now;
             p.weight += (weightOf(level[static_cast<size_t>(ch)]) - p.weight) * a;
             p.melody += (analyzer.melody(ch) - p.melody) * a;
             p.bass += (analyzer.bass(ch) - p.bass) * a;
@@ -138,7 +146,7 @@ private:
     }
 
     // Partia, ktora zaraz wejdzie, juz teraz zglasza potrzebe kanalu, wiec nikt nie zajmie go na chwile.
-    void foresee(const std::vector<Note>& later, double now) {
+    void foresee(const std::vector<Note>& later, const ChannelAnalyzer& analyzer, double now) {
         std::array<int, CHANNELS> voices{};
         for (const Note& n : later) {
             const auto together = std::ranges::count_if(later, [&](const Note& o) { return o.channel == n.channel && std::abs(o.start - n.start) < 0.02; });
@@ -158,9 +166,54 @@ private:
                         p.pitch = n.pitch;
                     }
                 p.weight = weightOf(level);
+                p.entered = now;
+                p.melody = analyzer.melody(ch);
+                p.bass = analyzer.bass(ch);
             }
             for (int k = 0; k < voices[static_cast<size_t>(ch)]; k++)
                 p.lastVoices[static_cast<size_t>(k)] = now;
+        }
+    }
+
+    // Partie, ktore milcza i wedlug podgladu zaraz nie wroca.
+    void findSilent(const std::vector<Note>& notes, const Preview& preview) {
+        silent.fill(true);
+        const auto playing = [&](const Note& n) { silent[static_cast<size_t>(n.channel)] = false; };
+        for (const Note& n : notes)
+            if (n.sounding && !n.ending) playing(n);
+        std::ranges::for_each(preview.chord, playing);
+        std::ranges::for_each(preview.later, playing);
+    }
+
+    bool settled(size_t ch) const { return now - parts[ch].entered > SETTLED; }
+
+    // Pauza jednej partii to oddech. Gdy naraz milknie kilka, wiecej niz gra dalej, skonczyla sie sekcja.
+    bool sectionEnded() const {
+        int stopped = 0, going = 0;
+        for (size_t ch = 0; ch < parts.size(); ch++) {
+            stopped += silent[ch] && now - parts[ch].lastVoices[0] < params.hold;
+            going += !silent[ch] && settled(ch);
+        }
+        return stopped >= 3 && stopped > going;
+    }
+
+    // Kanaly zarezerwowane przez partie skonczonej sekcji dostaja brakujace glosy akordow nowych partii.
+    void completeChords() {
+        for (int ch = 0; ch < CHANNELS; ch++) {
+            const Part& p = parts[static_cast<size_t>(ch)];
+            const auto lead = std::ranges::find(lines, ch, &Line::target);
+            if (lead == lines.end() || silent[static_cast<size_t>(ch)] || settled(static_cast<size_t>(ch)))
+                continue;
+            const int wave = waveOf(static_cast<int>(lead - lines.begin()));
+            auto k = static_cast<size_t>(std::ranges::count(lines, ch, &Line::target));
+            for (int v = 0; v < MELODIC_VOICES && k < MELODIC_VOICES && p.lastVoices[k] == now; v++) {
+                Line& l = lines[static_cast<size_t>(v)];
+                const bool idle = l.target < 0 || silent[static_cast<size_t>(l.target)];
+                if (l.target == ch || !idle || waveOf(v) != wave || fit(p, v) < 0.5f || (l.note && audible(*l.note)))
+                    continue;
+                l.target = ch;
+                k++;
+            }
         }
     }
 
@@ -363,6 +416,7 @@ private:
     std::array<Part, CHANNELS> parts{};
     std::vector<Candidate> candidates;
     std::vector<int> freeVoices;
+    std::array<bool, CHANNELS> silent{};
     double lastObserved = 0.0, now = 0.0;
     float loudestNow = 0.0f; // dB
 };
