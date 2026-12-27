@@ -7,7 +7,7 @@
 
 // Co gra kazdy kanal NES w calym utworze.
 struct Trace {
-    struct PlayedNote { int id, channel, key, velocity, program; double start, end; float level; }; // nuta MIDI, takze pominieta
+    struct PlayedNote { int id, channel, key, velocity, program; double start, end; float level, excess, tolerance; }; // nuta MIDI, takze pominieta
     struct Segment { int voice, note; double start, end; int timbre; float amplitude; };
     std::vector<PlayedNote> notes; // rosnaco wedlug id, czyli czasu ataku
     std::vector<Segment> segments; // wedlug czasu konca
@@ -24,6 +24,15 @@ struct Trace {
     }
 
 private:
+    // Glosnosc dla miary jest liczona tutaj, niezaleznie od routera: inaczej jego zmiana zmienialaby tez sedziego.
+    static void judge(PlayedNote& n, const Program& program, const MidiChannel& c) {
+        const float midi = loudness::gm(n.velocity) + loudness::gm(c.volume) + loudness::gm(c.expression);
+        n.level = midi + loudness::importance(program);
+        const auto key = static_cast<float>(n.key);
+        n.excess = loudness::triangleExcess(program, key, midi);
+        n.tolerance = loudness::triangleTolerance(program, key);
+    }
+
     template <class Router> void play(const MidiFile& file, const RouterParams& params, double limit) {
         auto arranger = std::make_unique<BasicArranger<Router>>();
         arranger->router.params = params;
@@ -48,7 +57,8 @@ private:
             for (const Note& n : arranger->activeNotes())
                 if (n.sounding || n.voice >= 0) {
                     auto [it, isNew] = seen.try_emplace(n.id, n.id, n.channel, n.key, n.velocity,
-                                                        arranger->midi.channels[static_cast<size_t>(n.channel)].program, now, now, n.level);
+                                                        arranger->midi.channels[static_cast<size_t>(n.channel)].program, now, now, 0.0f, 0.0f, 0.0f);
+                    if (isNew) judge(it->second, *n.program, arranger->midi.channels[static_cast<size_t>(n.channel)]);
                     if (n.sounding) it->second.end = now + DT;
                 }
             for (size_t v = 0; v < current.size(); v++) {

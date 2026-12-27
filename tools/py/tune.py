@@ -4,9 +4,9 @@ Kazda lista (np. inny rodzaj plikow) wazy tyle samo. Zaden rodzaj usterki nie mo
 (albo poprzedniej wersji) w zadnej liscie: dzieki temu wynik nie zalezy od tego, jak waza wzgledem siebie rozne usterki."""
 import argparse, os, subprocess, tempfile, time
 import numpy as np
-KINDS, CAP = 10, 150.0
+KINDS, CAP = 11, 150.0
 SPOILERS = [1, 2, 3]       # migotanie, wtracenia, uciete: jedna zla nuta psuje wiecej niz brakujacy skladnik akordu
-FIXED = ['drumSteal', 'otherWave'] # miara nie slyszy perkusji ani tego, ze partia gra na nie swojej fali
+FIXED = ['drumSteal', 'otherWave', 'overload'] # miara nie slyszy perkusji ani tego, ze partia gra na nie swojej fali
 a = argparse.ArgumentParser(); a.add_argument('exe'); a.add_argument('out'); a.add_argument('lists', nargs='+'); a.add_argument('--start')
 a.add_argument('--time', type=float, default=55); a.add_argument('--seed', type=int, default=0); a.add_argument('--sigma', type=float, default=.12)
 a.add_argument('--only'); a.add_argument('--seconds', default='120'); a.add_argument('--penalty', type=float, default=3); a.add_argument('--base-exe')

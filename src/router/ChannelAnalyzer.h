@@ -79,7 +79,7 @@ public:
             loud[ch] = std::max(loud[ch], n.level);
             best = std::max(best, n.level);
             // Samo velocity i volume: zamiar aranzera zdradza melodie lepiej niz glosnosc razem z instrumentem.
-            const float intent = n.level - loudness::phons(*n.program, static_cast<float>(n.key));
+            const float intent = n.level - loudness::importance(*n.program);
             marked[ch] = std::max(marked[ch], intent);
             mostMarked = std::max(mostMarked, intent);
         }

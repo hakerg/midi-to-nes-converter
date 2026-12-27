@@ -1,5 +1,6 @@
 """Generuje src/music/LoudnessTable.h: o ile sciszyc kazdy instrument, zeby proporcje w sonach byly jak w Sound Canvas VA.
-Uzycie: gen_loudness.py <scva.json> <nes.json> <src/music>   (pomiary z measure_loudness.py)
+Uzycie: gen_loudness.py <scva.json> <nes.json> <src/music> <usage.json>   (pomiary z measure_loudness.py, usage z usage.py)
+Zamiast <nes.json> mozna podac '-': korekty zostaja, odswieza sie tylko reszta.
 Pomiar `nes` moze pochodzic z pluginu z dowolna wczesniejsza tablica: korekta dodaje sie do niej, wiec 2-3 powtorzenia
 usuwaja bledy z zaokraglen glosnosci do 15 stopni. Bez tablicy w src/music zaczyna od zera."""
 import json, os, re, sys
@@ -8,7 +9,7 @@ KEYS = np.arange(24, 109, 12)
 # Fony. Trojkata i DPCM nie da sie sciszyc ani podglosnic. W utworach (compare_channels.py) sa cichsze niz w SCVA,
 # wiec cala reszta jest dopasowana bez zapasu; wyzsza wartosc podnosi pulse, pile i szum wzgledem nich.
 OFFSET = 0.0
-ref, nes, out = json.load(open(sys.argv[1])), json.load(open(sys.argv[2])), sys.argv[3]
+ref, nes, out, usage = json.load(open(sys.argv[1])), {} if sys.argv[2] == '-' else json.load(open(sys.argv[2])), sys.argv[3], json.load(open(sys.argv[4]))
 table = re.findall(r'\{Wave::(\w+), (\d)', open(out + '/ProgramTable.h', encoding='utf-8').read()); path = out + '/LoudnessTable.h'
 old = {}
 if os.path.exists(path):
@@ -26,8 +27,12 @@ waves = [N[p] - before[p] for p in (56, 16, 80, 81, 38)] if '56' in nes else old
 # Werbel zestawu Analog gra na szumie i DPCM naraz: pomiar obejmuje oba kanaly, a korekta szumu wyrownuje calosc.
 KITS = (0, 16, 24, 25, 48)
 drum = np.array(old['DRUM_GAIN'] if len(old.get('DRUM_GAIN', ())) == len(KITS) else np.zeros((len(KITS), 61)))
-drum += [np.array(ref[str(128 + k)]) + OFFSET - np.array(nes[str(128 + k)]) for k in KITS]
+if nes: drum += [np.array(ref[str(128 + k)]) + OFFSET - np.array(nes[str(128 + k)]) for k in KITS]
 loud = np.clip(S, np.median(S[:, 1:7], 1)[:, None] - 12, None)
+# Waznosc: o ile instrument jest glosniejszy od przecietnego na tej samej wysokosci, tam, gdzie zwykle gra. Dzieki temu
+# niski bas, cichy w fonach tylko dlatego, ze jest niski, nie traci na waznosci.
+typical = np.median(S[:120], 0)
+weight = np.clip([np.mean([np.interp(k, KEYS, S[p] - typical) for k in usage[str(p)]['keys'][1:4]]) for p in range(128)], -5, 5)
 row = lambda v: '    {' + ', '.join('%.1ff' % x for x in v) + '},'
 with open(path, 'w', encoding='utf-8', newline='\n') as f:
     f.write('#pragma once\n// Plik generowany: tools/py/gen_loudness.py. Nie edytowac recznie.\n#include <array>\n\n'
@@ -35,9 +40,10 @@ with open(path, 'w', encoding='utf-8', newline='\n') as f:
     for name, note, rows in (('PROGRAM_LOUDNESS', 'glosnosc instrumentu w Sound Canvas VA, fony (velocity i volume 100)', loud),
                              ('PROGRAM_GAIN', 'korekta dB na wlasnej fali instrumentu', gain)):
         f.write('// %s\ninline constexpr std::array<LoudnessCurve, 128> %s = {{\n%s\n}};\n\n' % (note, name, '\n'.join(row(r) + ' // %d' % i for i, r in enumerate(rows))))
+    f.write('// waznosc instrumentu, dB: glosnosc wobec przecietnego na tych samych wysokosciach\ninline constexpr std::array<float, 128> PROGRAM_IMPORTANCE = {{\n%s\n}};\n\n' % '\n'.join('    ' + ' '.join('%.1ff,' % x for x in weight[i:i + 16]) for i in range(0, 128, 16)))
     f.write('// glosnosc fal ukladu bez korekty, fony: pulse 1/8, 1/4, 1/2, pila, trojkat\ninline constexpr std::array<LoudnessCurve, 5> WAVE_LOUDNESS = {{\n%s\n}};\n\n' % '\n'.join(map(row, waves)))
     f.write('// korekta dB uderzen na kanale szumu; wiersze jak drums::Kit, klawisze 27..87\ninline constexpr std::array<std::array<float, 61>, 5> DRUM_GAIN = {{\n%s\n}};\n' % '\n'.join(map(row, np.clip(drum, -20, 6))))
 use = [p for p in range(120) if table[p][0] in ('Pulse', 'Saw')]
 e = np.median(-error[use][:, 2:6], 1)
 if '56' in nes: print('blad wobec SCVA przed korekta: mediana %.1f, odch. %.1f, max |%.1f| fona' % (np.median(e), e.std(), abs(e).max()))
-print('szum przed korekta, fony wobec SCVA (stopa DPCM pominieta):', {k: {n: round(nes[str(128 + k)][n - 27] - ref[str(128 + k)][n - 27], 1) for n in (38, 40, 41, 45, 42, 46, 49)} for k in KITS})
+if nes: print('szum przed korekta, fony wobec SCVA (stopa DPCM pominieta):', {k: {n: round(nes[str(128 + k)][n - 27] - ref[str(128 + k)][n - 27], 1) for n in (38, 40, 41, 45, 42, 46, 49)} for k in KITS})

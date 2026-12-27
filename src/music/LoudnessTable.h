@@ -269,6 +269,18 @@ inline constexpr std::array<LoudnessCurve, 128> PROGRAM_GAIN = {{
     {-1.6f, 0.0f, 2.3f, 3.0f, 2.0f, 0.3f, -1.4f, -2.5f}, // 127
 }};
 
+// waznosc instrumentu, dB: glosnosc wobec przecietnego na tych samych wysokosciach
+inline constexpr std::array<float, 128> PROGRAM_IMPORTANCE = {{
+    -3.1f, -0.1f, -1.9f, 1.2f, -3.0f, -4.1f, 0.1f, -0.4f, -4.2f, -5.0f, -5.0f, -2.3f, -5.0f, -5.0f, -2.6f, -1.5f,
+    1.0f, -5.0f, -1.3f, 2.5f, 3.3f, 1.9f, -0.3f, 3.2f, -4.7f, -0.2f, 1.7f, 0.5f, -4.0f, 2.2f, 5.0f, 1.4f,
+    -5.0f, -0.5f, 0.6f, -0.5f, -0.1f, 0.1f, 0.4f, 2.3f, 4.2f, 2.4f, 1.8f, 1.9f, 0.9f, -5.0f, -3.8f, 2.7f,
+    2.3f, 1.9f, -0.6f, -2.5f, 1.1f, -0.9f, -3.9f, 5.0f, 1.5f, 2.9f, 0.6f, 0.7f, 2.7f, 3.5f, 0.8f, 1.9f,
+    1.5f, 1.9f, 4.8f, 2.0f, 3.7f, 4.7f, 3.7f, 1.6f, 3.3f, 2.0f, -2.1f, -0.4f, 1.1f, -0.0f, -0.3f, -1.0f,
+    2.2f, 2.4f, 2.8f, 1.0f, 3.5f, 5.0f, 5.0f, 5.0f, 2.2f, -5.0f, -1.2f, 1.1f, -4.4f, -4.2f, 0.6f, -1.5f,
+    0.5f, -1.5f, -1.5f, 1.5f, 5.0f, -5.0f, -1.4f, 4.9f, 4.2f, 2.4f, -3.1f, 4.2f, -5.0f, 3.7f, 5.0f, 4.1f,
+    2.2f, -3.8f, -0.0f, -5.0f, -2.9f, -5.0f, -5.0f, -5.0f, -5.0f, -5.0f, -5.0f, -5.0f, 0.2f, -5.0f, -5.0f, 5.0f,
+}};
+
 // glosnosc fal ukladu bez korekty, fony: pulse 1/8, 1/4, 1/2, pila, trojkat
 inline constexpr std::array<LoudnessCurve, 5> WAVE_LOUDNESS = {{
     {73.3f, 74.0f, 77.1f, 78.9f, 78.2f, 77.1f, 74.7f, 68.7f},

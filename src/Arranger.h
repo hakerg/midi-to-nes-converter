@@ -85,7 +85,7 @@ public:
             else if (const Program& program = PROGRAM_TABLE[c.program]; !c.drums && isMelodic(program)) {
                 Note n{.channel = ch, .key = d1, .velocity = d2, .program = &program, .start = start};
                 n.pitch = static_cast<float>(d1) + c.pitchOffset();
-                n.level = levelOf(n, c, ahead.masterVolume);
+                setLevel(n, c, ahead.masterVolume);
                 upcoming.push_back(n);
                 std::erase_if(announced, [&](const Note& o) { return o.channel == ch && o.key == d1; });
                 announced.push_back(n);
@@ -216,7 +216,7 @@ private:
         preview.horizon = time + LOOKAHEAD_TICKS * DT;
         for (Note& n : upcoming) {
             const MidiChannel& c = ahead.channels[static_cast<size_t>(n.channel)];
-            n.level = levelOf(n, c, ahead.masterVolume);
+            setLevel(n, c, ahead.masterVolume);
             n.pitch = static_cast<float>(n.key) + c.pitchOffset();
             (n.start <= time + CHORD ? preview.chord : preview.later).push_back(n);
         }
@@ -244,7 +244,7 @@ private:
             return;
         Note n{.id = ++lastId, .channel = ch, .key = key, .velocity = velocity, .program = &program, .start = time};
         n.pitch = static_cast<float>(key) + c.pitchOffset();
-        n.level = levelOf(n, c, midi.masterVolume);
+        setLevel(n, c, midi.masterVolume);
         for (const Note& u : upcoming)
             if (u.channel == ch && u.key == key && std::abs(u.start - time) < DT)
                 n.endsAt = u.endsAt;
@@ -296,8 +296,10 @@ private:
         }
     }
 
-    static float levelOf(const Note& n, const MidiChannel& c, float masterVolume) {
-        return midiLevel(n.velocity, c, masterVolume) + loudness::phons(*n.program, static_cast<float>(n.key));
+    static void setLevel(Note& n, const MidiChannel& c, float masterVolume) {
+        const float midi = midiLevel(n.velocity, c, masterVolume);
+        n.level = midi + loudness::importance(*n.program);
+        n.excess = loudness::triangleExcess(*n.program, static_cast<float>(n.key), midi);
     }
     // Krzywa GM: kwadrat velocity, volume i expression, tak samo jak w Sound Canvas VA.
     static float midiGain(int velocity, const MidiChannel& c, float masterVolume) {
@@ -313,7 +315,7 @@ private:
         for (Note& n : notes) {
             const MidiChannel& c = midi.channels[static_cast<size_t>(n.channel)];
             const float age = n.age(time);
-            n.level = levelOf(n, c, midi.masterVolume);
+            setLevel(n, c, midi.masterVolume);
             n.pitch = static_cast<float>(n.key) + c.pitchOffset();
             if (c.modulation > 0) // GM2: 50 centow przy pelnej modulacji
                 n.pitch += 0.5f * static_cast<float>(c.modulation) / 127.0f * std::sin(6.2832f * 5.5f * age);

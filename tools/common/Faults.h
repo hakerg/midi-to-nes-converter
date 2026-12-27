@@ -23,12 +23,13 @@
 //   akord     - z dwoch kolejnych akordow partii, w MIDI rownie licznych, jeden gra mniej glosow niz drugi
 //   sciezka   - brak nuty z partii podpisanej w pliku jako melodia (tylko utwory z etykieta)
 //   pustka    - glosna nuta pominieta, choc przez wiekszosc jej trwania milczal kanal pulse
+//   zaglosno  - ciche tlo na trojkacie, ktory gra je na pelnej glosnosci (dluga nuta liczy sie wiecej)
 // Linia = najwyzszy albo najnizszy glos kanalu MIDI. Usterka wazy tyle, ile glosnosc nuty wzgledem najglosniejszej w poblizu.
 // ============================================================================
 struct Faults {
-    enum Kind { Timbre, Flicker, Foreign, Cut, Late, Melody, Bass, Chord, Track, Empty, KINDS };
+    enum Kind { Timbre, Flicker, Foreign, Cut, Late, Melody, Bass, Chord, Track, Empty, Overload, KINDS };
     static constexpr std::array<std::string_view, KINDS> NAMES = {"barwa", "migotanie", "wtracenia", "uciete", "spoznione",
-                                                                  "melodia", "bas", "akord", "sciezka", "pustka"};
+                                                                  "melodia", "bas", "akord", "sciezka", "pustka", "zaglosno"};
     static constexpr double EMPTY_WEIGHT = 0.3; // cisza razi mniej niz blad, ale bez tej kary oplacaloby sie grac malo
     std::array<double, KINDS> perMinute{};
     double voices = 0.0; // srednia liczba grajacych kanalow
@@ -69,6 +70,7 @@ private:
     std::vector<double> weight, first, duration; // first < 0 = nuta pominieta
     std::vector<int> tone;
     std::map<int, std::vector<double>> attacks; // klawisz -> ataki zagranych nut
+    std::map<int, std::vector<size_t>> byKey;   // klawisz -> zagrane nuty
 
     static double distance(int a, int b) { return a == b ? 0.0 : a > 7 || b > 7 ? 1.0 : std::min(1.0, std::abs(a - b) / 4.0); }
     double length(size_t i) const { return N[i].end - N[i].start; }
@@ -83,6 +85,14 @@ private:
         return a != it->second.end() && *a < N[i].start + 0.2;
     }
     bool heard(size_t i) const { return played(i) || covered(i); }
+    // Unisono na innej fali nie zakrywa przerwy: gdy trojkat raz wzmacnia bas, a raz nie, bas slychac na przemian w dwoch barwach.
+    bool hidden(size_t missing, size_t neighbour) const {
+        if (!covered(missing)) return false;
+        const auto wave = [](int t) { return std::max(t, 7); };
+        for (const size_t j : byKey.at(N[missing].key))
+            if (std::abs(N[j].start - N[missing].start) < 0.2 && wave(tone[j]) == wave(tone[neighbour])) return true;
+        return false;
+    }
 
     void findWeights() {
         double end = 0.0;
@@ -109,12 +119,17 @@ private:
             tone[i] = s.timbre;
         }
         for (size_t i = 0; i < N.size(); i++)
-            if (played(i)) attacks[N[i].key].push_back(N[i].start);
+            if (played(i)) {
+                attacks[N[i].key].push_back(N[i].start);
+                byKey[N[i].key].push_back(i);
+            }
         for (auto& [key, list] : attacks) std::ranges::sort(list);
         for (size_t i = 0; i < N.size(); i++) {
             if (!played(i)) continue;
             if (duration[i] < 0.5 * length(i) && length(i) > 0.15) fault(Cut, i);
             if (first[i] - N[i].start > 0.03) fault(Late, i);
+            if (tone[i] == 9 && N[i].excess > N[i].tolerance)
+                fault(Overload, i, (std::exp2(N[i].excess / 10.0) - std::exp2(N[i].tolerance / 10.0)) * std::max(1.0, duration[i] / 0.5));
         }
     }
 
@@ -159,8 +174,9 @@ private:
                 if (played(i) && played(j)) {
                     if (tone[i] != tone[j] && !done.contains({i, j})) fault(Timbre, j, distance(tone[i], tone[j]) / static_cast<double>(lines.size()));
                     done.insert({i, j});
-                } else if (played(i) != played(j) && !covered(i) && !covered(j)) {
+                } else if (played(i) != played(j)) {
                     const size_t missing = played(j) ? i : j;
+                    if (hidden(missing, played(j) ? j : i)) continue;
                     flicker[static_cast<int>(N[missing].start / 4.0)][x].push_back(missing);
                 }
             }

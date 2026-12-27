@@ -73,6 +73,7 @@ private:
         int wave = -1;             // na jakiej fali ostatnio grala
         double lastAttack = -100.0; // ostatni akord (albo pojedyncza nuta):
         int size = 0, heard = 0;    // ile mial nut i ile z nich zagrano
+        float level = -200.0f, excess = 0.0f; // najglosniejsza z obecnych nut i to, o ile za glosno zagralby ja trojkat
         Part() { lastVoices.fill(-100.0); }
     };
 
@@ -97,7 +98,10 @@ private:
         float loudest = -200.0f;
         const auto hear = [&](const Note& n) {
             const auto ch = static_cast<size_t>(n.channel);
-            level[ch] = std::max(level[ch], n.level);
+            if (n.level > level[ch]) {
+                level[ch] = parts[ch].level = n.level;
+                parts[ch].excess = n.excess;
+            }
             loudest = std::max(loudest, n.level);
             parts[ch].program = n.program;
         };
@@ -162,7 +166,10 @@ private:
                 float level = -200.0f;
                 for (const Note& n : later)
                     if (n.channel == ch) {
-                        level = std::max(level, n.level);
+                        if (n.level > level) {
+                            level = p.level = n.level;
+                            p.excess = n.excess;
+                        }
                         p.program = n.program;
                         p.pitch = n.pitch;
                     }
@@ -208,7 +215,9 @@ private:
     float importance(int ch) const { // kto z grajacych unisono zostaje: raczej ten, kto juz gral
         const Part& p = parts[static_cast<size_t>(ch)];
         const bool owner = std::ranges::any_of(lines, [ch](const Line& l) { return l.owner == ch; });
-        return p.weight * (1.0f + p.melody) * (owner ? params.stick : 1.0f);
+        // Bas na trojkacie nikomu nie zabiera miejsca, a ten sam bas na pulse albo pile owszem.
+        const bool onTriangle = p.program && p.program->wave == Wave::Triangle;
+        return p.weight * (1.0f + p.melody) * (owner ? params.stick : 1.0f) * (onTriangle ? params.unisonBass : 1.0f);
     }
 
     // Czy nuta gra unisono (takze z echem) z wazniejsza partia.
@@ -307,7 +316,9 @@ private:
             x -= d.cuts[static_cast<size_t>(k)];
         if (count == 0)
             x -= (d.top ? params.top : 0.0f) + (d.bottom ? params.bottom : 0.0f);
-        return x * p.weight;
+        // Trojkat zawsze gra na pelnej glosnosci. Ciche tlo wyszloby na nim na pierwszy plan, wiec liczy sie to, co uslyszymy.
+        const float overload = wave == TRIANGLE && count ? std::max(0.0f, weightOf(p.level + p.excess) - weightOf(p.level + loudness::triangleTolerance(*p.program, p.pitch))) : 0.0f;
+        return x * p.weight - params.overload * overload;
     }
 
     // Kanaly pulse brzmia tak samo, wiec wystarczy ustalic, ile ich dostaje kazda partia, a kto pile i trojkat.
