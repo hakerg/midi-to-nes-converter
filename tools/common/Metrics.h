@@ -21,7 +21,7 @@
 struct Scores {
     static constexpr int COUNT = 8;
     static constexpr std::array<const char*, COUNT> NAMES = {"melody", "bass", "salience", "onsets", "harmony", "continuity", "timbre", "drums"};
-    static constexpr std::array<float, COUNT> WEIGHTS = {0.26f, 0.13f, 0.17f, 0.15f, 0.10f, 0.09f, 0.06f, 0.04f};
+    static constexpr std::array<float, COUNT> WEIGHTS = {0.30f, 0.12f, 0.08f, 0.10f, 0.12f, 0.16f, 0.08f, 0.04f};
     std::array<float, COUNT> value{};
     float total() const {
         float sum = 0.0f, weight = 0.0f;

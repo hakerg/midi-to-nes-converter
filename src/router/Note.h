@@ -17,10 +17,7 @@ struct Note {
     bool sounding = true;  // klawisz albo pedal
     bool decided = false;  // router juz raz o niej rozstrzygnal
     int voice = -1;
-    // Wiedza z podgladu nadchodzacych zdarzen (Arranger::route)
-    bool ending = false;   // zaraz zostanie puszczona
-    bool blocked = false;  // przegra z nuta tego samego akordu, wiec nie ma po co zaczynac
-    int planned = -1;      // kanal, ktory dostanie w pelnym akordzie
+    bool ending = false;   // z podgladu wiadomo, ze zaraz zostanie puszczona
 
     // Aktualizowane co takt silnika
     float pitch = 0.0f;    // klawisz z pitch bendem i strojeniem

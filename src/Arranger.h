@@ -18,18 +18,6 @@ struct Voice {
     float amplitude = 0;  // 0..1, 0 = cisza
     int duty = 3;         // skala VRC6
     int muteTicks = 0;    // krotka przerwa rozdzielajaca powtorzone dzwieki
-    float fade = 1.0f;    // lagodne wejscie nuty dolaczonej po ataku
-    float peak = 0.0f;    // najwieksza amplituda od poczatku nuty
-};
-
-// Proporcje miksu; dobrane na dzwieku (tools/py/audio_check.py), bo router ich nie widzi.
-struct MixParams {
-    float volumeCurve = 0.7f;  // 1 = pelna dynamika GM; mniej, bo cztery bity to tylko 23 dB
-    float drumCurve = 0.7f;    // to samo dla perkusji
-    float melodicGain = 0.75f; // partie melodyczne wzgledem perkusji
-    float envelopeDepth = 1.0f;// jak gleboko gasna dzwieki szarpane
-    float highCut = 1.0f;      // sciszanie wysokich dzwiekow
-    float lateFade = 0.15f;    // s; narastanie nuty dolaczonej po ataku, by nie udawala akcentu
 };
 
 struct DrumHit {
@@ -58,7 +46,6 @@ public:
     Router router;
     ChannelAnalyzer analyzer;
     MidiState midi;
-    MixParams mix;
 
     BasicArranger() { reset(); }
 
@@ -73,7 +60,6 @@ public:
         voices = {};
         noiseHit = {};
         sampleHit = {};
-        duties.fill(-1);
         for (int ch = 0; ch < 16; ch++)
             analyzer.setProgram(ch, 0);
         time = 0.0;
@@ -92,7 +78,7 @@ public:
             if (!d2)
                 announceOff(ch, d1);
             else if (const auto sound = drumFor(c, d1))
-                upcomingDrums.push_back({sound->usesSample(), ch, d1, start, drumValue(*sound, drumAmplitude(c, d2, ahead.masterVolume))});
+                upcomingDrums.push_back({sound->usesSample(), ch, d1, start, drumValue(*sound, midiGain(d2, c, ahead.masterVolume))});
             else if (const Program& program = PROGRAM_TABLE[c.program]; isMelodic(program))
                 upcoming.push_back({.channel = ch, .key = d1, .velocity = d2, .program = &program, .start = start});
             break;
@@ -116,7 +102,6 @@ public:
             midi.setProgram(ch, d1);
             analyzer.setProgram(ch, d1);
             analyzer.programChanged(ch);
-            duties[static_cast<size_t>(ch)] = -1;
             break;
         case 0xE0:
             midi.channels[static_cast<size_t>(ch)].bend = (d2 << 7 | d1) - 8192;
@@ -127,10 +112,8 @@ public:
     }
 
     void sysEx(std::span<const uint8_t> data) {
-        if (midi.sysEx(data) == MidiState::SysEx::SystemReset) {
+        if (midi.sysEx(data) == MidiState::SysEx::SystemReset)
             silence();
-            duties.fill(-1);
-        }
     }
 
     void silence() {
@@ -195,34 +178,13 @@ private:
                     n.ending = true;
     }
 
-    // Najpierw probny przydzial z nutami, ktore zaraz wejda. Nuta, ktora w nim przegrywa, nie zaczyna
-    // grac; nuta juz grajaca trzyma kanal, dopoki nastepczyni naprawde nie wejdzie.
     void route() {
-        for (Note& n : notes) {
-            n.blocked = false;
-            n.planned = -1;
+        for (Note& n : upcoming) {
+            const MidiChannel& c = ahead.channels[static_cast<size_t>(n.channel)];
+            n.level = levelOf(n, c, ahead.masterVolume);
+            n.pitch = static_cast<float>(n.key) + c.pitchOffset();
         }
-        if (!upcoming.empty()) {
-            plan = notes;
-            for (Note& n : plan)
-                n.sounding = n.sounding && !n.ending;
-            for (Note n : upcoming) {
-                const MidiChannel& c = ahead.channels[static_cast<size_t>(n.channel)];
-                std::ranges::for_each(plan, [&n](Note& old) { old.sounding = old.sounding && (old.channel != n.channel || old.key != n.key); });
-                n.start = time;
-                n.level = levelOf(n, c, ahead.masterVolume);
-                n.pitch = static_cast<float>(n.key) + c.pitchOffset();
-                n.amplitude = amplitudeOf(n);
-                plan.push_back(n);
-            }
-            planner = router;
-            planner.route(plan, analyzer, time);
-            for (size_t i = 0; i < notes.size(); i++) {
-                notes[i].blocked = notes[i].voice < 0 && plan[i].voice < 0;
-                notes[i].planned = plan[i].voice;
-            }
-        }
-        router.route(notes, analyzer, time);
+        router.route(notes, upcoming, analyzer, time);
     }
 
     void noteOn(int ch, int key, int velocity) {
@@ -237,6 +199,8 @@ private:
         const Program& program = PROGRAM_TABLE[c.program];
         if (c.drums || !isMelodic(program))
             return;
+        // Ta sama nuta podwojona w jednej chwili zastepuje poprzednia, zanim router ja zobaczy.
+        std::erase_if(notes, [ch, key](const Note& n) { return n.channel == ch && n.key == key && !n.decided; });
         for (Note& n : notes)
             if (n.channel == ch && n.key == key && n.sounding)
                 release(n, true);
@@ -298,6 +262,9 @@ private:
     static float levelOf(const Note& n, const MidiChannel& c, float masterVolume) {
         return midiLevel(n.velocity, c, masterVolume) + n.program->gainDb;
     }
+    static float midiGain(int velocity, const MidiChannel& c, float masterVolume) {
+        return static_cast<float>(velocity) / 127.0f * static_cast<float>(c.volume) / 127.0f * static_cast<float>(c.expression) / 127.0f * masterVolume;
+    }
     static float midiLevel(int velocity, const MidiChannel& c, float masterVolume) { // dB, 0 = wszystko na 127
         return loudness::gm(velocity) + loudness::gm(c.volume) + loudness::gm(c.expression) +
                (masterVolume < 1.0f ? loudness::gm(static_cast<int>(masterVolume * 127.0f)) : 0.0f);
@@ -334,23 +301,13 @@ private:
             used[static_cast<size_t>(n.voice)] = true;
             const float amplitude = n.amplitude;
             if (v.noteId != n.id) {
-                const bool late = n.age(time) > 0.05f;
-                const bool samePitch = v.amplitude > 0.0f && std::abs(v.pitch - n.pitch) < 0.5f;
-                v.fade = late ? 0.0f : 1.0f;
-                v.muteTicks = !late && samePitch && amplitude < v.amplitude * 1.4f ? 2 : 0;
+                v.muteTicks = v.amplitude > 0.0f && std::abs(v.pitch - n.pitch) < 0.5f ? 2 : 0;
                 v.noteId = n.id;
-                v.peak = 0.0f;
                 v.channel = n.channel;
             }
-            v.duty = dutyOf(n);
+            v.duty = n.program->duty;
             v.pitch = n.pitch;
-            v.fade = std::min(1.0f, v.fade + DT / mix.lateFade);
-            v.peak = std::max(v.peak, amplitude);
-            v.amplitude = v.muteTicks > 0 ? 0.0f : amplitude * v.fade;
-            // Trojkat umie tylko grac albo milczec. Cicha nuta gra na nim normalnie; milknie tylko
-            // dzwiek szarpany (np. fortepian), gdy przygasnie wzgledem wlasnego szczytu.
-            if (n.voice == TRIANGLE && amplitude < v.peak * TRIANGLE_END)
-                v.amplitude = 0.0f;
+            v.amplitude = v.muteTicks > 0 ? 0.0f : amplitude;
             v.muteTicks = std::max(0, v.muteTicks - 1);
         }
         for (size_t i = 0; i < used.size(); i++) {
@@ -361,40 +318,18 @@ private:
         }
     }
 
-    // Stala skala, jak w zwyklym syntezatorze: pelna glosnosc GM to 15 na kanale NES. Cztery bity to
-    // tylko 23 dB, wiec krzywa GM jest splaszczona (volumeCurve), ale nie zalezy od reszty utworu.
-    float compressed(const Note& n) const { return (n.level - n.program->gainDb) * mix.volumeCurve + n.program->gainDb * 0.6f; }
+    // Glosnosc liczona jak w konwerterze: velocity * volume * expression, wysokie dzwieki ciszej
+    // (NesHeightVolumeController), do tego obwiednia instrumentu.
     float amplitudeOf(const Note& n) const {
-        const float high = std::clamp(1.0f - mix.highCut * (n.pitch - 72.0f) / 56.0f, 0.15f, 1.0f); // wysokie pulse kluja w uszy
-        // Bas na trojkacie nie gasnie: gra od ataku do puszczenia, tak samo jak w konwerterze.
-        const bool held = n.voice == TRIANGLE && n.program->wave == Wave::Triangle;
-        const float db = compressed(n) + (held ? 0.0f : n.envelope * mix.envelopeDepth);
-        return db < SILENT_DB * 1.2f ? 0.0f : std::pow(10.0f, db / 20.0f) * high * mix.melodicGain;
+        // Bas na trojkacie nie gasnie: gra od ataku do puszczenia.
+        const float envelope = n.voice == TRIANGLE ? 0.0f : n.envelope;
+        if (envelope < SILENT_DB)
+            return 0.0f;
+        const float high = std::clamp(1.0f - (n.pitch - 72.0f) / 56.0f, 0.0f, 1.0f);
+        const MidiChannel& c = midi.channels[static_cast<size_t>(n.channel)];
+        return midiGain(n.velocity, c, midi.masterVolume) * high * std::pow(10.0f, envelope / 20.0f);
     }
 
-    // Dwie partie naraz na tym samym wypelnieniu zlewaja sie w jedna, wiec barwa jest przypisana
-    // do kanalu MIDI i w razie kolizji przesuwana na sasiednia.
-    int dutyOf(const Note& n) {
-        int& duty = duties[static_cast<size_t>(n.channel)];
-        if (duty >= 0)
-            return duty;
-        const auto taken = [&](int candidate) {
-            for (const Voice& v : voices)
-                if (v.noteId && v.channel != n.channel && v.channel >= 0 && duties[static_cast<size_t>(v.channel)] == candidate)
-                    return true;
-            return false;
-        };
-        const int wanted = n.program->duty;
-        const std::array<int, 3> order = wanted == 7 ? std::array{7, 3, 1} : wanted == 3 ? std::array{3, 7, 1} : std::array{1, 3, 7};
-        for (const int candidate : order)
-            if (!taken(candidate))
-                return duty = candidate;
-        return duty = wanted;
-    }
-
-    float drumAmplitude(const MidiChannel& c, int velocity, float masterVolume) const {
-        return std::pow(10.0f, midiLevel(velocity, c, masterVolume) * mix.drumCurve / 20.0f);
-    }
     static float drumValue(const DrumSound& sound, float amplitude) { return sound.weight * (0.4f + 0.6f * amplitude); }
 
     bool sampleContested(int key) const {
@@ -408,7 +343,7 @@ private:
     bool hit(const DrumSound& sound, int ch, int key, int velocity) {
         DrumHit& slot = sound.usesSample() ? sampleHit : noiseHit;
         const MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
-        const float amplitude = drumAmplitude(c, velocity, midi.masterVolume);
+        const float amplitude = midiGain(velocity, c, midi.masterVolume);
         const float value = drumValue(sound, amplitude);
         for (const UpcomingDrum& next : upcomingDrums) // zaraz przerwie je mocniejsze uderzenie
             if (next.sample == sound.usesSample() && next.key != key && next.value > value)
@@ -428,14 +363,10 @@ private:
             hit.sound.reset();
     }
 
-    static constexpr float TRIANGLE_END = 0.33f;
-
     std::vector<Note> notes;
     MidiState ahead; // stan MIDI po zapowiedzianych zdarzeniach
-    std::vector<Note> upcoming, plan;
+    std::vector<Note> upcoming;
     std::vector<UpcomingDrum> upcomingDrums;
-    Router planner;
-    std::array<int, 16> duties{};
     double time = 0.0;
     int lastId = 0;
     int sinceRoute = 0;

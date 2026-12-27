@@ -18,6 +18,8 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/src/vst/Plugin.cpp)
 endif()
 
 add_executable(render tools/render.cpp)
+add_executable(trace tools/trace.cpp)
+target_link_options(trace PRIVATE -municode)
 target_link_options(render PRIVATE -municode)
 if(EXISTS ${CMAKE_SOURCE_DIR}/tools/evaluate.cpp)
     add_executable(evaluate tools/evaluate.cpp)

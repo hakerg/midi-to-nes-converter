@@ -63,10 +63,10 @@ inline int rateForSemitones(float semitones) {
 }
 inline DrumSound pitched(std::span<const std::span<const uint8_t>> set, int firstKey, int key, float weight) {
     const int last = firstKey + static_cast<int>(set.size()) - 1;
+    // Poza zakresem probek zmieniamy oktawe: zwalnianie DPCM (16 predkosci) falszowaloby nawet o 2,5 poltonu.
     while (key > last) key -= 12;
-    if (key >= firstKey)
-        return dpcm(set[static_cast<size_t>(key - firstKey)], 15, weight);
-    return dpcm(set[0], rateForSemitones(static_cast<float>(key - firstKey)), weight);
+    while (key < firstKey) key += 12;
+    return dpcm(set[static_cast<size_t>(key - firstKey)], 15, weight);
 }
 inline DrumSound single(std::span<const uint8_t> sample, int key, float weight) {
     while (key > 60) key -= 12;
