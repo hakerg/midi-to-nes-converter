@@ -3,8 +3,8 @@
 #include <array>
 #include <cmath>
 
-// Grajaca nuta MIDI. Istnieje takze wtedy, gdy zaden kanal NES jej nie gra: moze wejsc pozniej,
-// kiedy zwolni sie miejsce.
+// Grajaca nuta MIDI. Istnieje takze wtedy, gdy zaden kanal NES jej nie gra, bo nadal
+// swiadczy o roli swojej partii.
 struct Note {
     int id = 0;
     int channel = 0;

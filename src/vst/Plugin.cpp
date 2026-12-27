@@ -40,7 +40,7 @@ public:
 
 private:
     static constexpr int32_t VERSION = 1000;
-    static constexpr float MAX_GAIN = 1.4f; // przy polowie skali najglosniejszy utwor korpusu ma szczyt 0.80
+    static constexpr float MAX_GAIN = 1.4f; // przy polowie skali najglosniejszy utwor korpusu ma szczyt 0.77
 
     struct Pending {
         int32_t frame;
