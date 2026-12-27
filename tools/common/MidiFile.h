@@ -1,0 +1,126 @@
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+#include <vector>
+
+// Czytnik Standard MIDI File dla narzedzi: splaszcza sciezki do jednej listy z czasem w sekundach.
+struct MidiFileEvent {
+    double seconds = 0.0;
+    uint8_t status = 0, d1 = 0, d2 = 0;
+    std::vector<uint8_t> sysex; // z bajtem F0
+};
+
+class MidiFile {
+public:
+    std::vector<MidiFileEvent> events;
+    double duration = 0.0;
+
+    explicit MidiFile(const std::filesystem::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        data.assign(std::istreambuf_iterator<char>(in), {});
+        size_t p = 0;
+        if (data.size() < 14 || data[0] != 'M' || data[1] != 'T')
+            throw std::runtime_error("to nie jest plik MIDI");
+        const int division = data[12] << 8 | data[13];
+        p = 8 + be32(4);
+        std::vector<Raw> raw;
+        while (p + 8 <= data.size()) {
+            const size_t length = be32(p + 4);
+            const bool track = data[p] == 'M' && data[p + 1] == 'T' && data[p + 2] == 'r' && data[p + 3] == 'k';
+            const size_t end = std::min(data.size(), p + 8 + length);
+            if (track)
+                parseTrack(p + 8, end, raw);
+            p = end;
+        }
+        std::ranges::stable_sort(raw, {}, &Raw::tick);
+        double seconds = 0.0, tickSeconds = division & 0x8000 ? 1.0 / ((256 - (division >> 8)) * (division & 0xFF)) : 0.5 / division;
+        uint64_t last = 0;
+        for (Raw& r : raw) {
+            seconds += static_cast<double>(r.tick - last) * tickSeconds;
+            last = r.tick;
+            if (r.tempo) {
+                if (!(division & 0x8000))
+                    tickSeconds = r.tempo * 1e-6 / division;
+                continue;
+            }
+            r.event.seconds = seconds;
+            events.push_back(std::move(r.event));
+        }
+        duration = seconds;
+        data.clear();
+    }
+
+private:
+    struct Raw {
+        uint64_t tick = 0;
+        uint32_t tempo = 0;
+        MidiFileEvent event;
+    };
+    std::vector<uint8_t> data;
+
+    size_t be32(size_t p) const {
+        return static_cast<size_t>(data[p]) << 24 | static_cast<size_t>(data[p + 1]) << 16 | static_cast<size_t>(data[p + 2]) << 8 | data[p + 3];
+    }
+    uint32_t vlq(size_t& p, size_t end) const {
+        uint32_t v = 0;
+        while (p < end) {
+            const uint8_t b = data[p++];
+            v = v << 7 | (b & 0x7F);
+            if (!(b & 0x80))
+                break;
+        }
+        return v;
+    }
+    void parseTrack(size_t p, size_t end, std::vector<Raw>& out) const {
+        uint64_t tick = 0;
+        uint8_t running = 0;
+        while (p < end) {
+            tick += vlq(p, end);
+            if (p >= end)
+                break;
+            uint8_t status = data[p];
+            if (status & 0x80)
+                p++;
+            else
+                status = running;
+            if (status == 0xFF) {
+                if (p >= end)
+                    break;
+                const uint8_t type = data[p++];
+                const uint32_t n = vlq(p, end);
+                if (type == 0x51 && n >= 3 && p + 3 <= end)
+                    out.push_back({tick, static_cast<uint32_t>(data[p] << 16 | data[p + 1] << 8 | data[p + 2]), {}});
+                p += n;
+                if (type == 0x2F)
+                    break;
+            } else if (status == 0xF0 || status == 0xF7) {
+                const uint32_t n = vlq(p, end);
+                if (status == 0xF0 && p + n <= end) {
+                    Raw r{tick, 0, {}};
+                    r.event.status = 0xF0;
+                    r.event.sysex.push_back(0xF0);
+                    r.event.sysex.insert(r.event.sysex.end(), data.begin() + static_cast<long long>(p), data.begin() + static_cast<long long>(p + n));
+                    out.push_back(std::move(r));
+                }
+                p += n;
+            } else if (status >= 0x80 && status < 0xF0) {
+                running = status;
+                Raw r{tick, 0, {}};
+                r.event.status = status;
+                const bool two = (status & 0xE0) != 0xC0;
+                if (p + (two ? 2 : 1) > end)
+                    break;
+                r.event.d1 = data[p++];
+                if (two)
+                    r.event.d2 = data[p++];
+                out.push_back(std::move(r));
+            } else {
+                break;
+            }
+        }
+    }
+};

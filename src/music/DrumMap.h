@@ -1,0 +1,186 @@
+#pragma once
+#include "SampleData.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <optional>
+#include <span>
+
+// Uderzenie grane na kanale szumu albo DPCM.
+// Dobor brzmien i ich kolejnosc waznosci pochodza z InstrumentBase.h konwertera; dopisane sa
+// instrumenty, ktorych tam brakowalo, a ktore w kolekcji MIDI wystepuja czesto (konga, marakasy...).
+struct DrumSound {
+    std::span<const uint8_t> sample; // puste = kanal szumu
+    int rate = 15;                   // indeks predkosci DPCM
+    int noisePeriod = 0;             // indeks okresu szumu, 0 = najwyzszy
+    bool shortMode = false;
+    bool pitchDrop = false; // opadajacy atak jak w mocnych werblach i crashach
+    int decayFrames = 16;   // liniowe wybrzmienie w klatkach 60 Hz
+    int peakVolume = 15;
+    float weight = 0.5f; // istotnosc rytmiczna 0..1
+
+    bool usesSample() const { return !sample.empty(); }
+    float seconds() const {
+        static constexpr int periods[16] = {428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54};
+        return usesSample() ? static_cast<float>(sample.size() * 8) * static_cast<float>(periods[rate]) / 1789773.0f
+                            : static_cast<float>(std::abs(decayFrames)) / 60.0f;
+    }
+};
+
+namespace drums {
+
+inline DrumSound noise(int note, int frames, float weight, bool shortMode = false, bool drop = false, int peak = 15) {
+    return {.sample = {}, .noisePeriod = 15 - note, .shortMode = shortMode, .pitchDrop = drop, .decayFrames = frames, .peakVolume = peak, .weight = weight};
+}
+inline DrumSound dpcm(std::span<const uint8_t> sample, int rate, float weight) {
+    return {.sample = sample, .rate = rate, .weight = weight};
+}
+
+enum class Kit { Standard, Hard, Electronic, Analog, Orchestra };
+
+inline Kit kitOf(int program) {
+    if (program == 16) return Kit::Hard;
+    if (program == 24) return Kit::Electronic;
+    if (program >= 25 && program <= 30) return Kit::Analog;
+    if (program == 48) return Kit::Orchestra;
+    return Kit::Standard;
+}
+
+// Nastraja probke do wysokosci klawisza wylacznie przez zwalnianie, bo indeks 15 to maksimum DPCM.
+inline int rateForSemitones(float semitones) {
+    static constexpr float periods[16] = {428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54};
+    int best = 15;
+    float bestError = 1e9f;
+    for (int r = 0; r < 16; r++) {
+        const float error = std::abs(12.0f * std::log2f(54.0f / periods[r]) - semitones);
+        if (error < bestError) {
+            bestError = error;
+            best = r;
+        }
+    }
+    return best;
+}
+inline DrumSound pitched(std::span<const std::span<const uint8_t>> set, int firstKey, int key, float weight) {
+    const int last = firstKey + static_cast<int>(set.size()) - 1;
+    while (key > last) key -= 12;
+    if (key >= firstKey)
+        return dpcm(set[static_cast<size_t>(key - firstKey)], 15, weight);
+    return dpcm(set[0], rateForSemitones(static_cast<float>(key - firstKey)), weight);
+}
+inline DrumSound single(std::span<const uint8_t> sample, int key, float weight) {
+    while (key > 60) key -= 12;
+    return dpcm(sample, rateForSemitones(static_cast<float>(key - 60) * 0.5f), weight);
+}
+
+inline std::optional<DrumSound> fromKit(int program, int key) {
+    using namespace samples;
+    if (program == 56 || program == 57) return {}; // zestawy efektow
+    const Kit kit = kitOf(program);
+    const bool loud = kit == Kit::Hard || kit == Kit::Electronic;
+
+    if (kit == Kit::Orchestra) {
+        if (key == 35 || key == 36) return pitched(TIMPANI_SET, 33, key, 1.0f);
+        if (key >= 41 && key <= 53) return pitched(TIMPANI_SET, 33, key, 0.85f);
+        if (key == 38 || key == 40) return noise(9, 9, 0.9f);
+        if (key == 39) return dpcm(STICK, 15, 0.4f);
+        if (key == 59) return noise(9, 32, 1.0f, false, true);
+    }
+    const auto tom = [&](int step) {
+        if (kit == Kit::Hard) return noise(2 + step, 16, 0.75f);
+        return dpcm(kit == Kit::Electronic ? std::span<const uint8_t>(SYNTH_DRUM) : std::span<const uint8_t>(TOM), 10 + step, 0.75f);
+    };
+    switch (key) {
+    case 27: return noise(11, 5, 0.25f, true, false, 10);
+    case 28: return noise(11, 3, 0.35f);
+    case 29:
+    case 30: return noise(9, 4, 0.25f);
+    case 31: return dpcm(STICK, 15, 0.35f);
+    case 32:
+    case 33: return noise(12, 3, 0.25f, true, false, 10);
+    case 35:
+    case 36:
+        return dpcm(kit == Kit::Hard         ? std::span<const uint8_t>(HARD_KICK)
+                    : kit == Kit::Electronic ? std::span<const uint8_t>(TECHNO_KICK)
+                    : kit == Kit::Analog     ? std::span<const uint8_t>(ANALOG_KICK)
+                                             : std::span<const uint8_t>(KICK), 15, 1.0f);
+    case 37: return dpcm(STICK, 15, 0.45f);
+    case 38:
+    case 40:
+        if (kit == Kit::Analog) return noise(7, 12, 0.95f, false, false, 13); // reszte dodaje snareBody
+        return loud ? noise(7, 16, 0.95f, false, true) : noise(5, 16, 0.95f);
+    case 39: return noise(7, 9, 0.8f, true);
+    case 41: return tom(0);
+    case 43: return tom(1);
+    case 45: return tom(2);
+    case 47: return tom(3);
+    case 48: return tom(4);
+    case 50: return tom(5);
+    case 42:
+    case 44: return noise(13, 5, 0.4f);
+    case 46: return noise(13, 16, 0.55f);
+    case 49: return noise(9, 32, 1.0f, false, true);
+    case 52: return noise(6, 32, 0.95f, false, true);
+    case 57: return noise(10, 32, 1.0f, false, true);
+    case 55: return noise(13, 32, 0.85f);
+    case 51:
+    case 53:
+    case 59: return noise(13, 9, 0.45f);
+    case 54: return noise(14, 5, 0.3f, true);
+    case 56: return dpcm(STICK, 15, 0.45f);
+    case 58: return noise(12, 16, 0.25f, true, false, 10);
+    case 60: return dpcm(TOM, 15, 0.45f);
+    case 61: return dpcm(TOM, 14, 0.45f);
+    case 62: return dpcm(TOM, 15, 0.4f);
+    case 63: return dpcm(TOM, 14, 0.45f);
+    case 64: return dpcm(TOM, 13, 0.45f);
+    case 65: return dpcm(TIMBALE, 15, 0.6f);
+    case 66: return dpcm(TIMBALE, 14, 0.6f);
+    case 67: return noise(12, 5, 0.35f, true);
+    case 68: return noise(11, 5, 0.35f, true);
+    case 69:
+    case 70:
+    case 82: return noise(14, 3, 0.25f, false, false, 9);
+    case 73: return noise(10, 4, 0.25f, true, false, 10);
+    case 74: return noise(10, 9, 0.25f, true, false, 10);
+    case 75: return dpcm(STICK, 15, 0.35f);
+    case 76: return dpcm(STICK, 15, 0.4f);
+    case 77: return dpcm(STICK, 14, 0.4f);
+    case 80: return noise(15, 5, 0.25f, true);
+    case 81: return noise(15, 16, 0.3f, true);
+    case 83: return noise(14, 8, 0.25f, true, false, 10);
+    case 84: return noise(15, 16, 0.2f, true, false, 8);
+    case 85: return dpcm(STICK, 15, 0.3f);
+    case 86: return dpcm(TOM, 9, 0.5f);
+    case 87: return dpcm(TOM, 7, 0.5f);
+    default: return {};
+    }
+}
+
+// Druga warstwa werbla, na DPCM. Sam szum wystarcza za werbel, a DPCM czesto zajmuje stopa, wiec probka
+// gra tylko na wolnym kanale: zawsze w zestawach Analog, w innych wtedy, gdy szum zajal crash.
+inline std::optional<DrumSound> snareBody(int program, int key) {
+    if ((key != 38 && key != 40) || kitOf(program) == Kit::Orchestra)
+        return {};
+    return dpcm(samples::ANALOG_SNARE, 15, 0.4f);
+}
+inline bool alwaysHasBody(int program) { return kitOf(program) == Kit::Analog; }
+
+// Programy melodyczne, ktore na NES brzmia jak perkusja.
+inline std::optional<DrumSound> fromProgram(int program, int key) {
+    using namespace samples;
+    switch (program) {
+    case 47: return pitched(TIMPANI_SET, 33, key, 0.85f);
+    case 55: return pitched(HIT_SET, 60, key, 0.95f);
+    case 113: return noise(12, 5, 0.35f, true);
+    case 115: return single(STICK, key, 0.4f);
+    case 116: return single(TAIKO, key, 0.85f);
+    case 117: return single(TOM, key, 0.7f);
+    case 118: return single(SYNTH_DRUM, key, 0.7f);
+    case 119: return DrumSound{.sample = {}, .noisePeriod = 5, .decayFrames = -20, .peakVolume = 10, .weight = 0.5f}; // narasta
+    case 127: return noise(1, 16, 0.6f);
+    default: return {};
+    }
+}
+
+} // namespace drums
