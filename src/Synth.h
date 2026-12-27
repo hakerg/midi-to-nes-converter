@@ -94,7 +94,7 @@ private:
     }
 
     static int volumeOf(float amplitude) {
-        return amplitude <= 0.0f ? 0 : std::clamp(static_cast<int>(std::lround(amplitude * 15.0f)), 1, 15);
+        return std::clamp(static_cast<int>(std::lround(amplitude * 15.0f)), 0, 15);
     }
 
     void writeRegisters() {
@@ -119,7 +119,7 @@ private:
             chip.setVrcPulse(i, w.duty, volumeOf(w.amplitude * 0.87f), periods[static_cast<size_t>(VRC_PULSE1 + i)]);
         }
         const float saw = arranger.voices[SAW].amplitude;
-        chip.setSaw(saw <= 0.0f ? 0 : std::clamp(static_cast<int>(std::lround(saw * 30.0f)), 2, 42), periods[SAW]);
+        chip.setSaw(std::clamp(static_cast<int>(std::lround(saw * 30.0f)), 0, 42), periods[SAW]);
         chip.setTriangle(arranger.voices[TRIANGLE].amplitude > 0.0f, periods[TRIANGLE]);
         writeNoise();
         writeSample();

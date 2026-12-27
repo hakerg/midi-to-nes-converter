@@ -235,7 +235,7 @@ private:
         sum.fill(quiet);
         const auto row = [&](const FrameNote& n) -> const std::array<float, BANDS>& {
             const int key = std::clamp(static_cast<int>(std::lround(n.pitch)), 0, 127);
-            return spread()[static_cast<size_t>(2 * key + (notes[n.id].program->brightness > 2.2f))];
+            return spread()[static_cast<size_t>(2 * key + (notes[n.id].program->wave == Wave::Saw || notes[n.id].program->duty < 3))];
         };
         for (size_t i = starts[f]; i < starts[f + 1]; i++) {
             const auto& r = row(items[i]);

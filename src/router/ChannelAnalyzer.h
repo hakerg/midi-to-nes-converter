@@ -1,4 +1,5 @@
 #pragma once
+#include "../music/Loudness.h"
 #include "Note.h"
 #include <algorithm>
 #include <array>
@@ -63,11 +64,12 @@ public:
 
     // Raz na takt silnika; `dt` w sekundach.
     void update(const std::vector<Note>& notes, double now, float dt) {
-        std::array<float, CHANNELS> top, low, loud;
+        std::array<float, CHANNELS> top, low, loud, marked;
         top.fill(-1.0f);
         low.fill(999.0f);
         loud.fill(-99.0f);
-        float best = -99.0f;
+        marked.fill(-99.0f);
+        float best = -99.0f, mostMarked = -99.0f;
         for (const Note& n : notes) {
             if (!n.sounding)
                 continue;
@@ -76,6 +78,10 @@ public:
             low[ch] = std::min(low[ch], n.pitch);
             loud[ch] = std::max(loud[ch], n.level);
             best = std::max(best, n.level);
+            // Samo velocity i volume: zamiar aranzera zdradza melodie lepiej niz glosnosc razem z instrumentem.
+            const float intent = n.level - loudness::phons(*n.program, static_cast<float>(n.key));
+            marked[ch] = std::max(marked[ch], intent);
+            mostMarked = std::max(mostMarked, intent);
         }
         float highest = -1.0f, lowest = 999.0f;
         for (size_t ch = 0; ch < CHANNELS; ch++) {
@@ -94,7 +100,7 @@ public:
                 continue;
             mix(c.topShare, top[ch] >= highest - 0.1f ? 1.0f : 0.0f, a);
             mix(c.lowShare, low[ch] <= lowest + 0.1f ? 1.0f : 0.0f, a);
-            mix(c.relLevel, std::max(-20.0f, loud[ch] - best) / 10.0f, a);
+            mix(c.relLevel, std::max(-20.0f, marked[ch] - mostMarked) / 10.0f, a);
         }
         score(now);
     }

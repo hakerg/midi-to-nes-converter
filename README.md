@@ -26,33 +26,43 @@ Decisions are made only at an attack: a skipped note never enters late, and a so
 
 Noise and DPCM work separately: a new hit replaces the old one only if it is worth more than what is left of its decay. A snare is noise, with a DPCM layer added when that channel is free (always tried in 808-type kits, otherwise only if a crash holds the noise channel), so a simultaneous kick does not remove it.
 
+## Loudness
+
+The balance between instruments follows Roland Sound Canvas VA. Each GM program was measured on both synths at eight pitches with the Zwicker model (ISO 532-1), and the difference became a gain table by program and key (`LoudnessTable.h`). Noise drums have one gain per key. Attack, decay and release times were measured on Sound Canvas VA too.
+
+Velocity, volume and expression follow the GM curve, 40 log10(x/127) dB each, also as in Sound Canvas VA.
+
+Solo channels of 30 ShinkoNetCavy songs now differ from the Sound Canvas VA balance by 1.4 phons on average instead of 2.8 (10 phons = twice as loud in sones). Parts on the triangle are typically 2.9 phons too quiet and drums 2.0, because the triangle and DPCM cannot be turned up; everything else was lowered a little to bring them closer.
+
+The same loudness tells the router how much a part matters. Melody detection uses only velocity, volume and expression, which predict it better.
+
 ## How it is measured
 
-`faults` counts audible faults per minute in what the NES channels play. It rewards neither the number of notes played nor similarity to the original: leaving out a whole part is not a fault. Each fault weighs as much as the loudness of its note. Averages for 62 songs from the ShinkoNetCavy collection, not used for tuning:
+`faults` counts audible faults per minute in what the NES channels play. It rewards neither the number of notes played nor similarity to the original: leaving out a whole part is not a fault. A fault weighs as much as its note is loud compared with everything else sounding at that moment, in sones, so a fault in a quiet note counts less. Averages for 62 songs from the ShinkoNetCavy collection, not used for tuning:
 
-| Faults per minute | Oldest-note stealing | Previous version | This plugin |
-|---|---|---|---|
-| Line changes waveform | 198.8 | 0.6 | **0.4** |
-| Line flickers on and off | 28.0 | **1.3** | 1.6 |
-| Stray note of a silent part | 2.4 | **1.4** | 1.6 |
-| Note cut before half its length | 53.1 | 3.0 | **2.9** |
-| Top note of the song missing | 10.2 | 3.3 | **2.0** |
-| Bottom note of the song missing | 5.8 | **1.6** | 2.2 |
-| Chord thinner than its neighbour | 21.5 | 23.5 | **18.7** |
-| Loud note skipped while a pulse is idle | **0** | 5.5 | 2.6 |
-| **Total** | 319.8 | 40.2 | **32.0** |
+| Faults per minute | Oldest-note stealing | This plugin |
+|---|---|---|
+| Line changes waveform | 176.2 | **0.6** |
+| Line flickers on and off | 25.3 | **2.1** |
+| Stray note of a silent part | 2.2 | **2.1** |
+| Note cut before half its length | 52.1 | **3.4** |
+| Top note of the song missing | 8.7 | **3.0** |
+| Bottom note of the song missing | 3.3 | **1.9** |
+| Chord thinner than its neighbour | 21.0 | **18.2** |
+| Loud note skipped while a pulse is idle | **0** | 1.7 |
+| **Total** | 288.8 | **32.9** |
 
-Other songs not used for tuning: 21.5 to **16.7** for 68 with a labelled melody, 25.8 to **21.5** for 378 mixed ones. Of all 508, 315 improved and 87 got worse by more than 0.5.
+Other songs not used for tuning: 196.5 to **17.0** for 68 with a labelled melody, 184.2 to **19.2** for 378 mixed ones.
 
 `tune.py` (CMA-ES) set the weights on 1047 songs. A rise of any kind of fault in any group of songs is penalised extra, so the result depends less on how the kinds are weighed against each other. The measure itself is a model of a listener, checked only against one person's verdicts on two songs. It ignores drums and does not notice a part playing on a waveform that is not its own, so the two weights behind these are set by hand.
 
-`evaluate` guards against buying cleanliness with silence. It weighs notes by partial loudness and reports how much of the melody and bass survives:
+`evaluate` guards against buying cleanliness with silence. It weighs notes by partial loudness and reports how much of the melody and bass survives in the same 508 songs:
 
 | Router | Melody | Bass | Labelled melody (68 other songs) |
 |---|---|---|---|
-| **this plugin** | **0.961** | **0.910** | **0.948** |
-| converter rules, without song lookahead | 0.881 | 0.705 | 0.873 |
-| oldest-note stealing | 0.794 | 0.789 | 0.861 |
+| **this plugin** | **0.958** | **0.902** | **0.935** |
+| converter rules, without song lookahead | 0.886 | 0.737 | 0.879 |
+| oldest-note stealing | 0.846 | 0.808 | 0.858 |
 
 "Converter rules" is the note priority from MidiToFamiTrackerConverter, not the whole converter: its channel assignment needs the complete song.
 
@@ -61,10 +71,12 @@ Other songs not used for tuning: 21.5 to **16.7** for 68 with a labelled melody,
 - **Uneven chords.** Of two neighbouring chords of a part, one often loses a note. This is the most common fault left.
 - **200 ms latency.** foo_midi does not compensate for it, and its default "Never loop" stops at the last MIDI event, which cuts the final 200 ms. About 30% of 577 test songs would lose their last attack. Choose "Never loop. Use decay time" in foo_midi instead. Playing live from a keyboard is impractical.
 - **No console filters** (90 Hz, 440 Hz, 14 kHz), by design. Only the 1 Hz high-pass from NitroNES stays: the NES mixer output is never negative, and this removes the DC offset.
-- **No limiter.** At the default volume (50%) the loudest of 584 test songs peaks at 0.80 of full scale. Near 100% loud songs can clip.
+- **No limiter.** At the default volume (50%) the loudest of 584 test songs peaks at 0.76 of full scale. Near 100% loud songs can clip.
 - **Mono.** MIDI pan is ignored.
 - **Sound effects** (GM programs 121-127, SFX kits) are silent.
-- Triangle and DPCM have no volume control, as on the real chip, so quiet notes play there at full volume. Elsewhere, noise included, volume is velocity x volume x expression, as in the converter, times the instrument envelope. High notes are softer, also as in the converter.
+- Triangle and DPCM have no volume control, as on the real chip, so quiet notes play there at full volume and long releases are cut short.
+- Pulse and noise have 16 volume steps. Notes below half a step are silent.
+- **GS variations** (bank select) play as the basic GM instrument, so their loudness and envelope can be off.
 
 ## Tests
 
@@ -77,14 +89,16 @@ Other songs not used for tuning: 21.5 to **16.7** for 68 with a labelled melody,
 
 | Script | Purpose |
 |---|---|
-| `calibrate_programs.py`, `gen_tables.py` | measure GM instruments on a soundfont, generate the tables in `src/music` |
+| `calibrate_programs.py`, `gen_tables.py` | measure envelopes of GM instruments on a VST synth, generate `ProgramTable.h` and `SampleData.h` |
+| `measure_loudness.py`, `gen_loudness.py` | measure instrument loudness on a VST synth, generate `LoudnessTable.h` |
+| `compare_channels.py` | compare the balance between channels of real songs with Sound Canvas VA |
 | `find_labels.py`, `make_lists.py` | find songs with a named melody track, split songs into training and test lists |
 | `train_melody.py` | train melody detection from `evaluate --dump` |
 | `tune.py` | tune `RouterParams` with `faults --serve` |
 | `roll.py` | draw what each channel plays |
 | `audio_check.py` | compare with a soundfont render |
 
-They need Python with numpy, scipy, matplotlib, mido and torch, and BASS/BASSMIDI from foo_midi.
+They need Python with numpy, scipy, matplotlib, mido, torch and mosqito, and BASS/BASSMIDI and `vsthost64.exe` from foo_midi. Never run more than one `vsthost64.exe` with Sound Canvas VA at a time: it fails with "Parameter File1 Read Error".
 
 ## Background
 

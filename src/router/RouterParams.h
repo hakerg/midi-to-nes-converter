@@ -5,30 +5,30 @@
 // Wagi podzialu kanalow NES miedzy partie, dobrane przez tools/py/tune.py na 1047 utworach. Zakresy sluza strojeniu.
 struct RouterParams {
     float loudness = 1.2f;   // wykladnik glosnosci partii (1 = sony)
-    float melody = 1.3f;     // premia pierwszego glosu partii rozpoznanej jako melodia
-    float bass = 0.48f;      // premia pierwszego glosu partii basowej
-    float second = 0.87f;    // waga drugiego glosu tej samej partii (skladnik akordu)
-    float further = 0.67f;   // kazdy kolejny glos wobec poprzedniego
+    float melody = 0.23f;    // premia pierwszego glosu partii rozpoznanej jako melodia
+    float bass = 0.016f;     // premia pierwszego glosu partii basowej
+    float second = 0.95f;    // waga drugiego glosu tej samej partii (skladnik akordu)
+    float further = 0.63f;   // kazdy kolejny glos wobec poprzedniego
     float doubled = 1.0f;    // ile traci partia grajaca unisono z wazniejsza
-    float hold = 0.63f;      // s; tak dlugo partia trzyma kanal w pauzie
-    float stick = 3.0f;      // przewaga dotychczasowego wlasciciela kanalu
-    float chordGrip = 0.19f; // jaka czesc tej przewagi maja dalsze glosy
-    float quiet = 0.12f;     // na dB; cichsze nuty partii odpadaja pierwsze
+    float hold = 0.78f;      // s; tak dlugo partia trzyma kanal w pauzie
+    float stick = 2.6f;      // przewaga dotychczasowego wlasciciela kanalu
+    float chordGrip = 0.056f; // jaka czesc tej przewagi maja dalsze glosy
+    float quiet = 0.0f;      // na dB; cichsze nuty partii odpadaja pierwsze
     float otherWave = 0.6f;  // dopasowanie partii do kanalu o innej fali
-    float keepHeld = 3.6f;   // opor nuty, ktora nie dograla jeszcze polowy, przed nowa z tej samej partii
-    float doomed = 1.1f;     // kara dla nuty, ktora przed polowa ustapi lepszej nucie swojej partii
-    float unison = 4.4f;     // kara dla nuty akordu, ktora gra juz wazniejsza partia
-    float reserve = 0.2f;    // ile warta jest rezerwacja kanalu dla partii, ktora milczy i zaraz nie wroci
-    float legato = 0.091f;   // s; tak krotkie nakladanie sie nut to legato, a nie dwuglos
-    float leave = 1.4f;      // kara: partia, ktora przed chwila grala, milknie
-    float enter = 0.87f;     // kara: partia, ktora przed chwila pominieto, wchodzi w srodku linii
-    float shift = 0.7f;      // kara za przejscie linii na inna fale
-    float thin = 1.9f;       // kara: akord ma mniej glosow niz poprzedni rownie liczny
-    float thick = 0.25f;     // kara: ma ich wiecej
-    float cut = 5.6f;        // kara za przerwanie nuty przed polowa
-    float cutLate = 0.62f;   // ... i po polowie
-    float top = 1.6f;        // kara za brak najwyzszej z glosnych nut calego utworu
-    float bottom = 0.52f;    // ... i najnizszej
+    float keepHeld = 6.0f;   // opor nuty, ktora nie dograla jeszcze polowy, przed nowa z tej samej partii
+    float doomed = 1.2f;     // kara dla nuty, ktora przed polowa ustapi lepszej nucie swojej partii
+    float unison = 6.7f;     // kara dla nuty akordu, ktora gra juz wazniejsza partia
+    float reserve = 0.24f;   // ile warta jest rezerwacja kanalu dla partii, ktora milczy i zaraz nie wroci
+    float legato = 0.081f;   // s; tak krotkie nakladanie sie nut to legato, a nie dwuglos
+    float leave = 2.1f;      // kara: partia, ktora przed chwila grala, milknie
+    float enter = 1.1f;      // kara: partia, ktora przed chwila pominieto, wchodzi w srodku linii
+    float shift = 0.98f;     // kara za przejscie linii na inna fale
+    float thin = 2.5f;       // kara: akord ma mniej glosow niz poprzedni rownie liczny
+    float thick = 0.21f;     // kara: ma ich wiecej
+    float cut = 7.1f;        // kara za przerwanie nuty przed polowa
+    float cutLate = 0.88f;   // ... i po polowie
+    float top = 1.8f;        // kara za brak najwyzszej z glosnych nut calego utworu
+    float bottom = 0.84f;    // ... i najnizszej
     float drumSteal = 0.8f;  // ile nowe uderzenie musi byc warte wzgledem reszty starego
 
     struct Entry {

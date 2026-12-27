@@ -1,7 +1,7 @@
 #pragma once
 #include "midi/MidiState.h"
 #include "music/DrumMap.h"
-#include "music/ProgramTable.h"
+#include "music/Loudness.h"
 #include "router/ChannelAnalyzer.h"
 #include "router/NoteRouter.h"
 #include <algorithm>
@@ -177,6 +177,7 @@ private:
     static constexpr int ANALYSIS_TICKS = 8;
     static constexpr float MIN_NOTE = 0.03f; // krotsze nuty nie daja wrazenia wysokosci
     static constexpr float SILENT_DB = -28.0f;
+    static constexpr float REFERENCE = 0.62f; // amplituda nuty o velocity i volume 100, przy niej mierzono LoudnessTable.h
 
     struct UpcomingDrum {
         bool sample;
@@ -296,10 +297,12 @@ private:
     }
 
     static float levelOf(const Note& n, const MidiChannel& c, float masterVolume) {
-        return midiLevel(n.velocity, c, masterVolume) + n.program->gainDb;
+        return midiLevel(n.velocity, c, masterVolume) + loudness::phons(*n.program, static_cast<float>(n.key));
     }
+    // Krzywa GM: kwadrat velocity, volume i expression, tak samo jak w Sound Canvas VA.
     static float midiGain(int velocity, const MidiChannel& c, float masterVolume) {
-        return static_cast<float>(velocity) / 127.0f * static_cast<float>(c.volume) / 127.0f * static_cast<float>(c.expression) / 127.0f * masterVolume;
+        const float x = static_cast<float>(velocity) / 100.0f * static_cast<float>(c.volume) / 100.0f * static_cast<float>(c.expression) / 127.0f * masterVolume;
+        return REFERENCE * x * x;
     }
     static float midiLevel(int velocity, const MidiChannel& c, float masterVolume) { // dB, 0 = wszystko na 127
         return loudness::gm(velocity) + loudness::gm(c.volume) + loudness::gm(c.expression) +
@@ -354,19 +357,21 @@ private:
         }
     }
 
-    // Glosnosc liczona jak w konwerterze: velocity * volume * expression, wysokie dzwieki ciszej
-    // (NesHeightVolumeController), do tego obwiednia instrumentu.
+    // Krzywa GM, proporcje instrumentow i wysokosci z Sound Canvas VA, do tego obwiednia instrumentu.
     float amplitudeOf(const Note& n) const {
         // Bas na trojkacie nie gasnie: gra od ataku do puszczenia.
         const float envelope = n.voice == TRIANGLE ? 0.0f : n.envelope;
         if (envelope < SILENT_DB)
             return 0.0f;
-        const float high = std::clamp(1.0f - (n.pitch - 72.0f) / 56.0f, 0.0f, 1.0f);
         const MidiChannel& c = midi.channels[static_cast<size_t>(n.channel)];
-        return midiGain(n.velocity, c, midi.masterVolume) * high * std::pow(10.0f, envelope / 20.0f);
+        const Wave wave = n.voice == TRIANGLE ? Wave::Triangle : n.voice == SAW ? Wave::Saw : Wave::Pulse;
+        const double held = n.releaseTime >= 0.0 ? std::min(time, n.releaseTime) : time; // puszczony klawisz przerywa narastanie
+        const float amplitude = midiGain(n.velocity, c, midi.masterVolume) * n.program->attack(n.age(held) + DT) *
+                                std::pow(10.0f, (envelope + loudness::gainDb(*n.program, wave, n.pitch)) / 20.0f);
+        return std::min(amplitude, n.voice == SAW ? 1.4f : 1.0f); // pila ma zapas: 42 stopnie zamiast 30
     }
 
-    static float drumValue(const DrumSound& sound, float amplitude) { return sound.weight * (0.4f + 0.6f * amplitude); }
+    static float drumValue(const DrumSound& sound, float amplitude) { return sound.weight * (0.4f + 0.6f * std::min(1.0f, amplitude)); }
 
     bool sampleContested(int key) const {
         for (const UpcomingDrum& next : upcomingDrums)
@@ -379,7 +384,7 @@ private:
     bool hit(const DrumSound& sound, int ch, int key, int velocity) {
         DrumHit& slot = sound.usesSample() ? sampleHit : noiseHit;
         const MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
-        const float amplitude = midiGain(velocity, c, midi.masterVolume);
+        float amplitude = midiGain(velocity, c, midi.masterVolume);
         const float value = drumValue(sound, amplitude);
         for (const UpcomingDrum& next : upcomingDrums) // zaraz przerwie je mocniejsze uderzenie
             if (next.start <= time + CHORD && next.sample == sound.usesSample() && next.key != key && next.value > value)
@@ -390,7 +395,9 @@ private:
             if (!sameHit && value < slot.value * std::max(0.0f, left) * router.params.drumSteal)
                 return false;
         }
-        slot = {.sound = sound, .hitId = slot.hitId + 1, .channel = ch, .key = key, .velocity = velocity, .start = time, .amplitude = amplitude, .value = value};
+        if (!sound.usesSample() && key >= 27 && key <= 87)
+            amplitude *= std::pow(10.0f, DRUM_GAIN[0][static_cast<size_t>(key - 27)] / 20.0f);
+        slot = {.sound = sound, .hitId = slot.hitId + 1, .channel = ch, .key = key, .velocity = velocity, .start = time, .amplitude = std::min(1.0f, amplitude), .value = value};
         return true;
     }
 
