@@ -28,11 +28,11 @@ Noise and DPCM work separately: a new hit replaces the old one only if it is wor
 
 ## Loudness
 
-The balance between instruments follows Roland Sound Canvas VA. Each GM program was measured on both synths at eight pitches with the Zwicker model (ISO 532-1), and the difference became a gain table by program and key (`LoudnessTable.h`). Noise drums have one gain per key. Attack, decay and release times were measured on Sound Canvas VA too.
+The balance between instruments follows Roland Sound Canvas VA. Each GM program was measured on both synths at eight pitches with the Zwicker model (ISO 532-1), and the difference became a gain table by program and key (`LoudnessTable.h`). Noise drums have a gain for each key of each kit. In 808-type kits the snare uses two channels, noise and DPCM; it was measured as one sound, and the noise layer balances the sum. The NES mixer is not linear, so a hit sounds louder or quieter depending on where the last DPCM sample ended; hits were therefore measured both alone and after a kick, and averaged. Attack, decay and release times were measured on Sound Canvas VA too.
 
 Velocity, volume and expression follow the GM curve, 40 log10(x/127) dB each, also as in Sound Canvas VA.
 
-Solo channels of 30 ShinkoNetCavy songs now differ from the Sound Canvas VA balance by 1.4 phons on average instead of 2.8 (10 phons = twice as loud in sones). Parts on the triangle are typically 2.9 phons too quiet and drums 2.0, because the triangle and DPCM cannot be turned up; everything else was lowered a little to bring them closer.
+Solo channels of 30 ShinkoNetCavy songs now differ from the Sound Canvas VA balance by 1.4 phons on average instead of 2.8 (10 phons = twice as loud in sones). Parts on the triangle are typically 2.9 phons too quiet and drums 1.7 (808 kits about 5, all of it the kick), because the triangle and DPCM cannot be turned up; everything else was lowered a little to bring them closer.
 
 The same loudness tells the router how much a part matters. Melody detection uses only velocity, volume and expression, which predict it better.
 

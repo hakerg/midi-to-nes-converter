@@ -14,16 +14,19 @@ old = {}
 if os.path.exists(path):
     for name, body in re.findall(r'(\w+) = \{\{(.*?)\n\}\};', open(path, encoding='utf-8').read(), re.S):
         old[name] = [[float(x) for x in re.findall(r'(-?[\d.]+)f', l)] for l in body.strip().split('\n')]
-S = np.array([ref[str(p)] for p in range(128)]); N = np.array([nes[str(p)] for p in range(128)])
+S = np.array([ref[str(p)] for p in range(128)]); N = np.array([nes.get(str(p), S[p] + OFFSET) for p in range(128)]) # niezmierzone zostaja bez zmian
 gain = np.array(old.get('PROGRAM_GAIN', np.zeros((128, 8))))
 error, before = S + OFFSET - N, gain.copy()
 for p in range(128):
-    if table[p][0] in ('Pulse', 'Saw'):
+    if str(p) in nes and (table[p][0] in ('Pulse', 'Saw') or p in (113, 127)): # te dwa gra kanal szumu; 119 narasta inaczej niz w SCVA
         g = gain[p] + np.clip(error[p], -15, 15); mid = np.median(g[1:7]); g = np.clip(g, mid - 6, mid + 6) # poza zakresem instrumentu SCVA bywa cichy
         q = np.pad(g, 1, 'edge'); gain[p] = np.clip((q[:-2] + 2 * q[1:-1] + q[2:]) / 4, -20, 8)
 # Glosnosc samych fal: potrzebna, gdy instrument gra na innej niz swoja. Wzorce to brzmienia podtrzymywane.
-waves = [N[p] - before[p] for p in (56, 16, 80, 81, 38)]
-drum = np.array(old['DRUM_GAIN'][0] if 'DRUM_GAIN' in old else np.zeros(61)) + np.array(ref['128']) + OFFSET - np.array(nes['128'])
+waves = [N[p] - before[p] for p in (56, 16, 80, 81, 38)] if '56' in nes else old['WAVE_LOUDNESS']
+# Werbel zestawu Analog gra na szumie i DPCM naraz: pomiar obejmuje oba kanaly, a korekta szumu wyrownuje calosc.
+KITS = (0, 16, 24, 25, 48)
+drum = np.array(old['DRUM_GAIN'] if len(old.get('DRUM_GAIN', ())) == len(KITS) else np.zeros((len(KITS), 61)))
+drum += [np.array(ref[str(128 + k)]) + OFFSET - np.array(nes[str(128 + k)]) for k in KITS]
 loud = np.clip(S, np.median(S[:, 1:7], 1)[:, None] - 12, None)
 row = lambda v: '    {' + ', '.join('%.1ff' % x for x in v) + '},'
 with open(path, 'w', encoding='utf-8', newline='\n') as f:
@@ -33,6 +36,8 @@ with open(path, 'w', encoding='utf-8', newline='\n') as f:
                              ('PROGRAM_GAIN', 'korekta dB na wlasnej fali instrumentu', gain)):
         f.write('// %s\ninline constexpr std::array<LoudnessCurve, 128> %s = {{\n%s\n}};\n\n' % (note, name, '\n'.join(row(r) + ' // %d' % i for i, r in enumerate(rows))))
     f.write('// glosnosc fal ukladu bez korekty, fony: pulse 1/8, 1/4, 1/2, pila, trojkat\ninline constexpr std::array<LoudnessCurve, 5> WAVE_LOUDNESS = {{\n%s\n}};\n\n' % '\n'.join(map(row, waves)))
-    f.write('// korekta dB uderzen na kanale szumu, klawisze 27..87\ninline constexpr std::array<std::array<float, 61>, 1> DRUM_GAIN = {{\n%s\n}};\n' % row(np.clip(drum, -20, 6)))
+    f.write('// korekta dB uderzen na kanale szumu; wiersze jak drums::Kit, klawisze 27..87\ninline constexpr std::array<std::array<float, 61>, 5> DRUM_GAIN = {{\n%s\n}};\n' % '\n'.join(map(row, np.clip(drum, -20, 6))))
 use = [p for p in range(120) if table[p][0] in ('Pulse', 'Saw')]
-e = np.median(-error[use][:, 2:6], 1); print('blad wobec SCVA przed korekta: mediana %.1f, odch. %.1f, max |%.1f| fona' % (np.median(e), e.std(), abs(e).max()))
+e = np.median(-error[use][:, 2:6], 1)
+if '56' in nes: print('blad wobec SCVA przed korekta: mediana %.1f, odch. %.1f, max |%.1f| fona' % (np.median(e), e.std(), abs(e).max()))
+print('szum przed korekta, fony wobec SCVA (stopa DPCM pominieta):', {k: {n: round(nes[str(128 + k)][n - 27] - ref[str(128 + k)][n - 27], 1) for n in (38, 40, 41, 45, 42, 46, 49)} for k in KITS})
