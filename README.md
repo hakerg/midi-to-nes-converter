@@ -44,14 +44,14 @@ How much a part matters to the router is a separate number: the same GM curve pl
 
 **GroovaScore** (the MusicJudge paper) is a neural model that rates music by ear, without a reference. Its instrumental version was chosen because it agrees with the listener's verdicts on earlier versions of this plugin: it prefers the better one in 64-70% of 130 songs. SongEval failed the same test. GroovaScore's licence allows only non-commercial research, so neither the model nor the script that runs it is in this repository.
 
-About 90 ideas were scored on 112 songs, all with the same model. What it showed:
+More than 100 variants were scored on 112 songs, all with the same model. What it showed:
 
 - Helpful: doubling the melody, the attack accent, narrower pulses. Together they gain more than all tuning of the router's weights.
 - Useless or harmful: arpeggios instead of missing chord notes, putting skipped notes on free channels, echo, vibrato, changing the duty during a note, a preview longer than 200 ms.
 - Not to be trusted: a low-pass filter raises the score in 99% of songs, but it does the same to Sound Canvas VA itself, so this is a taste of the model and not a flaw of the plugin. Effects outside the chip are left out anyway.
 - 11 of 28 routing parameters made no difference together and were removed.
 
-Result on 120 other songs, never used for tuning or for choosing between ideas:
+Result on 120 other songs, not used for tuning. They took part in one decision only, to keep the bass note when a chord gives up a channel, which costs nothing measurable:
 
 | Compared with | Songs where this version scores higher |
 |---|---|
