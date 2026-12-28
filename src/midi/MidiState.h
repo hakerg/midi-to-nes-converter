@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <span>
 
@@ -13,6 +14,10 @@ struct MidiChannel {
     uint8_t rpnMsb = 127, rpnLsb = 127;
     bool sustain = false;
     bool drums = false;
+    bool portamento = false;
+    uint8_t portamentoTime = 0;
+    int lastKey = -1;    // ostatnio zagrany klawisz: stad sunie nastepna nuta
+    int glideFrom = -1;  // CC84: poczatek suwania tylko dla nastepnej nuty
     int bend = 0; // -8192..8191
     float bendRange = 2.0f;
     float fineTune = 0.0f;
@@ -20,7 +25,23 @@ struct MidiChannel {
 
     float pitchOffset() const { return static_cast<float>(bend) / 8192.0f * bendRange + fineTune + coarseTune; }
 
+    // Portamento jak w Sound Canvas VA (zmierzone): stale tempo zalezne tylko od CC5, bez wzgledu na odstep.
+    float glideRate() const { // poltony na sekunde
+        static constexpr std::array RATES{4000.0f, 394.0f, 183.0f, 125.0f, 93.0f, 62.4f, 44.8f, 31.0f, 23.1f, 15.3f, 11.5f, 7.6f, 5.7f, 3.7f, 2.5f, 1.2f, 0.06f}; // co 8 wartosci CC5
+        const size_t i = portamentoTime / 8u;
+        return RATES[i] * std::pow(RATES[i + 1] / RATES[i], static_cast<float>(portamentoTime % 8) / 8.0f);
+    }
+    // O ile poltonow od celu zaczyna sie nuta `key`. Wolane raz na nute.
+    float glideStart(int key) {
+        const int from = glideFrom >= 0 ? glideFrom : portamento ? lastKey : -1;
+        glideFrom = -1;
+        lastKey = key;
+        return from >= 0 ? static_cast<float>(from - key) : 0.0f;
+    }
+
     void resetControllers() {
+        portamento = false;
+        glideFrom = -1;
         expression = 127;
         modulation = 0;
         rpnMsb = rpnLsb = 127;
@@ -59,6 +80,7 @@ public:
         switch (number) {
         case 0: c.bankMsb = value; break;
         case 1: c.modulation = value; break;
+        case 5: c.portamentoTime = value; break;
         case 6: dataEntry(c, value); break;
         case 7: c.volume = value; break;
         case 11: c.expression = value; break;
@@ -67,6 +89,8 @@ public:
                 c.bendRange = static_cast<float>(static_cast<int>(c.bendRange)) + static_cast<float>(value) / 100.0f;
             break;
         case 64: c.sustain = value >= 64; break;
+        case 65: c.portamento = value >= 64; break;
+        case 84: c.glideFrom = value; break;
         case 98:
         case 99: c.rpnMsb = c.rpnLsb = 127; break; // NRPN: kolejne Data Entry nie dotyczy RPN
         case 100: c.rpnLsb = value; break;

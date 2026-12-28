@@ -116,6 +116,40 @@ static bool cymbalSwells() {
     return ok && a.idle();
 }
 
+// Portamento: CC5=64 to 23 poltony na sekunde od ostatniego klawisza; CC84 wskazuje poczatek tylko jednej nucie.
+static bool glides() {
+    Arranger a;
+    const auto send = [&a](int status, int d1, int d2) {
+        a.announce(static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2), a.now());
+        a.midiMessage(static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2));
+    };
+    const auto run = [&a](double seconds) { for (const double end = a.now() + seconds; a.now() < end;) a.tick(); };
+    const auto pitch = [&a] { for (const Voice& v : a.voices) if (v.noteId > 0 && v.amplitude > 0.0f) return v.pitch; return 0.0f; };
+    const auto next = [&](int from, int to) { send(0x80, from, 0), send(0x90, to, 100); };
+    const auto near = [](float x, float y) { return std::abs(x - y) < 0.6f; };
+    send(0xC0, 80, 0);
+    send(0xB0, 5, 64);
+    send(0x90, 60, 100);
+    run(0.2);
+    next(60, 72); // jeszcze wylaczone
+    run(0.05);
+    bool ok = near(pitch(), 72.0f);
+    send(0xB0, 65, 127);
+    next(72, 60);
+    run(0.25);
+    ok &= near(pitch(), 72.0f - 0.25f * 23.1f);
+    run(0.4);
+    ok &= pitch() == 60.0f;
+    send(0xB0, 65, 0);
+    send(0xB0, 84, 48);
+    next(60, 72);
+    run(0.25);
+    ok &= near(pitch(), 48.0f + 0.25f * 23.1f);
+    next(72, 74);
+    run(0.05);
+    return ok && near(pitch(), 74.0f);
+}
+
 // Ptaki i telefon graja na wolnym pulse, nie na szumie, i nie wchodza na nuty. Obcy bank to nie efekt.
 static bool effectsUseFreePulse() {
     bool ok = true;
@@ -192,6 +226,10 @@ int main() {
     }
     if (!cymbalSwells()) {
         std::printf("reverse cymbal nie narasta do konca nuty\n");
+        failures++;
+    }
+    if (!glides()) {
+        std::printf("portamento nie dziala\n");
         failures++;
     }
     if (!effectsUseFreePulse()) {

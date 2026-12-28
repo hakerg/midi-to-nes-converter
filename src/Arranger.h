@@ -18,6 +18,7 @@ struct Voice {
     int noteId = 0;
     int channel = -1;
     float pitch = 0.0f;   // MIDI
+    float glide = 0.0f;   // ta czesc `pitch` to portamento, ktore zaraz zniknie
     float amplitude = 0;  // 0..1, 0 = cisza
     int duty = 3;         // skala VRC6
     int muteTicks = 0;    // krotka przerwa rozdzielajaca powtorzone dzwieki
@@ -305,7 +306,7 @@ private:
     }
 
     void noteOn(int ch, int key, int velocity) {
-        const MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
+        MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
         if (const auto sound = drumFor(c, key)) {
             if (sound->held()) {
                 std::erase_if(held, [=](const DrumHit& s) { return s.channel == ch && s.key == key; });
@@ -322,6 +323,7 @@ private:
         const Program& program = PROGRAM_TABLE[c.program];
         if (c.drums || !isMelodic(program))
             return;
+        const float glide = c.glideStart(key);
         // Ta sama nuta podwojona w jednej chwili zastepuje poprzednia, zanim router ja zobaczy.
         std::erase_if(notes, [ch, key](const Note& n) { return n.channel == ch && n.key == key && !n.decided; });
         for (Note& n : notes)
@@ -331,6 +333,7 @@ private:
             return;
         Note n{.id = ++lastId, .channel = ch, .key = key, .velocity = velocity, .program = &program, .start = time};
         n.pitch = static_cast<float>(key) + c.pitchOffset();
+        n.glide = glide;
         setLevel(n, c, midi.masterVolume);
         for (const Note& u : upcoming)
             if (u.channel == ch && u.key == key && std::abs(u.start - time) < DT)
@@ -418,6 +421,8 @@ private:
             const float age = n.age(time);
             setLevel(n, c, midi.masterVolume);
             n.pitch = static_cast<float>(n.key) + c.pitchOffset();
+            if (n.glide != 0.0f)
+                n.glide = std::copysign(std::max(0.0f, std::abs(n.glide) - c.glideRate() * DT), n.glide);
             if (c.modulation > 0) // GM2: 50 centow przy pelnej modulacji
                 n.pitch += 0.5f * static_cast<float>(c.modulation) / 127.0f * std::sin(6.2832f * 5.5f * age);
             n.envelope = n.program->envelopeDb(age, n.key);
@@ -443,7 +448,7 @@ private:
             used[static_cast<size_t>(n.voice)] = true;
             const float amplitude = n.amplitude;
             if (v.noteId != n.id) {
-                v.muteTicks = v.amplitude > 0.0f && std::abs(v.pitch - n.pitch) < 0.5f ? 2 : 0;
+                v.muteTicks = v.amplitude > 0.0f && n.glide == 0.0f && std::abs(v.pitch - n.pitch) < 0.5f ? 2 : 0;
                 v.noteId = n.id;
                 v.channel = n.channel;
                 v.detune = 0.0f;
@@ -451,7 +456,8 @@ private:
                 fresh[static_cast<size_t>(n.voice)] = !n.arpeggio;
             }
             v.duty = dutyOf(n);
-            v.pitch = n.pitch;
+            v.glide = n.glide;
+            v.pitch = n.pitch + n.glide;
             v.amplitude = v.muteTicks > 0 ? 0.0f : amplitude;
             v.muteTicks = std::max(0, v.muteTicks - 1);
         }
@@ -475,6 +481,7 @@ private:
                 const float bend = midi.channels[static_cast<size_t>(s.channel)].pitchOffset();
                 voices[i] = {};
                 voices[i].noteId = EFFECT;
+                voices[i].glide = 0.0f;
                 voices[i].channel = s.channel;
                 voices[i].pitch = pitch.value_or(100.0f) + bend;
                 voices[i].amplitude = pitch ? s.level(time) : 0.0f;
@@ -487,7 +494,7 @@ private:
     // ani nie znosza. Odstrojenie nie zmienia sie do konca nuty. Wysoko te same centy dudnia coraz szybciej, stad granica w Hz.
     // Rejestr ma tam jednak kroki wieksze niz ta granica, wiec liczy sie tez co najmniej jeden krok (Synth).
     void setDetune(size_t voice, const std::array<bool, MELODIC_VOICES>& used, const std::array<bool, MELODIC_VOICES>& waiting) {
-        const float hz = 440.0f * std::exp2f((voices[voice].pitch - 69.0f) / 12.0f);
+        const float hz = 440.0f * std::exp2f((voices[voice].pitch - voices[voice].glide - 69.0f) / 12.0f);
         const float unit = std::min(detune.value_or(defaultArrange.detune), 1200.0f * std::log2f(1.0f + defaultArrange.detuneHz / hz));
         if (unit <= 0.0f) return;
         for (const int step : {0, 1, -1, 2, -2}) {
@@ -495,7 +502,7 @@ private:
             bool taken = false;
             for (size_t o = 0; o < used.size(); o++) {
                 if (o == voice || !used[o] || waiting[o]) continue;
-                const float apart = std::abs(voices[o].pitch - voices[voice].pitch);
+                const float apart = std::abs(voices[o].pitch - voices[o].glide - voices[voice].pitch + voices[voice].glide); // cel, nie chwilowa wysokosc
                 const bool same = apart < 0.3f || (defaultArrange.detuneOctave >= 0.5f && std::abs(std::remainder(apart, 12.0f)) < 0.3f);
                 taken |= same && std::abs(voices[o].detune - cents) < 0.3f * std::max(0.5f, unit); // w innej oktawie granica daje inne centy
             }
