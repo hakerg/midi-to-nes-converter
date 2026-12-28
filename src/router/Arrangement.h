@@ -40,7 +40,9 @@ struct ArrangeParams {
     float fade = 14.0f;      // dB; nuta, ktora tak przycichla, oddaje kanal
     // Fala
     float bassKey = 65.0f;   // do tej sredniej wysokosci bas gra trojkat
+    float bassLine = 4.0f;   // od tylu nut obcy instrument jest linia basu, a nie przypadkowym niskim dzwiekiem
     float bassOver = 5.0f;   // fony, o ktore trojkat moze zagrac bas za glosno
+    float triangle = 0.0f;   // wolny trojkat przyjmuje cudze barwy: 1 = kazda fraze, 0.5 = tylko samodzielne linie, 0 = nic
     float over = 5.0f;       // to samo dla pozostalych partii
     float saw = 0.5f;        // wolna pila przyjmuje: 1 = kazda partie pulse, 0.5 = tylko samodzielna linie, dla ktorej zabraklo pulse
     // Utwor nieznany z gory: plan z tego, co juz bylo, i z podgladu
@@ -67,8 +69,8 @@ struct ArrangeParams {
             Entry{"aLow", &P::low, 0, 60}, Entry{"aNative", &P::native, 0, 20}, Entry{"aSecond", &P::second, 0, 50}, Entry{"aFurther", &P::further, 0, 30},
             Entry{"aNet", &P::net, -40, 60}, Entry{"aUnison", &P::unison, 0, 60}, Entry{"aCrowd", &P::crowd, 0, 60}, Entry{"aQuiet", &P::quiet, 5, 60}, Entry{"aHand", &P::hand, 0, 24}, Entry{"aGap", &P::gap, 0.2f, 4},
             Entry{"aMiss", &P::miss, 0, 0.3f}, Entry{"aRun", &P::run, 0.5f, 12}, Entry{"aChordMiss", &P::chordMiss, 0, 0.3f}, Entry{"aChordRun", &P::chordRun, 0.5f, 60},
-            Entry{"aFade", &P::fade, 4, 40}, Entry{"aBassKey", &P::bassKey, 45, 65}, Entry{"aBassOver", &P::bassOver, 0, 25}, Entry{"aOver", &P::over, 0, 15},
-            Entry{"aSaw", &P::saw, 0, 1}, Entry{"live", &P::live, 0, 1}, Entry{"lWindow", &P::window, 2, 60}, Entry{"lStay", &P::stay, 0, 60}, Entry{"lForesee", &P::foresee, 0, 30}, Entry{"lMatch", &P::match, 4, 200}, Entry{"lHold", &P::hold, 0, 60}, Entry{"aDetune", &P::detune, 0, 30}, Entry{"aDetuneOctave", &P::detuneOctave, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}, Entry{"aArpTop", &P::arpTop, 0, 1.01f}};
+            Entry{"aFade", &P::fade, 4, 40}, Entry{"aBassKey", &P::bassKey, 45, 65}, Entry{"aBassLine", &P::bassLine, 1, 20}, Entry{"aBassOver", &P::bassOver, 0, 25}, Entry{"aOver", &P::over, 0, 15},
+            Entry{"aTriangle", &P::triangle, 0, 1}, Entry{"aSaw", &P::saw, 0, 1}, Entry{"live", &P::live, 0, 1}, Entry{"lWindow", &P::window, 2, 60}, Entry{"lStay", &P::stay, 0, 60}, Entry{"lForesee", &P::foresee, 0, 30}, Entry{"lMatch", &P::match, 4, 200}, Entry{"lHold", &P::hold, 0, 60}, Entry{"aDetune", &P::detune, 0, 30}, Entry{"aDetuneOctave", &P::detuneOctave, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}, Entry{"aArpTop", &P::arpTop, 0, 1.01f}};
         return table;
     }
 };
@@ -639,11 +641,11 @@ private:
         excess = (excess - tolerance) / static_cast<float>(f.notes.size());
         const bool tri = excess < (f.bass ? p.bassOver : p.over);
         std::vector<Pool> list;
-        if (tri && (f.bass || g.wave == Wave::Triangle)) list.push_back(Tri);
+        if (tri && (g.wave == Wave::Triangle || (f.bass && static_cast<float>(f.notes.size()) >= p.bassLine))) list.push_back(Tri);
         if (g.wave == Wave::Saw) list.push_back(Saw);
         list.push_back(Pulse);
         if (g.wave != Wave::Saw && p.saw >= (f.layer == 0 && !copy ? 0.5f : 1.0f)) list.push_back(Saw);
-        if (tri && f.topShare < 0.5f && list.front() != Tri) list.push_back(Tri);
+        if (tri && f.topShare < 0.5f && list.front() != Tri && p.triangle >= (f.layer == 0 ? 0.5f : 1.0f)) list.push_back(Tri);
         return list;
     }
 
@@ -693,12 +695,12 @@ private:
 
     // Nuta przyjetej frazy, ktora sie nie zmiescila: konczace sie juz nuty tej samej partii oddaja jej kanal.
     void closeGaps(const Phrase& f, Pool pool) {
-        for (const int i : f.notes) {
+        for (const int i : f.todo) {
             SongNote& n = notes[static_cast<size_t>(i)];
             if (n.pool >= 0) continue;
             for (size_t k = static_cast<size_t>(i); k-- > 0 && notes[k].start > n.start - 8.0;) {
                 SongNote& o = notes[k];
-                if (o.part != n.part || o.pool != pool || o.need <= n.start || n.start - o.start < 0.5 * (o.need - o.start)) continue;
+                if (o.decided || o.part != n.part || o.pool != pool || o.need <= n.start || n.start - o.start < 0.5 * (o.need - o.start)) continue;
                 const double end = o.need;
                 giveBack(o);
                 take(o, pool, n.start);
