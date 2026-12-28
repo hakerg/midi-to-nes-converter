@@ -94,19 +94,19 @@ inline constexpr std::array<Program, 128> PROGRAM_TABLE = {{
     {Wave::Pulse, 3, 0.0f, 0.0f, 0.0f, 0.0f, 120.0f}, // 86
     {Wave::Pulse, 1, 0.0f, 9.9f, -3.0f, 5.3f, 428.6f}, // 87
     {Wave::Pulse, 7, 30.0f, 0.0f, 0.0f, 0.0f, 45.5f}, // 88
-    {Wave::Triangle, 1, 345.0f, 0.0f, 0.0f, 0.0f, 50.0f}, // 89
+    {Wave::Pulse, 1, 345.0f, 0.0f, 0.0f, 0.0f, 50.0f}, // 89
     {Wave::Pulse, 3, 5.0f, 0.0f, 0.0f, 0.0f, 96.8f}, // 90
     {Wave::Pulse, 7, 45.0f, 0.0f, 0.0f, 0.0f, 33.3f}, // 91
     {Wave::Pulse, 1, 97.3f, 11.7f, -4.3f, 1.0f, 45.5f}, // 92
     {Wave::Saw, 1, 415.6f, 23.0f, -5.9f, 0.0f, 30.0f}, // 93
     {Wave::Pulse, 1, 30.0f, 0.0f, 0.0f, 0.0f, 100.0f}, // 94
-    {Wave::Triangle, 1, 217.3f, 8.3f, -2.6f, 4.4f, 33.3f}, // 95
+    {Wave::Pulse, 1, 217.3f, 8.3f, -2.6f, 4.4f, 33.3f}, // 95
     {Wave::Pulse, 3, 0.0f, 13.3f, -4.0f, 10.7f, 56.6f}, // 96
     {Wave::Pulse, 3, 225.0f, 0.0f, 0.0f, 0.0f, 29.4f}, // 97
     {Wave::Pulse, 3, 0.0f, 44.6f, -13.4f, 19.4f, 66.7f}, // 98
     {Wave::Pulse, 1, 5.0f, 8.7f, -2.6f, 4.8f, 65.2f}, // 99
     {Wave::Pulse, 3, 5.0f, 19.8f, -5.9f, 12.0f, 31.9f}, // 100
-    {Wave::Triangle, 1, 965.0f, 0.0f, 0.0f, 0.0f, 33.3f}, // 101
+    {Wave::Pulse, 1, 965.0f, 0.0f, 0.0f, 0.0f, 33.3f}, // 101
     {Wave::Pulse, 3, 5.0f, 0.0f, 0.0f, 0.0f, 24.0f}, // 102
     {Wave::Pulse, 1, 30.0f, 0.0f, 0.0f, 0.0f, 27.8f}, // 103
     {Wave::Pulse, 1, 10.0f, 9.7f, -2.9f, 7.4f, 38.5f}, // 104

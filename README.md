@@ -55,6 +55,12 @@ Noise and DPCM work separately: a hit at least as important as the one still sou
 
 The reverse cymbal (program 119) is a swell, not a hit. As on Sound Canvas VA, it rises in a straight line for 1.35 s at every key, stops dead, and ends early when the key is released; higher keys are brighter (noise period 9 at key 36, 3 at key 96). It never takes the noise channel from the drums: a hit is heard at once, and the swell returns when the hit's tail is quieter. Its loudness is fitted to Sound Canvas VA, which leaves only a few of the 16 volume steps, so the rise is coarse.
 
+The other sound effects follow recordings of Sound Canvas VA too. Seashore (122), helicopter (125) and applause (126) are swells on the noise channel like the reverse cymbal; the gunshot (127) is longer and darker at lower keys. Birds (123) and the telephone (124) have a pitch, so they play on a pulse, but only while one is free: they never take it from a note. The telephone is two tones at once, played here in turns, one frame each. Fret noise (120) and breath (121) are quieter on Sound Canvas VA than the lowest NES volume step, so they stay silent; playing 120 anyway cost 0.025 +-0.011 in AI score (9 songs). GS variations of seashore, helicopter and gunshot (rain, wind, jet, explosion) play as the basic effect; those of birds, telephone and applause (dog, door, laughing) are too different and stay silent, as do effect numbers in banks from 64 up, which are other instruments on, for example, the Roland SD-90. In 90 songs with effects the AI score did not change (-0.003 +-0.004).
+
+Everything that sounds follows channel volume and expression while it sounds, noise hits included. Only the triangle and DPCM cannot. For the same reason the three slow pads that used to belong to the triangle (89, 95, 101) now play on pulses, where they can fade in (+0.006 +-0.004 on 85 songs).
+
+Cymbal and open hi-hat tails are about half as long as on Sound Canvas VA, on purpose. Full-length tails hid other hits (closed hi-hats lost: 48% instead of 43%) and lowered the AI score by 0.011 +-0.002; letting every hit cut through them lowered it by 0.046 +-0.004 (90 songs).
+
 The previous router (`NoteRouter`, 200 ms, with melody detection in `ChannelAnalyzer`) gave channels to parts from what had sounded so far in the song. It stays in the code for comparison:
 
 | | Previous router | This router |
@@ -191,7 +197,7 @@ The total grew with the bass rule and the threshold: `faults` counts a bass on a
 - **No console filters** (90 Hz, 440 Hz, 14 kHz), by design. Only the 1 Hz high-pass from NitroNES stays: the NES mixer output is never negative, and this removes the DC offset.
 - **No limiter.** At the default volume (50%) the loudest of 584 test songs peaked at 0.87 of full scale without the arrangement; with it, the loudest of 598 peaks at 0.79. Near 100% loud songs can clip.
 - **Mono.** MIDI pan is ignored.
-- **Sound effects** (GM programs 121-127, SFX kits) are silent.
+- **Some sound effects** are silent: fret noise, breath, SFX kits and most GS variations.
 - Triangle and DPCM have no volume control, as on the real chip, so notes play there at full volume and long releases are cut short.
 - Pulse and noise have 16 volume steps, so very quiet notes are louder than they should be.
 - **GS variations** (bank select) play as the basic GM instrument, so their loudness and envelope can be off.

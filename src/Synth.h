@@ -141,8 +141,8 @@ private:
         const DrumSound& s = *hit->sound;
         const int frame = hit->frame(arranger.now());
         const int drop = s.pitchDrop ? (frame < 2 ? 2 : frame < 4 ? 1 : 0) : 0;
-        const int volume = s.swells() ? static_cast<int>(std::lround(s.envelope(frame) * static_cast<float>(volumeOf(hit->amplitude * static_cast<float>(s.peakVolume) / 15.0f)))) // od ciszy
-                                      : volumeOf(hit->level(arranger.now()));
+        const int volume = s.held() ? static_cast<int>(std::lround(hit->envelope(arranger.now()) * static_cast<float>(volumeOf(hit->peak())))) // od ciszy
+                                    : volumeOf(hit->level(arranger.now()));
         chip.setNoise(volume, std::min(15, s.noisePeriod + drop), s.shortMode);
     }
 

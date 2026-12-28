@@ -60,6 +60,7 @@ with open(out + '/ProgramTable.h', 'w', encoding='utf-8', newline='\n') as f:
             'inline constexpr std::array<Program, 128> PROGRAM_TABLE = {{\n')
     for i, at, r1, kn, r2, rel in rows:
         w = wave.get(i); wv, du = W[w[0]] if w else 'None', int(DUTY[i])
+        if wv == 'Triangle' and at >= SLOW: wv = 'Pulse' # trojkat nie ma glosnosci, wiec nie narasta
         f.write('    {Wave::%s, %d, %.1ff, %.1ff, %.1ff, %.1ff, %.1ff}, // %d\n' % (wv, du, at, r1, kn, r2, rel, i))
     f.write('}};\n')
 sb = open(conv + '/SampleBase.h', encoding='utf-8').read()

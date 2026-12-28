@@ -8,7 +8,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from mosqito.sq_metrics import loudness_zwtv
 from vst_host import VstHost, GS_RESET
-KEYS = (24, 36, 48, 60, 72, 84, 96, 108); DRUMS = range(27, 88); KITS = (0, 16, 24, 25, 48); NOISE = (113, 119, 127); STEP, SR = 1.6, 48000
+KEYS = (24, 36, 48, 60, 72, 84, 96, 108); DRUMS = range(27, 88); KITS = (0, 16, 24, 25, 48); NOISE = (113, 119, 122, 123, 124, 125, 126, 127); STEP, SR = 1.6, 48000
 
 def phon(x, spl):  # x: mono; spl = poziom SPL sygnalu o RMS 1
     x = np.asarray(x, float) * 2e-5 * 10 ** (spl / 20)
@@ -18,7 +18,7 @@ def phon(x, spl):  # x: mono; spl = poziom SPL sygnalu o RMS 1
 
 def record(h, p, usage, delay, kick=False):
     drum = p >= 128; keys = list(DRUMS) if drum else KEYS; ch = 9 if drum else 0
-    hold = .3 if drum else 1. if p == 119 else float(np.clip(usage[str(p)]['dur'], .25, 1.0)) # 119 caly czas narasta
+    hold = .3 if drum else 1. if p in (119, 122, 123, 124, 125, 126) else float(np.clip(usage[str(p)]['dur'], .25, 1.0)) # te dlugo narastaja
     ev = [(0, GS_RESET)] + [(.2, [0xB0 | ch, c, v]) for c, v in ((91, 0), (93, 0), (7, 100), (11, 127))] + [(.22, [0xC0 | ch, p % 128])]
     if kick:
         ev += [(max(.25, .4 + i * STEP - .9), [0x99, 36, 100]) for i in range(len(keys))]

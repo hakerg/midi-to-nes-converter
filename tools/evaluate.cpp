@@ -57,7 +57,7 @@ template <class Router> static Result run(const Song& song, const RouterParams& 
                 };
                 const float left = sound ? rest(sound->usesSample() ? arranger->sampleHit : arranger->noiseHit) : 0.0f;
                 arranger->midiMessage(e.status, e.d1, e.d2);
-                if (sound && !sound->swells()) { // narastajace dzwieki nie zajmuja miejsca uderzeniom
+                if (sound && !sound->held()) { // trwajace dzwieki nie zajmuja miejsca uderzeniom
                     const bool played = arranger->sampleHit.hitId != sampleId || arranger->noiseHit.hitId != noiseId;
                     sampleId = arranger->sampleHit.hitId;
                     noiseId = arranger->noiseHit.hitId;

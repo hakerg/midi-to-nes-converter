@@ -66,11 +66,37 @@ static bool arpeggioFollowsChords() {
     return together == 2 && later == 6;
 }
 
+// Zmiana glosnosci kanalu dziala na wszystko, co brzmi: nuty, uderzenia na szumie i dzwieki trwajace.
+static bool everythingFollowsVolume() {
+    bool ok = true;
+    for (const int controller : {7, 11})
+        for (const auto& [channel, program, key] : {std::array{0, 80, 60}, std::array{0, 126, 60}, std::array{9, 0, 49}, std::array{9, 0, 38}}) {
+            Arranger loud, soft;
+            for (Arranger* a : {&loud, &soft}) {
+                a->announce(static_cast<uint8_t>(0xC0 | channel), static_cast<uint8_t>(program), 0, 0.0);
+                a->announce(static_cast<uint8_t>(0x90 | channel), static_cast<uint8_t>(key), 100, 0.0);
+                a->midiMessage(static_cast<uint8_t>(0xC0 | channel), static_cast<uint8_t>(program), 0);
+                a->midiMessage(static_cast<uint8_t>(0x90 | channel), static_cast<uint8_t>(key), 100);
+                for (int i = 0; i < 24; i++) a->tick();
+                if (a == &soft) a->midiMessage(static_cast<uint8_t>(0xB0 | channel), static_cast<uint8_t>(controller), 40);
+                for (int i = 0; i < 4; i++) a->tick();
+            }
+            const auto level = [](const Arranger& a) {
+                float sum = a.noise() ? a.noise()->level(a.now()) : 0.0f;
+                for (const Voice& v : a.voices) sum += v.amplitude;
+                return sum;
+            };
+            if (!(level(soft) > 0.0f && level(soft) < 0.5f * level(loud))) std::printf("program %d klawisz %d kontroler %d: %.3f -> %.3f\n", program, key, controller, static_cast<double>(level(loud)), static_cast<double>(level(soft)));
+            ok &= level(soft) > 0.0f && level(soft) < 0.5f * level(loud);
+        }
+    return ok;
+}
+
 // Reverse Cymbal narasta do puszczenia klawisza, najwyzej 1,35 s, a werbel w tym czasie zawsze slychac.
 static bool cymbalSwells() {
     Arranger a;
     const auto run = [&a](double seconds) { for (const double end = a.now() + seconds; a.now() < end;) a.tick(); };
-    const auto swelling = [&a] { return a.noise() && a.noise()->sound->swells(); };
+    const auto swelling = [&a] { return a.noise() && a.noise()->sound->held(); };
     a.midiMessage(0xC0, 119, 0);
     a.midiMessage(0x90, 60, 100);
     run(0.3);
@@ -88,6 +114,40 @@ static bool cymbalSwells() {
     ok &= swelling();
     run(0.1);
     return ok && a.idle();
+}
+
+// Ptaki i telefon graja na wolnym pulse, nie na szumie, i nie wchodza na nuty. Obcy bank to nie efekt.
+static bool effectsUseFreePulse() {
+    bool ok = true;
+    for (const int program : {123, 124}) {
+        const auto effects = [](const Arranger& a) { return std::ranges::count_if(a.voices, [](const Voice& v) { return v.noteId < 0 && v.amplitude > 0.0f; }); };
+        const auto play = [program](Arranger& a, int bank, int notes) {
+            for (int ch = 1; ch <= notes; ch++) {
+                a.announce(static_cast<uint8_t>(0xC0 | ch), 80, 0, 0.0);
+                a.announce(static_cast<uint8_t>(0x90 | ch), static_cast<uint8_t>(56 + 7 * ch), 110, 0.0);
+            }
+            for (int ch = 1; ch <= notes; ch++) {
+                a.midiMessage(static_cast<uint8_t>(0xC0 | ch), 80, 0);
+                a.midiMessage(static_cast<uint8_t>(0x90 | ch), static_cast<uint8_t>(56 + 7 * ch), 110);
+            }
+            a.midiMessage(0xB0, 0, static_cast<uint8_t>(bank));
+            a.midiMessage(0xC0, static_cast<uint8_t>(program), 0);
+            a.midiMessage(0x90, 60, 100);
+            for (int i = 0; i < 12; i++) a.tick();
+        };
+        Arranger alone, other, busy, notes;
+        play(alone, 0, 0);
+        play(other, 99, 0);
+        play(busy, 0, 6);
+        play(notes, 99, 6);
+        ok &= effects(alone) == 1 && !alone.noise() && effects(other) == 0;
+        for (size_t v = 0; v < notes.voices.size(); v++) // to, co gralo bez efektu, gra dalej
+            ok &= notes.voices[v].amplitude <= 0.0f || busy.voices[v].noteId == notes.voices[v].noteId;
+        alone.midiMessage(0x80, 60, 0);
+        for (int i = 0; i < 120; i++) alone.tick();
+        ok &= alone.idle();
+    }
+    return ok;
 }
 
 // Dwa razy ten sam fragment, za drugim razem z dodatkowa partia: tlo ma grac tak samo, a melodia zawsze.
@@ -126,8 +186,16 @@ int main() {
         std::printf("arpeggio urywa sie pod trzymana nuta\n");
         failures++;
     }
+    if (!everythingFollowsVolume()) {
+        std::printf("cos nie slucha glosnosci kanalu\n");
+        failures++;
+    }
     if (!cymbalSwells()) {
         std::printf("reverse cymbal nie narasta do konca nuty\n");
+        failures++;
+    }
+    if (!effectsUseFreePulse()) {
+        std::printf("ptaki lub telefon graja nie tam, gdzie powinny\n");
         failures++;
     }
     if (const int together = repeatedDifferently(1.0f), apart = repeatedDifferently(0.0f); together != 0 || apart <= 0) { // bez wspolnej decyzji test ma cos wykryc

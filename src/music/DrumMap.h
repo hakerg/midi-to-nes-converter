@@ -16,25 +16,32 @@ struct DrumSound {
     int noisePeriod = 0;             // indeks okresu szumu, 0 = najwyzszy
     bool shortMode = false;
     bool pitchDrop = false; // opadajacy atak jak w mocnych werblach i crashach
-    int decayFrames = 16;   // liniowe wybrzmienie w klatkach 60 Hz; ujemne = tyle narasta i urywa sie
+    int decayFrames = 16;   // liniowe wybrzmienie w klatkach 60 Hz
+    int riseFrames = 0;     // > 0: dzwiek trwa do puszczenia klawisza; tyle narasta, a potem dopiero wybrzmiewa
+    int releaseFrames = 0;  // wybrzmienie po puszczeniu klawisza
+    bool tone = false;      // efekt o okreslonej wysokosci (tonePitch): gra na wolnym pulse zamiast na szumie
     int peakVolume = 15;
     float weight = 0.5f; // istotnosc rytmiczna 0..1
 
     bool usesSample() const { return !sample.empty(); }
-    bool swells() const { return decayFrames < 0; }
+    bool held() const { return riseFrames > 0; }
     float envelope(int frame) const { // 0..1, kanal szumu
-        const float progress = static_cast<float>(frame) / static_cast<float>(std::abs(decayFrames));
-        return std::max(0.0f, swells() ? std::min(1.0f, progress) : 1.0f - progress);
+        if (frame < riseFrames) return static_cast<float>(frame) / static_cast<float>(riseFrames);
+        return decayFrames > 0 ? std::max(0.0f, 1.0f - static_cast<float>(frame - riseFrames) / static_cast<float>(decayFrames)) : 0.0f;
     }
     float seconds() const {
         static constexpr int periods[16] = {428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54};
         return usesSample() ? static_cast<float>(sample.size() * 8) * static_cast<float>(periods[rate]) / 1789773.0f
-                            : static_cast<float>(std::abs(decayFrames)) / 60.0f;
+                            : static_cast<float>(riseFrames + decayFrames) / 60.0f;
     }
 };
 
 namespace drums {
 
+inline constexpr int FOREVER = 1 << 24;
+inline DrumSound held(float period, int rise, int decay, int release, bool shortMode = false) {
+    return {.sample = {}, .noisePeriod = std::clamp(static_cast<int>(std::lround(period)), 2, 15), .shortMode = shortMode, .decayFrames = decay, .riseFrames = rise, .releaseFrames = release};
+}
 inline DrumSound noise(int note, int frames, float weight, bool shortMode = false, bool drop = false, int peak = 15) {
     return {.sample = {}, .noisePeriod = 15 - note, .shortMode = shortMode, .pitchDrop = drop, .decayFrames = frames, .peakVolume = peak, .weight = weight};
 }
@@ -123,6 +130,7 @@ inline std::optional<DrumSound> fromKit(int program, int key) {
     case 50: return tom(5);
     case 42:
     case 44: return noise(13, 5, 0.4f);
+    // Talerze sa celowo krotsze niz w Sound Canvas VA: dluzsze zagluszaja reszte perkusji, a GroovaScore wyraznie ich nie lubi.
     case 46: return noise(13, 16, 0.55f);
     case 49: return noise(9, 32, 1.0f, false, true);
     case 52: return noise(6, 32, 0.95f, false, true);
@@ -171,6 +179,21 @@ inline std::optional<DrumSound> snareBody(int program, int key) {
 }
 inline bool alwaysHasBody(int program) { return kitOf(program) == Kit::Analog; }
 
+// Swiergot ptakow (program 123) wedlug nagrania z Sound Canvas VA: gwizd, seria coraz nizszych cwierkniec i wysoki ton.
+// Dzwonek telefonu (124) to dwa tony naraz, tu grane na przemian co klatke. Wysokosc MIDI w `t` sekundzie; brak = przerwa.
+inline std::optional<float> tonePitch(int program, float t, int key) {
+    if (program == 124) return 89.0f + 0.2f * static_cast<float>(key - 60) + (static_cast<int>(t * 60.0f) % 2 ? 26.7f : 0.0f);
+    const float higher = 0.3f * static_cast<float>(key - 60), whistle = 101.7f + higher; // klawisz przestraja o 0,3 poltonu
+    t = std::fmod(t * std::exp2(higher / 12.0f), 1.5f);
+    if (t < 0.18f) return whistle;
+    if (t >= 0.2f && t < 1.16f) {
+        const float chirp = std::floor((t - 0.2f) / 0.08f), within = (t - 0.2f) / 0.08f - chirp;
+        if (within < 0.6f) return whistle - 1.5f - 0.6f * chirp - 6.0f * within;
+    }
+    if (t >= 1.2f && t < 1.36f) return whistle + 10.7f;
+    return {};
+}
+
 // Programy melodyczne, ktore na NES brzmia jak perkusja.
 inline std::optional<DrumSound> fromProgram(int program, int key) {
     using namespace samples;
@@ -182,9 +205,24 @@ inline std::optional<DrumSound> fromProgram(int program, int key) {
     case 116: return single(TAIKO, key, 0.51f);
     case 117: return single(TOM, key, 0.42f);
     case 118: return single(SYNTH_DRUM, key, 0.42f);
-    case 119: // Reverse Cymbal: w Sound Canvas VA kazdy klawisz narasta 1,35 s, a wyzszy jest jasniejszy
-        return DrumSound{.sample = {}, .noisePeriod = std::clamp(static_cast<int>(std::lround(9.0f - static_cast<float>(key - 36) / 10.0f)), 3, 12), .decayFrames = -81, .weight = 0.5f};
-    case 127: return noise(1, 16, 0.6f);
+    // Efekty trwajace, zmierzone w Sound Canvas VA: narastanie, wybrzmienie, puszczenie. Wyzszy klawisz jest zwykle jasniejszy.
+    case 119: return held(9.0f - static_cast<float>(key - 36) / 10.0f, 81, 0, 0);                                 // talerz od tylu
+    // Zgrzyt strun (120) i oddech (121) sa w Sound Canvas VA cichsze niz najnizszy stopien glosnosci NES, wiec milcza.
+    case 122: return held(11.0f, 130, 150, 25);                                                                   // morze: jedna fala
+    case 123: { // ptaki
+        DrumSound s = held(2.0f, 1, 174, 10);
+        s.tone = true;
+        return s;
+    }
+    case 124: { // telefon
+        DrumSound s = held(2.0f, 1, FOREVER, 0);
+        s.tone = true;
+        return s;
+    }
+    case 125: return held(14.0f, 130, FOREVER, 20);                                                               // helikopter
+    case 126: return held(9.0f, 100, FOREVER, 20);                                                                // oklaski
+    case 127: // strzal: nizszy klawisz to dluzszy i ciemniejszy huk
+        return held(10.3f - static_cast<float>(key - 60) / 7.5f, 1, static_cast<int>(57.0f * std::exp2(static_cast<float>(60 - key) / 28.0f)), 6);
     default: return {};
     }
 }
