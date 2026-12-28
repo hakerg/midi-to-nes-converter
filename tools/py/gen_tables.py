@@ -1,5 +1,5 @@
 """Generuje src/music/ProgramTable.h i src/music/SampleData.h.
-Fala i wypelnienie pochodza z InstrumentBase.h (MidiToFamiTrackerConverter), obwiednie z calibrate_programs.py.
+Fala pochodzi z InstrumentBase.h (MidiToFamiTrackerConverter), wypelnienie z tabeli DUTY, obwiednie z calibrate_programs.py.
 Uzycie: gen_tables.py <katalog konwertera> <programs.json> <katalog src/music>"""
 import json, re, sys
 import numpy as np
@@ -27,13 +27,18 @@ for i in range(128):
     if r2 == 0 and kn > -7: r1 = kn = 0       # brzmienie podtrzymywane; dudnienia chorusa pomijamy
     rows.append((i, at, r1, kn, min(60, r2), rel))
 W = {'PULSE': 'Pulse', 'TRIANGLE': 'Triangle', 'SAWTOOTH': 'Saw', 'NOISE': 'Noise', 'DPCM': 'Dpcm'}
-D = {'PULSE_12': 1, 'PULSE_25': 1, 'PULSE_50': 3, '': 1} # o stopien wezsze niz w konwerterze: na NES brzmia lepiej
+# Wypelnienie pulse programow 0..127, po rodzinie GM w slowie: 1 = 12,5%, 3 = 25%, 7 = 50%.
+# Dobrane na 455 utworach. GroovaScore woli waskie w wysokich rejestrach i 25% w oktawie 48-59, a miedzy instrumentami
+# o podobnym rejestrze nie rozroznia. Warunki: kazda szerokosc gra co najmniej 15% czasu, w utworze jak najwiecej roznych,
+# 50% tylko tam, gdzie daje je konwerter.
+DUTY = ''.join('''11311331 37131171 13313111 13131313 11111111 71311371 11773111 13113333
+          11313131 37117117 71113131 71371111 33313131 13333171 31311111 11111111'''.split())
 with open(out + '/ProgramTable.h', 'w', encoding='utf-8', newline='\n') as f:
     f.write('#pragma once\n// Plik generowany: tools/py/gen_tables.py. Nie edytowac recznie.\n#include "Program.h"\n#include <array>\n\n'
             '// fala, wypelnienie (skala VRC6: n+1/16), atak ms, spadek1 dB/s, kolano dB, spadek2 dB/s, zanik dB/s\n'
             'inline constexpr std::array<Program, 128> PROGRAM_TABLE = {{\n')
     for i, at, r1, kn, r2, rel in rows:
-        w = wave.get(i); wv, du = (W[w[0]], D.get(w[2], 3)) if w else ('None', 3)
+        w = wave.get(i); wv, du = W[w[0]] if w else 'None', int(DUTY[i])
         f.write('    {Wave::%s, %d, %.1ff, %.1ff, %.1ff, %.1ff, %.1ff}, // %d\n' % (wv, du, at, r1, kn, r2, rel, i))
     f.write('}};\n')
 sb = open(conv + '/SampleBase.h', encoding='utf-8').read()
