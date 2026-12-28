@@ -112,7 +112,7 @@ The balance between instruments follows Roland Sound Canvas VA. Each GM program 
 
 The one exception is very quiet notes: they play at the lowest of the 16 volume steps instead of falling silent.
 
-Two things were set with GroovaScore (see below): every note starts with a 60 ms accent, and each instrument has its own pulse width. All three widths stay in use: 1/2 for 15% of the time (square lead, flute, violin, harp), 1/4 for 26% (brass, saxophones, most guitars) and 1/8 for 58% (pianos, string ensembles, distortion guitar), which gives two different widths in an average song. Loudness was measured again with both in place: sustained and plucked instruments differed from Sound Canvas VA by 0.4 phons (standard deviation), 1.9 at most, before the last correction.
+Two things were set with GroovaScore (see below): every note starts with a 60 ms accent (twice as loud, less with a slow attack or on loud notes; not on the triangle), and each instrument has its own pulse width. All three widths stay in use: 1/2 for 15% of the time (square lead, flute, violin, harp), 1/4 for 26% (brass, saxophones, most guitars) and 1/8 for 58% (pianos, string ensembles, distortion guitar), which gives two different widths in an average song. Loudness was measured again with both in place: sustained and plucked instruments differ from Sound Canvas VA by 0.4 phons (standard deviation), 1.9 at most.
 
 Velocity, volume and expression follow the GM curve, 40 log10(x/127) dB each, also as in Sound Canvas VA.
 
@@ -124,7 +124,7 @@ How much a part matters to the router is a separate number: the same GM curve pl
 
 Hundreds of variants were scored, all with the same model. What it showed:
 
-- Helpful and used: the attack accent.
+- Helpful and used: the attack accent. The model likes it ever stronger: without it the score falls by 0.024, at 1.5 times by 0.012, and at 3.5 times it rises by 0.004. The listener found 2.5 times too much, so it is 2 times, which costs 0.002-0.003 on held-out songs.
 - Pulse widths: 455 songs were scored with random widths for every instrument, 14 times each. The model prefers narrow pulses in high registers and 1/4 between keys 48 and 59; which instrument plays makes no difference to it. 1/8 for everything scores only about 0.005 higher, which is within the noise, so the widths were chosen for variety. The set beats the converter's widths and equals the previous, less varied one.
 - Helpful but left out: repeating the melody on a second, slightly detuned pulse. It scores higher in 83% of songs, but a synthesizer should play the notes in the file and not add voices of its own. It also took channels from 2-3% of the notes.
 - Arpeggios instead of missing chord notes did not help the router that decides as it plays. In the arrangement, limited to longer chords, they do.
@@ -180,7 +180,7 @@ The total grew with the bass rule and the threshold: `faults` counts a bass on a
 - **Uneven chords.** Of two neighbouring chords of a part, one often loses a note. This is the most common fault left.
 - **500 ms latency** when a song is not analysed. foo_midi does not compensate for it, and its default "Never loop" stops at the last MIDI event, which cuts the final 500 ms. About half of 584 test songs would lose their last attack. Choose "Never loop. Use decay time" in foo_midi instead. Playing live from a keyboard is impractical.
 - **No console filters** (90 Hz, 440 Hz, 14 kHz), by design. Only the 1 Hz high-pass from NitroNES stays: the NES mixer output is never negative, and this removes the DC offset.
-- **No limiter.** At the default volume (50%) the loudest of 584 test songs peaked at 0.87 of full scale without the arrangement; with it, the loudest of 598 peaks at 0.77. Near 100% loud songs can clip.
+- **No limiter.** At the default volume (50%) the loudest of 584 test songs peaked at 0.87 of full scale without the arrangement; with it, the loudest of 598 peaks at 0.79. Near 100% loud songs can clip.
 - **Mono.** MIDI pan is ignored.
 - **Sound effects** (GM programs 121-127, SFX kits) are silent.
 - Triangle and DPCM have no volume control, as on the real chip, so notes play there at full volume and long releases are cut short.

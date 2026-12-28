@@ -205,7 +205,7 @@ private:
     static constexpr int ANALYSIS_TICKS = 8;
     static constexpr float MIN_NOTE = 0.03f; // krotsze nuty nie daja wrazenia wysokosci
     static constexpr float SILENT_DB = -28.0f;
-    static constexpr float ACCENT = 1.5f;       // o ile glosniejszy jest sam poczatek nuty
+    static constexpr float ACCENT = 1.0f;       // o ile glosniejszy jest sam poczatek nuty
     static constexpr float ACCENT_TIME = 0.06f; // s
     static constexpr float REFERENCE = 0.62f; // amplituda nuty o velocity i volume 100, przy niej mierzono LoudnessTable.h
 
