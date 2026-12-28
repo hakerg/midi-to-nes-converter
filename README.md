@@ -40,6 +40,16 @@ The previous router (`NoteRouter`, 200 ms, with melody detection in `ChannelAnal
 
 `looptest` measures all three.
 
+## Knowing the whole song
+
+A VST2 plugin only sees events as they are played. The patch in `foo_midi/` makes foo_midi pass the path of the song to its plugin host in the environment variable `FOO_MIDI_FILE`, and the plugin loads that file at start. The router does not use it yet. Without the variable (stock foo_midi, archives, formats other than Standard MIDI) the plugin plays as before.
+
+To rebuild the patched component (needs Visual Studio 2026 with ATL):
+
+1. Make a folder with `foo_midi` (clone tag `v3.2.3.0` with `--recurse-submodules`), `sdk` (foobar2000 SDK 2025-03-07) and `3rdParty/WTL10_10320` (unpacked from `Releases/WTL10_10320_Final.zip` in the WTL repository; its main branch is the older 9.1).
+2. In `foo_midi`, run `git apply --ignore-whitespace` with `song-path.patch`.
+3. Copy `build.ps1` next to those folders and run it. Replace only `foo_midi.dll`. Updating foo_midi in foobar2000 removes the patch.
+
 ## Loudness
 
 The balance between instruments follows Roland Sound Canvas VA. Each GM program was measured on both synths at eight pitches with the Zwicker model (ISO 532-1), and the difference became a gain table by program and key (`LoudnessTable.h`). Noise drums have a gain for each key of each kit. In 808-type kits the snare uses two channels, noise and DPCM; it was measured as one sound, and the noise layer balances the sum. The NES mixer is not linear, so a hit sounds louder or quieter depending on where the last DPCM sample ended; hits were therefore measured both alone and after a kick, and averaged. Attack, decay and release times were measured on Sound Canvas VA too.

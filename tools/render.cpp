@@ -2,7 +2,7 @@
 // Uzycie: render <plik.mid> <wynik.wav> [sekundy] [czestotliwosc] [perceptual|oldest|converter] [params.txt]
 #include "../src/Synth.h"
 #include "common/BaselineRouters.h"
-#include "common/MidiFile.h"
+#include "../src/midi/MidiFile.h"
 #include "common/ParamsFile.h"
 #include <chrono>
 #include <cstring>

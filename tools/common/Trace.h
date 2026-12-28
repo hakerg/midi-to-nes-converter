@@ -1,6 +1,6 @@
 #pragma once
 #include "../../src/Arranger.h"
-#include "MidiFile.h"
+#include "../../src/midi/MidiFile.h"
 #include <map>
 #include <memory>
 #include <vector>

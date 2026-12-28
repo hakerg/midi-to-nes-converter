@@ -1,9 +1,26 @@
 #include "../Synth.h"
+#include "../midi/MidiFile.h"
 #include "Vst2.h"
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <vector>
+
+// Przerobione foo_midi podaje w zmiennej srodowiskowej hosta sciezke granego pliku. Jeden proces hosta gra
+// jeden utwor, wiec wystarczy wczytac go raz. Bez sciezki albo przy innym formacie wtyczka gra jak dotad.
+static const MidiFile* announcedSong() {
+    static const std::unique_ptr<const MidiFile> song = []() -> std::unique_ptr<const MidiFile> {
+        const wchar_t* path = _wgetenv(L"FOO_MIDI_FILE");
+        if (!path || !*path)
+            return nullptr;
+        try {
+            return std::make_unique<const MidiFile>(path);
+        } catch (...) {
+            return nullptr;
+        }
+    }();
+    return song.get();
+}
 
 // Host foo_midi (vsthost64.exe) tworzy trzy instancje, po jednej na port MIDI, podaje bloki po 4096
 // probek i przekazuje zdarzenia z polozeniem w bloku (deltaFrames). Plugin sam dzieli blok.
@@ -138,6 +155,7 @@ private:
             synth.sysEx(p.sysex);
     }
 
+    const MidiFile* song = announcedSong(); // caly utwor, jesli host go wskazal
     Synth synth;
     float volume = 0.5f;
     std::vector<Pending> pending;

@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <vector>
 
-// Czytnik Standard MIDI File dla narzedzi: splaszcza sciezki do jednej listy z czasem w sekundach.
+// Czytnik Standard MIDI File: splaszcza sciezki do jednej listy z czasem w sekundach.
 struct MidiFileEvent {
     double seconds = 0.0;
     uint8_t status = 0, d1 = 0, d2 = 0;
@@ -26,6 +26,8 @@ public:
         if (data.size() < 14 || data[0] != 'M' || data[1] != 'T')
             throw std::runtime_error("to nie jest plik MIDI");
         const int division = data[12] << 8 | data[13];
+        if (division == 0 || (division & 0x8000 && (division & 0xFF) == 0))
+            throw std::runtime_error("zly podzial czasu w pliku MIDI");
         p = 8 + be32(4);
         std::vector<Raw> raw;
         while (p + 8 <= data.size()) {
