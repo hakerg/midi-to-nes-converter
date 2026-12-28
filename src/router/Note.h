@@ -15,6 +15,7 @@ struct Note {
     double start = 0.0;
     double releaseTime = -1.0;
     double endsAt = 1e9;   // z podgladu: kiedy zostanie puszczona; 1e9 = jeszcze nie wiadomo
+    double keyUpAt = 1e9;  // z podgladu: kiedy zostanie puszczony klawisz, takze gdy trzyma pedal
     bool keyDown = true;   // klawisz wcisniety
     bool sounding = true;  // klawisz albo pedal
     bool decided = false;  // router juz raz o niej rozstrzygnal

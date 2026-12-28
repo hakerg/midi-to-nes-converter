@@ -14,33 +14,29 @@ The DLL is 64-bit and has no dependencies. Its only parameter is the volume.
 
 ## How routing works
 
-The plugin plays everything 200 ms late, so it knows that much of the future. Beyond that it decides from what has sounded so far.
+The plugin plays everything 500 ms late, so it knows that much of the future. The delay is constant, so rhythm does not change. At every attack it plans all notes of the next 500 ms again, but carries out only the moment that is due (`Arranger`, `ScoreRouter`). The plan starts from what each channel is playing now.
 
-1. **Looking ahead** (`Arranger`, `Synth`). Every event is announced on arrival and played 200 ms later. The delay is constant, so rhythm does not change. Notes due within 21 ms count as one chord, since chord notes often arrive a few milliseconds apart. The rest of the preview tells the router which parts are about to enter and which notes are short. Longer previews, tried up to 1 s, gain little more.
-2. **Role detection** (`ChannelAnalyzer`). For each MIDI channel it tracks how often it is the top or bottom voice, how monophonic, loud and varied it is, and so on. A softmax regression, trained on songs whose melody track is labelled, turns this into the probability that the channel carries the melody.
-3. **Planning by part** (`NoteRouter`). NES channels are given to parts (MIDI channels), not to single notes. The four pulse channels sound alike, so it only matters how many of them each part gets and who gets the saw and the triangle. That is few enough combinations to find the best one exactly at every attack. A split gains for the weight of its parts (melody most, further chord notes less) and loses for every audible fault it would cause: a cut note, a line that falls silent or changes waveform, a missing top note. A silent part keeps a weak claim to its channels. A part in unison with a more important one gives way; a bass that belongs on the triangle counts as more important there, since it takes no pulse from anyone. The triangle always plays at full volume, so a part that should be much quieter is kept off it.
-4. **One sound per part.** Saw and triangle do sound different, so a chord is never spread over different waveforms.
-5. **Choosing notes.** When a part has more notes than channels, it keeps the voice that is outermost in the whole song: usually the top one, the bottom one if nothing else plays the bass. While that voice holds a note, no inner voice of the same part can take its channel. A note that merely overlaps the next one (legato) is not held in this sense and gives way. Voices never cross: notes and channels are matched in pitch order with the smallest total leap.
+Each note has points, and the plan (beam search) collects as many as it can:
 
-Decisions are made only at an attack: a skipped note never enters late, and a sounding note never moves to another channel.
+- **Importance of the part.** Half of it is loudness and half is only the rank of the part among those playing in the window, in steps of 3 dB. Both use the average level of the part, not of the single note, because velocity in MIDI files is often random.
+- **Place.** The top line of each part, the highest loud note and the lowest note get a bonus; short ornaments get less of it. A note under a held one is not the top line.
+- **Less for** a slow attack, a short note, a foreign waveform, and many notes at once in one part (the top voice loses less than the others).
+- **A tone that already sounds** is worth 0.3 of its points.
+- **Penalties.** Cutting a note costs up to eight times its points, in proportion to what is left of it. A note held only by the pedal is cheap to cut. Silencing a line or moving it to another waveform costs too.
+
+Notes due within 21 ms count as one chord, and the order in which they arrive does not matter. A sounding note never moves to another channel, and a skipped note never enters late. There are no song-wide statistics: besides the notes themselves, the router only remembers the waveform each line used within the last second, so a loop sounds nearly the same every time.
 
 Noise and DPCM work separately: a new hit replaces the old one only if it is worth more than what is left of its decay. A snare is noise, with a DPCM layer added when that channel is free (always tried in 808-type kits, otherwise only if a crash holds the noise channel), so a simultaneous kick does not remove it.
 
-## Score router (this branch)
+The previous router (`NoteRouter`, 200 ms, with melody detection in `ChannelAnalyzer`) gave channels to parts from what had sounded so far in the song. It stays in the code for comparison:
 
-On this branch `ScoreRouter` replaces the router described above. Each note has points and the plan for the next 500 ms collects as many as it can (beam search, renewed at every attack; only its first moment is carried out).
-
-- Points grow with loudness and slightly with length, and fall with a slow attack, a foreign waveform and the number of notes the part plays at once. The top line of each part, the highest loud note and the lowest one get a bonus; short ornaments get less of it.
-- A tone that already sounds is worth a tenth. Cutting a note costs up to eight times its points, in proportion to what is left of it. Silencing a line or moving it to another waveform costs too.
-- There are no song-wide statistics. The router only remembers the waveform each line used within the last second.
-
-| | Main router | Score router |
+| | Previous router | This router |
 |---|---|---|
-| Notes played differently in the second pass of a loop (60 songs) | 6-12% | 0-3% |
+| Notes played differently in the second pass of a loop | 6-12% | 0.8% |
 | Notes played differently when simultaneous notes arrive in another order | 2-7% | 0% |
-| GroovaScore, 120 songs not used for tuning | reference | -0.026 +-0.006, better in 38% |
+| Notes played differently when velocity changes at random by up to 12 | 6-9% | 5% |
 
-`looptest` measures the first two rows.
+`looptest` measures all three.
 
 ## Loudness
 
@@ -52,7 +48,7 @@ Two things were set with GroovaScore (see below): every note starts with a 60 ms
 
 Velocity, volume and expression follow the GM curve, 40 log10(x/127) dB each, also as in Sound Canvas VA.
 
-How much a part matters to the router is a separate number: the same GM curve plus one constant per instrument, saying how much louder it is than the average instrument at the same pitch. It does not depend on the note played. With loudness by key, a bass line lost its channel whenever it went down, only because low notes sound quieter. Melody detection uses only velocity, volume and expression.
+How much a part matters to the router is a separate number: the same GM curve plus one constant per instrument, saying how much louder it is than the average instrument at the same pitch. It does not depend on the note played. With loudness by key, a bass line lost its channel whenever it went down, only because low notes sound quieter.
 
 ## How it is measured
 
@@ -63,17 +59,20 @@ More than 100 variants were scored on 112 songs, all with the same model. What i
 - Helpful and used: the attack accent.
 - Pulse widths: 455 songs were scored with random widths for every instrument, 14 times each. The model prefers narrow pulses in high registers and 1/4 between keys 48 and 59; which instrument plays makes no difference to it. 1/8 for everything scores only about 0.005 higher, which is within the noise, so the widths were chosen for variety. The set beats the converter's widths and equals the previous, less varied one.
 - Helpful but left out: repeating the melody on a second, slightly detuned pulse. It scores higher in 83% of songs, but a synthesizer should play the notes in the file and not add voices of its own. It also took channels from 2-3% of the notes.
-- Useless or harmful: arpeggios instead of missing chord notes, putting skipped notes on free channels, echo, vibrato, changing the duty during a note, a preview longer than 200 ms.
+- Useless or harmful: arpeggios instead of missing chord notes, putting skipped notes on free channels, echo, vibrato, changing the duty during a note.
 - Not to be trusted: a low-pass filter raises the score in 99% of songs, but it does the same to Sound Canvas VA itself, so this is a taste of the model and not a flaw of the plugin. Effects outside the chip are left out anyway.
-- 11 of 28 routing parameters made no difference together and were removed.
+- Preview: 500 ms scores 0.005 higher than 200 ms and has 7-12% fewer faults.
+- Unison: the model likes two parts playing the same tone. Full points for it would raise the score by about 0.007, but the second channel is better spent on another note, so it gets 0.3.
+- The weights of the router were tuned twice with CMA-ES. The result was no better than the rounded values used now, and it made loops less stable.
 
-Result on 120 other songs, not used for tuning. They also served to compare variants of the doubling, which is no longer in the plugin, and to check the pulse widths:
+Result on 120 other songs, not used for tuning:
 
-| Compared with | Songs where this version scores higher |
-|---|---|
-| the version before loudness balancing | 62% |
-| the version with loudness balancing (a20993d) | 78% |
-| 1d0a864, which cut the melody in Chaos King | 58% |
+| Compared with | Songs where this version scores higher | Mean difference |
+|---|---|---|
+| the first version of this router (7292d8e) | 62% | +0.014 +-0.005 |
+| the previous router (bcdea2d) | 48% | -0.015 +-0.007 |
+
+So the model still rates the previous router slightly higher on average. This one was chosen by listening and for its stability.
 
 The model does not notice a melody note that is cut short: turning off the rule that protects it changes nothing in the score. That is why the lead melody is measured separately.
 
@@ -81,20 +80,21 @@ The model does not notice a melody note that is cut short: turning off the rule 
 
 **`faults`** counts audible faults per minute in what the NES channels play: cut notes, lines that flicker, missing top or bottom notes, uneven chords, a triangle that is too loud. A fault weighs as much as its note is loud compared with everything else sounding at that moment, in sones. The kinds are not weighed against each other, because nobody has measured how much each one bothers a listener, so the total is only a warning light.
 
-| Per minute | Before loudness balancing | a20993d | This version |
-|---|---|---|---|
-| Lead breaks, 62 ShinkoNetCavy songs | 1.6 | 1.6 | **0.7** |
-| Lead breaks, 68 songs with a labelled melody | 1.0 | 0.8 | **0.4** |
-| Lead breaks, 378 mixed songs | 2.3 | 2.4 | **1.4** |
-| All faults, ShinkoNetCavy | 46.9 | 40.2 | 56.6 |
-
-The first column is the old router with the current sound. The total is higher mostly because of uneven chords and missing bass notes; the listener finds breaks in the melody far worse than those.
+| Per minute | Previous router (bcdea2d) | This version |
+|---|---|---|
+| Lead breaks, 62 ShinkoNetCavy songs | 0.7 | **0.5** |
+| Lead breaks, 68 songs with a labelled melody | **0.4** | 0.5 |
+| Lead breaks, 378 mixed songs | 1.4 | **1.0** |
+| All faults, ShinkoNetCavy | 56.6 | **47.3** |
+| All faults, songs with a labelled melody | **26.5** | 32.8 |
+| All faults, mixed songs | **30.4** | 32.0 |
 
 `evaluate` guards against buying cleanliness with silence. It weighs notes by partial loudness and reports how much of the melody and bass survives in the same 508 songs:
 
 | Router | Melody | Bass | Labelled melody (68 other songs) |
 |---|---|---|---|
-| **this plugin** | **0.967** | **0.910** | **0.960** |
+| **this plugin** | **0.979** | **0.898** | **0.971** |
+| previous router | 0.967 | 0.910 | 0.960 |
 | converter rules, without song lookahead | 0.885 | 0.748 | 0.878 |
 | oldest-note stealing | 0.845 | 0.807 | 0.858 |
 
@@ -103,7 +103,7 @@ The first column is the old router with the current sound. The total is higher m
 ## Known limits
 
 - **Uneven chords.** Of two neighbouring chords of a part, one often loses a note. This is the most common fault left.
-- **200 ms latency.** foo_midi does not compensate for it, and its default "Never loop" stops at the last MIDI event, which cuts the final 200 ms. About 30% of 577 test songs would lose their last attack. Choose "Never loop. Use decay time" in foo_midi instead. Playing live from a keyboard is impractical.
+- **500 ms latency.** foo_midi does not compensate for it, and its default "Never loop" stops at the last MIDI event, which cuts the final 500 ms. About half of 584 test songs would lose their last attack. Choose "Never loop. Use decay time" in foo_midi instead. Playing live from a keyboard is impractical.
 - **No console filters** (90 Hz, 440 Hz, 14 kHz), by design. Only the 1 Hz high-pass from NitroNES stays: the NES mixer output is never negative, and this removes the DC offset.
 - **No limiter.** At the default volume (50%) the loudest of 584 test songs peaks at 0.87 of full scale. Near 100% loud songs can clip.
 - **Mono.** MIDI pan is ignored.
@@ -127,8 +127,8 @@ The first column is the old router with the current sound. The total is higher m
 | `measure_loudness.py`, `usage.py`, `gen_loudness.py` | measure instrument loudness on a VST synth, find the pitches each instrument usually plays, generate `LoudnessTable.h` |
 | `compare_channels.py` | compare the balance between channels of real songs with Sound Canvas VA |
 | `find_labels.py`, `make_lists.py` | find songs with a named melody track, split songs into training and test lists |
-| `train_melody.py` | train melody detection from `evaluate --dump` |
-| `tune.py` | tune `RouterParams` with `faults --serve` (not used for the current weights) |
+| `train_melody.py` | train melody detection of the previous router from `evaluate --dump` |
+| `tune.py` | tune the previous router with `faults --serve` (not used for the current weights) |
 | `roll.py` | draw what each channel plays |
 | `audio_check.py` | compare with a soundfont render |
 

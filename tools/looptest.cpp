@@ -1,6 +1,7 @@
 // Czy decyzje sa takie same w drugim obiegu petli i po zmianie kolejnosci rownoczesnych nut?
 #include "../src/Arranger.h"
 #include "common/MidiFile.h"
+#include "common/ParamsFile.h"
 #include <iostream>
 #include <map>
 #include <memory>
@@ -22,7 +23,7 @@ template <class Rt> std::map<Key, int> play(const std::vector<MidiFileEvent>& ev
 }
 static double diff(const std::map<Key, int>& a, const std::map<Key, int>& b, int from) { double d = 0, n = 0; for (auto& [k, v] : a) if (std::get<0>(k) >= from) { auto i = b.find(k); n++; d += i == b.end() || i->second != v; } return n ? 100 * d / n : 0; }
 template <class Rt> void test(const char* name, int argc, wchar_t** argv) {
-    double l = 0, o = 0; int c = 0; std::mt19937 g(1);
+    double l = 0, o = 0, j = 0; int c = 0; std::mt19937 g(1);
     for (int i = 1; i < argc; i++) try {
         MidiFile m(argv[i]); std::vector<MidiFileEvent> ev; const double len = std::min(60.0, m.duration);
         for (auto& e : m.events) if (e.seconds < len - 0.05) ev.push_back(e);
@@ -30,7 +31,9 @@ template <class Rt> void test(const char* name, int argc, wchar_t** argv) {
         auto one = play<Rt>(ev, len, 1), two = play<Rt>(ev, len, 2); auto sh = ev;
         for (size_t a = 0; a < sh.size();) { size_t b = a; auto on = [&](const MidiFileEvent& e) { return (e.status & 0xF0) == 0x90 && e.d2; }; while (b < sh.size() && on(sh[b]) && sh[b].seconds == sh[a].seconds) b++; if (b > a + 1) std::shuffle(sh.begin() + a, sh.begin() + b, g); a = std::max(b, a + 1); }
         l += diff(two, one, 480); o += diff(play<Rt>(sh, len, 1), one, 0); c++;
+        auto jit = ev; for (auto& e : jit) if ((e.status & 0xF0) == 0x90 && e.d2) e.d2 = static_cast<uint8_t>(std::clamp(int(e.d2) + int(g() % 25) - 12, 1, 127));
+        j += diff(play<Rt>(jit, len, 1), one, 0);
     } catch (...) {}
-    std::cout << name << ": inaczej w drugim obiegu " << l / c << "% nut, po zmianie kolejnosci " << o / c << "% nut (" << c << " utworow)\n";
+    std::cout << name << " : " << l / c << ' ' << o / c << ' ' << j / c << "\n";
 }
-int wmain(int argc, wchar_t** argv) { test<NoteRouter>("obecny  ", argc, argv); test<ScoreRouter>("punktowy", argc, argv); return 0; }
+int wmain(int argc, wchar_t** argv) { if (const char* p = std::getenv("G_P"); p && *p) loadParams(p); test<NoteRouter>("obecny  ", argc, argv); test<ScoreRouter>("punktowy", argc, argv); return 0; }

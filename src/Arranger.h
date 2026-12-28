@@ -194,9 +194,15 @@ private:
     }
     static bool isMelodic(const Program& p) { return p.wave == Wave::Pulse || p.wave == Wave::Triangle || p.wave == Wave::Saw; }
 
+    void markKeyUp(int ch, int key, double start) {
+        for (auto* list : {&upcoming, &notes})
+            for (Note& n : *list)
+                if (n.channel == ch && n.key == key && n.keyDown && n.start < start && n.keyUpAt > 1e8) n.keyUpAt = start;
+    }
     void announceOff(int ch, int key, double start) {
         const auto same = [ch, key](const Note& n) { return n.channel == ch && n.key == key; };
         std::erase_if(announced, same);
+        markKeyUp(ch, key, start);
         if (ahead.channels[static_cast<size_t>(ch)].sustain)
             return;
         bool waiting = false;
@@ -250,7 +256,7 @@ private:
         setLevel(n, c, midi.masterVolume);
         for (const Note& u : upcoming)
             if (u.channel == ch && u.key == key && std::abs(u.start - time) < DT)
-                n.endsAt = u.endsAt;
+                n.endsAt = u.endsAt, n.keyUpAt = u.keyUpAt;
         notes.push_back(n);
         dirty = true;
     }
