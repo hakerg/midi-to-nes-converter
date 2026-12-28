@@ -42,6 +42,7 @@ struct ArrangeParams {
     // Powtorzenia (gdy caly utwor jest znany)
     float same = 1.0f;       // 1 = powtorzone fragmenty graja za kazdym razem tak samo, 0 = o kazdym rozstrzyga sie osobno
     float rescue = 0.15f;    // linia, ktora tak czesto jest najwyzsza, to melodia: dogrywa, co sie miesci, nawet gdy nie wszedzie
+    float stretch = 8.0f;    // s; inna samodzielna linia dogrywa tylko tak dlugie odcinki: ich brak slychac bardziej niz roznice
     float few = 8.0f;        // grupa do tylu akordow to jeszcze nie fraza: laczy sie z sasiednia przez pauze...
     float fewGap = 4.0f;     // ...krotsza niz tyle s
     float fade = 14.0f;      // dB; nuta, ktora tak przycichla, oddaje kanal
@@ -77,7 +78,7 @@ struct ArrangeParams {
             Entry{"aLow", &P::low, 0, 60}, Entry{"aNative", &P::native, 0, 20}, Entry{"aSecond", &P::second, 0, 50}, Entry{"aFurther", &P::further, 0, 30},
             Entry{"aNet", &P::net, -40, 60}, Entry{"aUnison", &P::unison, 0, 60}, Entry{"aCrowd", &P::crowd, 0, 60}, Entry{"aQuiet", &P::quiet, 5, 60}, Entry{"aHand", &P::hand, 0, 24}, Entry{"aGap", &P::gap, 0.2f, 4},
             Entry{"aMiss", &P::miss, 0, 0.3f}, Entry{"aRun", &P::run, 0.5f, 12}, Entry{"aMove", &P::move, 0, 1}, Entry{"aChordMiss", &P::chordMiss, 0, 0.3f}, Entry{"aChordRun", &P::chordRun, 0.5f, 60},
-            Entry{"aFew", &P::few, 0, 20}, Entry{"aFewGap", &P::fewGap, 0, 20}, Entry{"aRescue", &P::rescue, 0, 1.01f}, Entry{"aSame", &P::same, 0, 1}, Entry{"aFade", &P::fade, 4, 40}, Entry{"aBassKey", &P::bassKey, 45, 65}, Entry{"aBassLine", &P::bassLine, 1, 20}, Entry{"aBassOver", &P::bassOver, 0, 25}, Entry{"aOver", &P::over, 0, 15},
+            Entry{"aFew", &P::few, 0, 20}, Entry{"aFewGap", &P::fewGap, 0, 20}, Entry{"aRescue", &P::rescue, 0, 1.01f}, Entry{"aStretch", &P::stretch, 0, 1000}, Entry{"aSame", &P::same, 0, 1}, Entry{"aFade", &P::fade, 4, 40}, Entry{"aBassKey", &P::bassKey, 45, 65}, Entry{"aBassLine", &P::bassLine, 1, 20}, Entry{"aBassOver", &P::bassOver, 0, 25}, Entry{"aOver", &P::over, 0, 15},
             Entry{"aTriangle", &P::triangle, 0, 1}, Entry{"aSaw", &P::saw, 0, 1}, Entry{"live", &P::live, 0, 1}, Entry{"lWindow", &P::window, 2, 60}, Entry{"lStay", &P::stay, 0, 60}, Entry{"lForesee", &P::foresee, 0, 30}, Entry{"lMatch", &P::match, 4, 200}, Entry{"lHold", &P::hold, 0, 60}, Entry{"aDetune", &P::detune, 0, 30}, Entry{"aDetuneHz", &P::detuneHz, 0.1f, 100}, Entry{"aDetuneOctave", &P::detuneOctave, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}, Entry{"aArpTop", &P::arpTop, 0, 1.01f}};
         return table;
     }
@@ -96,7 +97,7 @@ inline ArrangeParams defaultArrange;
 //   3. gdy sie nie miesci: samodzielna linia przestawia blokujace ja frazy na inna fale, jesli moga tam zagrac w calosci.
 //                 Inaczej gra tylko te dluzsze kawalki, ktore mieszcza sie bez ciecia, albo wcale
 //   4. powtorki:  fragmenty partii, ktore wracaja w utworze, staja sie jedna fraza i graja za kazdym razem na tej samej fali.
-//                 Co nie miesci sie wszedzie, nie gra nigdzie; tylko melodia dogrywa, co moze
+//                 Co nie miesci sie wszedzie, nie gra nigdzie; tylko melodia dogrywa, co moze, a inna linia dlugie odcinki
 //   5. kopie:     fraza, ktorej nuty graja juz w innej partii, spada w kolejce, a przy dwoch takich partiach na jej koniec
 //      Lekkie poprawki kolejnosci daje mala siec (PhraseNet)
 //   6. arpeggio:  nuty akordu w tle, dla ktorych zabraklo kanalu, graja na przemian z jego gornym glosem
@@ -858,7 +859,8 @@ private:
     }
 
     // Powtorzenia nie mieszcza sie w calosci na jednej fali. Graja te kawalki, dla ktorych jest miejsce w kazdym wystapieniu,
-    // a melodia dogrywa jeszcze to, co miesci sie tylko w niektorych.
+    // a melodia dogrywa jeszcze to, co miesci sie tylko w niektorych. Inna samodzielna linia dogrywa dlugie odcinki, chyba ze
+    // jej dzwieki graja juz w innej partii.
     void placeRepeats(const Phrase& f, const std::vector<double>& mono, const std::vector<Pool>& pools, bool copy) {
         const auto plays = [&](int i) { return notes[static_cast<size_t>(i)].pool >= 0; };
         const double run = f.layer ? p.chordRun : p.run;
@@ -876,9 +878,10 @@ private:
             }
             if (std::ranges::any_of(f.todo, plays)) break;
         }
-        if (f.layer || f.topShare < p.rescue) return;
+        if (f.layer || (copy && f.topShare < p.rescue)) return;
+        const bool melody = f.topShare >= p.rescue;
         eachRepeat(f, [&](const std::vector<int>& list, size_t from) {
-            if (std::ranges::none_of(list, plays)) {
+            if (melody && std::ranges::none_of(list, plays)) {
                 Phrase one = f;
                 one.members.clear();
                 one.notes = one.todo = list;
@@ -886,9 +889,15 @@ private:
                 return;
             }
             const std::vector<double> ends(mono.begin() + static_cast<std::ptrdiff_t>(from), mono.begin() + static_cast<std::ptrdiff_t>(from + list.size()));
+            struct Common { size_t at; Pool pool; };
+            std::vector<Common> common; // to, co gra wszedzie, zostaje
+            for (size_t k = 0; k < list.size(); k++)
+                if (plays(list[k])) common.push_back({k, static_cast<Pool>(notes[static_cast<size_t>(list[k])].pool)});
             for (const Pool pool : pools) {
                 tryAll(list, ends, pool);
-                keepRuns(list, run, pool);
+                keepRuns(list, melody ? run : std::max(run, static_cast<double>(p.stretch)), pool);
+                for (const auto& [k, where] : common)
+                    if (!plays(list[k])) take(notes[static_cast<size_t>(list[k])], where, ends[k]);
             }
         });
     }
