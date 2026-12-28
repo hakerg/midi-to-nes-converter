@@ -117,11 +117,6 @@ private:
                 periods[i] = std::clamp(v.detuneSteps > 0 ? std::min(periods[i], apart) : std::max(periods[i], apart), 0, longest);
             }
         }
-        // Dwa pulse o identycznym okresie maja stala, przypadkowa roznice faz i moga sie znosic.
-        for (size_t i = PULSE2; i <= VRC_PULSE2; i++)
-            for (size_t j = 0; j < i; j++)
-                if (arranger.voices[i].noteId && arranger.voices[j].noteId && periods[i] == periods[j] && periods[i] > 200)
-                    periods[i]++;
 
         for (int i = 0; i < 2; i++) {
             const Voice& v = arranger.voices[static_cast<size_t>(PULSE1 + i)];

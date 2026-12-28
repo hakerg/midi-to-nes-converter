@@ -25,7 +25,7 @@ public:
         {"Delay", "ms", 0.5f, 1000.0f, false},
         {"Analyse", "", 1.0f, 1.0f, true},
         {"Instant", "", 1.0f, 1.0f, true},
-        {"Detune", "cents", 1.0f / 3.0f, 30.0f, false},
+        {"Detune", "", 1.0f, 1.0f, true},
     }};
 
     Settings() {
@@ -45,11 +45,11 @@ public:
         return std::to_string(std::lround(amount(id)));
     }
 
-    // "NVR6", liczba parametrow, parametry (little endian)
+    // "NVR7", liczba parametrow, parametry (little endian). W "NVR6" Detune byl liczba centow (0..30), a nie wlacznikiem.
     const std::vector<uint8_t>& save() {
         chunk.resize(8 + 4 * COUNT);
         const uint32_t count = COUNT;
-        std::memcpy(chunk.data(), "NVR6", 4);
+        std::memcpy(chunk.data(), "NVR7", 4);
         std::memcpy(chunk.data() + 4, &count, 4);
         for (size_t i = 0; i < COUNT; i++) {
             const float v = values[i];
@@ -60,11 +60,14 @@ public:
     bool load(const void* data, size_t size) {
         const auto* bytes = static_cast<const uint8_t*>(data);
         uint32_t count = 0;
-        if (!bytes || size < 8 || std::memcmp(bytes, "NVR6", 4) != 0) return false;
+        if (!bytes || size < 8) return false;
+        const bool old = std::memcmp(bytes, "NVR6", 4) == 0;
+        if (!old && std::memcmp(bytes, "NVR7", 4) != 0) return false;
         std::memcpy(&count, bytes + 4, 4);
         for (size_t i = 0; i < std::min<size_t>({count, COUNT, (size - 8) / 4}); i++) {
             float v;
             std::memcpy(&v, bytes + 8 + 4 * i, 4);
+            if (old && i == Detune) v = v * 30.0f >= 0.5f ? 1.0f : 0.0f;
             set(static_cast<int32_t>(i), v);
         }
         return true;

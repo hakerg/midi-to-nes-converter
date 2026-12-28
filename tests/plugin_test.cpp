@@ -108,6 +108,38 @@ int wmain(int argc, wchar_t** argv) {
         b.e->setParameter(b.e, Settings::Volume, std::nanf(""));
         check(b.e->getParameter(b.e, 99) == 0.0f && b.e->getParameter(b.e, Settings::Volume) == 0.1f, "zle parametry");
     }
+    for (const auto& [cents, on] : {std::pair{1.0f / 3.0f, 1.0f}, {1.0f, 1.0f}, {0.0f, 0.0f}}) { // zapis sprzed wersji, w ktorej Detune jest wlacznikiem
+        std::vector<uint8_t> old(8 + 4 * Settings::COUNT);
+        const uint32_t count = Settings::COUNT;
+        const float volume = 0.7f;
+        std::memcpy(old.data(), "NVR6", 4);
+        std::memcpy(old.data() + 4, &count, 4);
+        std::memcpy(old.data() + 8 + 4 * Settings::Volume, &volume, 4);
+        std::memcpy(old.data() + 8 + 4 * Settings::Detune, &cents, 4);
+        Plugin a(dll);
+        check(a.call(vst2::SET_CHUNK, 0, static_cast<intptr_t>(old.size()), old.data()) && a.e->getParameter(a.e, Settings::Detune) == on && a.e->getParameter(a.e, Settings::Volume) == volume, "dawny zapis ustawien");
+    }
+    for (const uint8_t key : {45, 57, 69, 81}) { // Detune slychac na kazdej wysokosci: ten sam dzwiek na dwoch kanalach dudni
+        float swing[2] = {};
+        for (const int on : {0, 1}) {
+            Plugin a(dll);
+            a.e->setParameter(a.e, Settings::Analyse, 0.0f);
+            a.e->setParameter(a.e, Settings::Delay, 0.0f);
+            a.e->setParameter(a.e, Settings::Detune, static_cast<float>(on));
+            a.start();
+            for (const uint8_t channel : {0, 1}) a.send(0xC0 | channel, 80, 0, 0), a.send(0x90 | channel, key, 100, 0);
+            a.render(22050);
+            float low = 1e9f, high = 0.0f;
+            for (int i = 0; i < 80; i++) {
+                float power = 0.0f;
+                for (const float x : a.render(1764)) power += x * x; // 40 ms
+                low = std::min(low, power), high = std::max(high, power);
+            }
+            swing[on] = 10.0f * std::log10(high / low);
+        }
+        std::cout << "detune, klawisz " << int(key) << ": wahanie glosnosci " << swing[0] << " dB bez, " << swing[1] << " dB z\n";
+        check(swing[1] > swing[0] + 1.5f, "Detune nic nie zmienia");
+    }
     for (const float delay : {0.0f, 0.2f, 0.5f, 1.0f}) { // opoznienie naprawde takie, jak zgloszone hostowi
         Plugin a(dll);
         a.e->setParameter(a.e, Settings::Analyse, 0.0f);

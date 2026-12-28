@@ -251,7 +251,7 @@ private:
         mono.resize(static_cast<size_t>(frames));
         if (!prepared) prepare(); // host, ktory nie wlacza wtyczki przed graniem
         synth.gain = settings.get(Settings::Volume) * MAX_GAIN;
-        synth.arranger.detune = std::round(settings.amount(Settings::Detune));
+        synth.arranger.detune = settings.on(Settings::Detune) ? std::optional<float>{} : 0.0f;
         synth.setLatency(delaySeconds());
         size_t next = 0;
         synth.render(mono.data(), frames, [&](int frame) {

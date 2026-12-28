@@ -44,7 +44,7 @@ ok(); n = [u32() for _ in range(6)]; name, vendor, product = (p.stdout.read(k).d
 print('plugin: %r, producent %r, wersja %d, id %08x, wyjsc %d' % (name, vendor, n[3], n[4], n[5]))
 assert n[5] == 2 and name
 send(3); ok(); assert u32() == 1, 'brak okna'
-send(1); ok(); settings = p.stdout.read(u32()); assert settings[4] == 1 and settings[9:13] == b'NVR6', settings
+send(1); ok(); settings = p.stdout.read(u32()); assert settings[4] == 1 and settings[9:13] == b'NVR7', settings
 send(2, len(settings), raw=settings); ok()
 send(5, 4, SR); ok()
 ev, t = [], 0.0
