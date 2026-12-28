@@ -22,8 +22,6 @@ The plugin plays everything 200 ms late, so it knows that much of the future. Be
 4. **One sound per part.** Saw and triangle do sound different, so a chord is never spread over different waveforms.
 5. **Choosing notes.** When a part has more notes than channels, it keeps the voice that is outermost in the whole song: usually the top one, the bottom one if nothing else plays the bass. While that voice holds a note, no inner voice of the same part can take its channel. A note that merely overlaps the next one (legato) is not held in this sense and gives way. Voices never cross: notes and channels are matched in pitch order with the smallest total leap.
 
-6. **Doubling the melody.** A free pulse channel repeats the lead 15 cents sharp, which sounds like a chorus. The lead here is whichever playing part looks most like a melody at that moment, so when the melody rests, another part gets doubled: about three parts per song, 55-57% of the time. Doubling costs 2-3% of the notes. Limiting it to free channels or to one part was tried on 250 songs outside the tuning set and scored lower. If no channel is free, the lower note of a chord that starts at the same moment gives up its own, unless it is the bass. The two channels together are as loud as one was.
-
 Decisions are made only at an attack: a skipped note never enters late, and a sounding note never moves to another channel.
 
 Noise and DPCM work separately: a new hit replaces the old one only if it is worth more than what is left of its decay. A snare is noise, with a DPCM layer added when that channel is free (always tried in 808-type kits, otherwise only if a crash holds the noise channel), so a simultaneous kick does not remove it.
@@ -34,7 +32,7 @@ The balance between instruments follows Roland Sound Canvas VA. Each GM program 
 
 The one exception is very quiet notes: they play at the lowest of the 16 volume steps instead of falling silent.
 
-Two things were added on top because they score better in GroovaScore (see below). Pulses are one step narrower than in the converter (1/4 instead of 1/2, 1/8 instead of 1/4), and every note starts with a 60 ms accent. Loudness was measured again with both in place: sustained and plucked instruments differ from Sound Canvas VA by 0.7 phons (standard deviation), 2.6 at most.
+Two things were added on top because they score better in GroovaScore (see below). Pulses are one step narrower than in the converter (1/4 instead of 1/2, 1/8 instead of 1/4), and every note starts with a 60 ms accent. Loudness was measured again with both in place: sustained and plucked instruments differed from Sound Canvas VA by 0.8 phons (standard deviation), 2.9 at most, before the last correction.
 
 Velocity, volume and expression follow the GM curve, 40 log10(x/127) dB each, also as in Sound Canvas VA.
 
@@ -46,18 +44,19 @@ How much a part matters to the router is a separate number: the same GM curve pl
 
 More than 100 variants were scored on 112 songs, all with the same model. What it showed:
 
-- Helpful: doubling the melody, the attack accent, narrower pulses. Together they gain more than all tuning of the router's weights.
+- Helpful and used: the attack accent and narrower pulses.
+- Helpful but left out: repeating the melody on a second, slightly detuned pulse. It scores higher in 83% of songs, but a synthesizer should play the notes in the file and not add voices of its own. It also took channels from 2-3% of the notes.
 - Useless or harmful: arpeggios instead of missing chord notes, putting skipped notes on free channels, echo, vibrato, changing the duty during a note, a preview longer than 200 ms.
 - Not to be trusted: a low-pass filter raises the score in 99% of songs, but it does the same to Sound Canvas VA itself, so this is a taste of the model and not a flaw of the plugin. Effects outside the chip are left out anyway.
 - 11 of 28 routing parameters made no difference together and were removed.
 
-Result on 120 other songs, not used for tuning. They took part in one decision only, to keep the bass note when a chord gives up a channel, which costs nothing measurable:
+Result on 120 other songs, not used for tuning. They also served to compare variants of the doubling, which is no longer in the plugin:
 
 | Compared with | Songs where this version scores higher |
 |---|---|
-| the version before loudness balancing | 76% |
-| the version with loudness balancing (a20993d) | 88% |
-| the version before this one | 82% |
+| the version before loudness balancing | 63% |
+| the version with loudness balancing (a20993d) | 75% |
+| 1d0a864, which cut the melody in Chaos King | 62% |
 
 The model does not notice a melody note that is cut short: turning off the rule that protects it changes nothing in the score. That is why the lead melody is measured separately.
 
@@ -67,18 +66,18 @@ The model does not notice a melody note that is cut short: turning off the rule 
 
 | Per minute | Before loudness balancing | a20993d | This version |
 |---|---|---|---|
-| Lead breaks, 62 ShinkoNetCavy songs | 1.6 | 1.6 | **0.6** |
+| Lead breaks, 62 ShinkoNetCavy songs | 1.6 | 1.6 | **0.7** |
 | Lead breaks, 68 songs with a labelled melody | 1.0 | 0.8 | **0.4** |
-| Lead breaks, 378 mixed songs | 2.3 | 2.4 | **1.5** |
-| All faults, ShinkoNetCavy | 46.9 | 40.2 | 78.2 |
+| Lead breaks, 378 mixed songs | 2.3 | 2.4 | **1.4** |
+| All faults, ShinkoNetCavy | 46.9 | 40.2 | 56.6 |
 
-The first column is the old router with the current sound. The total rises because doubling takes channels from chords, which counts as uneven chords and skipped notes; the listener finds breaks in the melody far worse than those.
+The first column is the old router with the current sound. The total is higher mostly because of uneven chords and missing bass notes; the listener finds breaks in the melody far worse than those.
 
 `evaluate` guards against buying cleanliness with silence. It weighs notes by partial loudness and reports how much of the melody and bass survives in the same 508 songs:
 
 | Router | Melody | Bass | Labelled melody (68 other songs) |
 |---|---|---|---|
-| **this plugin** | **0.966** | **0.902** | **0.962** |
+| **this plugin** | **0.965** | **0.908** | **0.961** |
 | converter rules, without song lookahead | 0.885 | 0.748 | 0.878 |
 | oldest-note stealing | 0.845 | 0.807 | 0.858 |
 
@@ -89,7 +88,7 @@ The first column is the old router with the current sound. The total rises becau
 - **Uneven chords.** Of two neighbouring chords of a part, one often loses a note. This is the most common fault left.
 - **200 ms latency.** foo_midi does not compensate for it, and its default "Never loop" stops at the last MIDI event, which cuts the final 200 ms. About 30% of 577 test songs would lose their last attack. Choose "Never loop. Use decay time" in foo_midi instead. Playing live from a keyboard is impractical.
 - **No console filters** (90 Hz, 440 Hz, 14 kHz), by design. Only the 1 Hz high-pass from NitroNES stays: the NES mixer output is never negative, and this removes the DC offset.
-- **No limiter.** At the default volume (50%) the loudest of 584 test songs peaks at 0.79 of full scale. Near 100% loud songs can clip.
+- **No limiter.** At the default volume (50%) the loudest of 584 test songs peaks at 0.84 of full scale. Near 100% loud songs can clip.
 - **Mono.** MIDI pan is ignored.
 - **Sound effects** (GM programs 121-127, SFX kits) are silent.
 - Triangle and DPCM have no volume control, as on the real chip, so notes play there at full volume and long releases are cut short.

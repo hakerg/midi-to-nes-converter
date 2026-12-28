@@ -64,8 +64,7 @@ private:
                     if (n.sounding) it->second.end = now + DT;
                 }
             for (size_t v = 0; v < current.size(); v++) {
-                Voice voice = arranger->voices[v];
-                if (voice.doubling) voice.noteId = 0; // drugi raz ta sama nuta
+                const auto& voice = arranger->voices[v];
                 if (voice.noteId == current[v]) {
                     loudest[v] = std::max(loudest[v], voice.amplitude);
                     continue;
