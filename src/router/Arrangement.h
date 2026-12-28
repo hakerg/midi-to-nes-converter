@@ -39,7 +39,10 @@ struct ArrangeParams {
     float bassKey = 65.0f;   // do tej sredniej wysokosci bas gra trojkat
     float bassOver = 5.0f;   // fony, o ktore trojkat moze zagrac bas za glosno
     float over = 5.0f;       // to samo dla pozostalych partii
-    float saw = 0.0f;        // 1 = partie pulse moga grac na wolnej pile
+    float saw = 0.5f;        // wolna pila przyjmuje: 1 = kazda partie pulse, 0.5 = tylko samodzielna linie, dla ktorej zabraklo pulse
+    // Te same dzwieki na kilku kanalach
+    float detune = 10.0f;     // centy
+    float detuneOctave = 1.0f; // 1 = takze w roznych oktawach
     // Arpeggio
     float arp = 3.0f;        // od tylu glosow akordu, 0 = nigdy
     float arpSize = 3.0f;    // najwiecej nut na kanale
@@ -55,7 +58,7 @@ struct ArrangeParams {
             Entry{"aUnison", &P::unison, 0, 60}, Entry{"aCrowd", &P::crowd, 0, 60}, Entry{"aQuiet", &P::quiet, 5, 60}, Entry{"aHand", &P::hand, 0, 24}, Entry{"aGap", &P::gap, 0.2f, 4},
             Entry{"aMiss", &P::miss, 0, 0.3f}, Entry{"aRun", &P::run, 0.5f, 12}, Entry{"aChordMiss", &P::chordMiss, 0, 0.3f}, Entry{"aChordRun", &P::chordRun, 0.5f, 60},
             Entry{"aFade", &P::fade, 4, 40}, Entry{"aBassKey", &P::bassKey, 45, 65}, Entry{"aBassOver", &P::bassOver, 0, 25}, Entry{"aOver", &P::over, 0, 15},
-            Entry{"aSaw", &P::saw, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}, Entry{"aArpTop", &P::arpTop, 0, 1.01f}};
+            Entry{"aSaw", &P::saw, 0, 1}, Entry{"aDetune", &P::detune, 0, 30}, Entry{"aDetuneOctave", &P::detuneOctave, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}, Entry{"aArpTop", &P::arpTop, 0, 1.01f}};
         return table;
     }
 };
@@ -377,12 +380,12 @@ private:
                 std::ranges::push_heap(queue, later);
                 continue;
             }
-            place(f);
+            place(f, late[i]);
         }
         if (p.arp >= 2.0f) arpeggiate();
     }
 
-    std::vector<Pool> poolsFor(const Phrase& f) const {
+    std::vector<Pool> poolsFor(const Phrase& f, bool copy) const {
         const Program& g = *notes[static_cast<size_t>(f.notes.front())].program;
         float excess = 0.0f, tolerance = 0.0f;
         for (const int i : f.notes) excess += notes[static_cast<size_t>(i)].excess, tolerance += loudness::triangleTolerance(g, notes[static_cast<size_t>(i)].pitch);
@@ -392,13 +395,13 @@ private:
         if (tri && (f.bass || g.wave == Wave::Triangle)) list.push_back(Tri);
         if (g.wave == Wave::Saw) list.push_back(Saw);
         list.push_back(Pulse);
-        if (g.wave != Wave::Saw && p.saw >= 0.5f) list.push_back(Saw);
+        if (g.wave != Wave::Saw && p.saw >= (f.layer == 0 && !copy ? 0.5f : 1.0f)) list.push_back(Saw);
         if (tri && f.topShare < 0.5f && list.front() != Tri) list.push_back(Tri);
         return list;
     }
 
-    void place(const Phrase& f) {
-        const auto pools = poolsFor(f);
+    void place(const Phrase& f, bool copy) {
+        const auto pools = poolsFor(f, copy);
         std::vector<double> ends(f.notes.size()), mono(f.notes.size());
         for (size_t k = 0; k < f.notes.size(); k++) {
             const SongNote& n = notes[static_cast<size_t>(f.notes[k])];
@@ -418,10 +421,10 @@ private:
             }
             for (const int i : taken) undo(i);
         }
-        for (const Pool pool : pools) { // tylko kawalki, ktore mieszcza sie bez ciecia
+        for (const Pool pool : pools) { // tylko kawalki, ktore mieszcza sie bez ciecia; reszta linii szuka miejsca na nastepnej fali
             tryAll(f.notes, mono, pool);
-            keepRuns(f.notes, f.layer ? p.chordRun : p.run);
-            if (std::ranges::any_of(f.notes, [&](int i) { return notes[static_cast<size_t>(i)].pool >= 0; })) return;
+            keepRuns(f.notes, f.layer ? p.chordRun : p.run, pool);
+            if (f.layer && std::ranges::any_of(f.notes, [&](int i) { return notes[static_cast<size_t>(i)].pool >= 0; })) return;
         }
     }
 
@@ -454,7 +457,7 @@ private:
         std::vector<int> taken;
         for (size_t k = 0; k < list.size(); k++) {
             SongNote& n = notes[static_cast<size_t>(list[k])];
-            if (!free(n, pool, ends[k])) continue;
+            if (n.pool >= 0 || !free(n, pool, ends[k])) continue;
             saved.try_emplace(list[k], n.need);
             take(n, pool, ends[k]);
             taken.push_back(list[k]);
@@ -463,7 +466,7 @@ private:
     }
 
     // Zostawia ciagi kolejnych nut dluzsze niz `run`; frazy krotsze od `run` musza zmiescic sie w calosci.
-    void keepRuns(const std::vector<int>& list, double run) {
+    void keepRuns(const std::vector<int>& list, double run, Pool pool) {
         size_t from = 0;
         const auto close = [&](size_t to) {
             if (from < to) {
@@ -474,7 +477,7 @@ private:
             from = to + 1;
         };
         for (size_t k = 0; k < list.size(); k++)
-            if (notes[static_cast<size_t>(list[k])].pool < 0) close(k);
+            if (notes[static_cast<size_t>(list[k])].pool != pool) close(k);
         close(list.size());
     }
 

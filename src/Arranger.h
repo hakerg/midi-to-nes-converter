@@ -21,6 +21,7 @@ struct Voice {
     float amplitude = 0;  // 0..1, 0 = cisza
     int duty = 3;         // skala VRC6
     int muteTicks = 0;    // krotka przerwa rozdzielajaca powtorzone dzwieki
+    float detune = 0.0f;  // centy
 };
 
 struct DrumHit {
@@ -369,7 +370,7 @@ private:
     }
 
     void updateVoices() {
-        std::array<bool, MELODIC_VOICES> used{};
+        std::array<bool, MELODIC_VOICES> used{}, fresh{};
         for (const Note& n : notes) {
             if (n.voice < 0 || !arpeggioTurn(n))
                 continue;
@@ -380,6 +381,8 @@ private:
                 v.muteTicks = v.amplitude > 0.0f && std::abs(v.pitch - n.pitch) < 0.5f ? 2 : 0;
                 v.noteId = n.id;
                 v.channel = n.channel;
+                v.detune = 0.0f;
+                fresh[static_cast<size_t>(n.voice)] = !n.arpeggio;
             }
             v.duty = dutyOf(n);
             v.pitch = n.pitch;
@@ -392,6 +395,28 @@ private:
                 voices[i].amplitude = 0.0f;
             }
         }
+        for (const size_t i : {size_t{TRIANGLE}, size_t{PULSE1}, size_t{PULSE2}, size_t{VRC_PULSE1}, size_t{VRC_PULSE2}, size_t{SAW}})
+            if (fresh[i]) {
+                voices[i].detune = freeDetune(i, used, fresh);
+                fresh[i] = false;
+            }
+    }
+
+    // Ten sam dzwiek na kilku kanalach, takze w roznych oktawach: kazdy nastepny jest lekko odstrojony, wiec sie nie zlewaja
+    // ani nie znosza. Odstrojenie nie zmienia sie do konca nuty.
+    float freeDetune(size_t voice, const std::array<bool, MELODIC_VOICES>& used, const std::array<bool, MELODIC_VOICES>& waiting) const {
+        for (const float step : {0.0f, 1.0f, -1.0f, 2.0f, -2.0f}) {
+            const float cents = step * defaultArrange.detune;
+            bool taken = false;
+            for (size_t o = 0; o < used.size(); o++) {
+                if (o == voice || !used[o] || waiting[o]) continue;
+                const float apart = std::abs(voices[o].pitch - voices[voice].pitch);
+                const bool same = apart < 0.3f || (defaultArrange.detuneOctave >= 0.5f && std::abs(std::remainder(apart, 12.0f)) < 0.3f);
+                taken |= same && voices[o].detune == cents;
+            }
+            if (!taken) return cents;
+        }
+        return 0.0f;
     }
 
     // Nuty arpeggia dziela kanal: kazda gra przez jedna klatke NES (1/60 s).
