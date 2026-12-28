@@ -6,27 +6,20 @@
 #include <fstream>
 #include <memory>
 #include <random>
+#include <span>
 
-// Dwa razy ten sam fragment, za drugim razem z dodatkowa partia: tlo ma grac tak samo, a melodia zawsze.
-// Zwraca liczbe nut zagranych za drugim razem inaczej, a przy braku melodii -1.
-static int repeatedDifferently(float same) {
+struct TestNote { int channel, key, velocity, at, length; }; // czas w tikach, 480 = pol sekundy
+
+static Arrangement arrange(const std::vector<TestNote>& notes, std::span<const uint8_t> programs, const ArrangeParams& params = {}) {
     struct Event { int time; std::array<uint8_t, 3> data; };
     std::vector<Event> events;
-    const auto note = [&](int ch, int key, int at, int length) {
-        events.push_back({at, {static_cast<uint8_t>(0x90 | ch), static_cast<uint8_t>(key), 100}});
-        events.push_back({at + length, {static_cast<uint8_t>(0x80 | ch), static_cast<uint8_t>(key), 0}});
-    };
-    constexpr int BEAT = 480, SECTION = 40 * BEAT;
-    for (int part = 0; part < 2; part++)
-        for (int beat = 0; beat < 32; beat++) {
-            const int at = part * SECTION + beat * BEAT, step = beat * 5 % 7;
-            note(0, 84 + step, at, BEAT - 20);                                         // melodia
-            for (const int k : {60, 64, 67}) note(1, k + step, at, BEAT - 20);         // akordy
-            note(2, 36 + step, at, BEAT - 20);                                         // bas
-            if (part == 1 && beat >= 8 && beat < 24) note(3, 76 + step, at, BEAT - 20), note(4, 79 + step, at, BEAT - 20);
-        }
+    for (const TestNote& n : notes) {
+        events.push_back({n.at, {static_cast<uint8_t>(0x90 | n.channel), static_cast<uint8_t>(n.key), static_cast<uint8_t>(n.velocity)}});
+        events.push_back({n.at + n.length, {static_cast<uint8_t>(0x80 | n.channel), static_cast<uint8_t>(n.key), 0}});
+    }
     std::ranges::stable_sort(events, [](const Event& a, const Event& b) { return a.time != b.time ? a.time < b.time : a.data[0] < b.data[0]; });
-    std::vector<uint8_t> track{0, 0xC0, 80, 0, 0xC1, 48, 0, 0xC2, 33, 0, 0xC3, 73, 0, 0xC4, 68};
+    std::vector<uint8_t> track;
+    for (size_t ch = 0; ch < programs.size(); ch++) track.insert(track.end(), {0, static_cast<uint8_t>(0xC0 | ch), programs[ch]});
     int now = 0;
     for (const Event& e : events) {
         const int wait = e.time - now;
@@ -38,15 +31,44 @@ static int repeatedDifferently(float same) {
     }
     track.insert(track.end(), {0, 0xFF, 0x2F, 0});
     const auto size = static_cast<uint32_t>(track.size());
-    std::vector<uint8_t> file{'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, BEAT >> 8, BEAT & 255, 'M', 'T', 'r', 'k',
+    std::vector<uint8_t> file{'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 480 >> 8, 480 & 255, 'M', 'T', 'r', 'k',
                               static_cast<uint8_t>(size >> 24), static_cast<uint8_t>(size >> 16), static_cast<uint8_t>(size >> 8), static_cast<uint8_t>(size)};
     file.insert(file.end(), track.begin(), track.end());
     const auto path = std::filesystem::temp_directory_path() / "nesvrc6_powtorki.mid";
     std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+    return Arrangement{MidiFile(path), params};
+}
+
+// Melodia w oktawach: dolna nuta glosna, gorna cicha. Gdy brakuje kanalow, zostaje ta glosna.
+static bool loudOctaveSurvives() {
+    std::vector<TestNote> notes;
+    for (int beat = 0; beat < 32; beat++) {
+        const int at = beat * 480, step = beat * 5 % 7;
+        notes.push_back({0, 61 + step, 101, at, 460});
+        notes.push_back({0, 73 + step, 61, at, 460});
+        for (int ch = 1; ch < 6; ch++) notes.push_back({ch, 50 + 2 * ch, 90, at, 460});
+    }
+    const Arrangement plan = arrange(notes, std::array<uint8_t, 6>{21, 48, 48, 48, 48, 48});
+    return std::ranges::all_of(plan.notes, [](const auto& n) { return n.channel != 0 || n.velocity != 101 || n.pool >= 0; });
+}
+
+// Dwa razy ten sam fragment, za drugim razem z dodatkowa partia: tlo ma grac tak samo, a melodia zawsze.
+// Zwraca liczbe nut zagranych za drugim razem inaczej, a przy braku melodii -1.
+static int repeatedDifferently(float same) {
+    std::vector<TestNote> notes;
+    const auto note = [&](int ch, int key, int at, int length) { notes.push_back({ch, key, 100, at, length}); };
+    constexpr int BEAT = 480, SECTION = 40 * BEAT;
+    for (int part = 0; part < 2; part++)
+        for (int beat = 0; beat < 32; beat++) {
+            const int at = part * SECTION + beat * BEAT, step = beat * 5 % 7;
+            note(0, 84 + step, at, BEAT - 20);                                         // melodia
+            for (const int k : {60, 64, 67}) note(1, k + step, at, BEAT - 20);         // akordy
+            note(2, 36 + step, at, BEAT - 20);                                         // bas
+            if (part == 1 && beat >= 8 && beat < 24) note(3, 76 + step, at, BEAT - 20), note(4, 79 + step, at, BEAT - 20);
+        }
     ArrangeParams params;
     params.same = same;
-    const Arrangement plan{MidiFile(path), params};
-    std::filesystem::remove(path);
+    const Arrangement plan = arrange(notes, std::array<uint8_t, 5>{80, 48, 33, 73, 68}, params);
     int different = 0;
     for (const auto& n : plan.notes) {
         if (n.channel == 0 && n.pool < 0) return -1;
@@ -58,6 +80,10 @@ static int repeatedDifferently(float same) {
 
 int main() {
     int failures = 0;
+    if (!loudOctaveSurvives()) {
+        std::printf("cicha oktawa wyparla glosna melodie\n");
+        failures++;
+    }
     if (const int together = repeatedDifferently(1.0f), apart = repeatedDifferently(0.0f); together != 0 || apart <= 0) { // bez wspolnej decyzji test ma cos wykryc
         std::printf("powtorki: %d nut inaczej, a bez wspolnej decyzji %d\n", together, apart);
         failures++;
