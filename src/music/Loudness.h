@@ -23,14 +23,14 @@ inline const LoudnessCurve& curveOf(Wave wave, int duty) {
     return WAVE_LOUDNESS[wave == Wave::Triangle ? 4 : wave == Wave::Saw ? 3 : duty >= 6 ? 2 : duty >= 3 ? 1 : 0];
 }
 
-// Korekta dB, gdy instrument gra na fali `wave`, a na pulse z wypelnieniem `duty`.
-inline float gainDb(const Program& p, Wave wave, float key, int duty) {
+// Korekta dB, gdy instrument gra na fali `wave`.
+inline float gainDb(const Program& p, Wave wave, float key) {
     const float own = at(PROGRAM_GAIN[indexOf(p)], key);
-    if (wave == p.wave && (wave != Wave::Pulse || duty == p.duty))
+    if (wave == p.wave)
         return own;
     // Trojkat nie ma regulacji, wiec jego instrumenty nie maja tez korekty: na innej fali celem jest glosnosc z SCVA.
     const float target = p.wave == Wave::Triangle ? at(PROGRAM_LOUDNESS[indexOf(p)], key) : own + at(curveOf(p.wave, p.duty), key);
-    return std::clamp(target - at(curveOf(wave, duty), key), -20.0f, 8.0f);
+    return std::clamp(target - at(curveOf(wave, p.duty), key), -20.0f, 8.0f);
 }
 
 // O ile fonow trojkat zagra glosniej, niz nuta ma brzmiec: zawsze gra na pelnej glosnosci. `midiDb`: 0 = wszystko na 127.

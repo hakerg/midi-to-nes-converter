@@ -28,7 +28,6 @@ struct Note {
     float excess = 0.0f;   // o ile fonow za glosno zagralby te nute trojkat, ktory nie ma regulacji glosnosci
     float envelope = 0.0f; // dB
     float amplitude = 0.0f; // docelowa glosnosc na kanale NES, 0..1
-    int duty = 0;           // wypelnienie na pulse, skala VRC6
 
     float age(double now) const { return static_cast<float>(now - start); }
 };

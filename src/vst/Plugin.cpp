@@ -1,33 +1,25 @@
 #include "../Synth.h"
-#include "../router/SongPlans.h"
+#include "../midi/MidiFile.h"
 #include "Vst2.h"
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <vector>
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
 
-// Przerobione foo_midi podaje w zmiennej srodowiskowej hosta sciezke granego pliku. Jeden proces hosta gra jeden utwor,
-// wiec jego planu szukamy raz, w pliku NesVrc6.plans obok wtyczki. Bez planu graja ustawienia domyslne.
-static const std::optional<ScoreParams>& songPlan() {
-    static const std::optional<ScoreParams> plan = []() -> std::optional<ScoreParams> {
-        const wchar_t* song = _wgetenv(L"FOO_MIDI_FILE");
-        HMODULE self = nullptr;
-        wchar_t dll[4096];
-        if (!song || !*song || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&songPlan), &self))
-            return std::nullopt;
-        const DWORD length = GetModuleFileNameW(self, dll, static_cast<DWORD>(std::size(dll)));
-        if (length == 0 || length == std::size(dll))
-            return std::nullopt;
+// Przerobione foo_midi podaje w zmiennej srodowiskowej hosta sciezke granego pliku. Jeden proces hosta gra
+// jeden utwor, wiec wystarczy wczytac go raz. Bez sciezki albo przy innym formacie wtyczka gra jak dotad.
+static const MidiFile* announcedSong() {
+    static const std::unique_ptr<const MidiFile> song = []() -> std::unique_ptr<const MidiFile> {
+        const wchar_t* path = _wgetenv(L"FOO_MIDI_FILE");
+        if (!path || !*path)
+            return nullptr;
         try {
-            return songplans::find(std::filesystem::path(dll).replace_extension(L".plans"), song);
+            return std::make_unique<const MidiFile>(path);
         } catch (...) {
-            return std::nullopt;
+            return nullptr;
         }
     }();
-    return plan;
+    return song.get();
 }
 
 // Host foo_midi (vsthost64.exe) tworzy trzy instancje, po jednej na port MIDI, podaje bloki po 4096
@@ -58,8 +50,6 @@ public:
         effect.object = this;
         effect.uniqueId = 'N' << 24 | 'V' << 16 | 'r' << 8 | '6';
         effect.version = VERSION;
-        if (songPlan())
-            synth.arranger.router.score = *songPlan();
         setSampleRate(44100.0);
     }
 
@@ -165,6 +155,7 @@ private:
             synth.sysEx(p.sysex);
     }
 
+    const MidiFile* song = announcedSong(); // caly utwor, jesli host go wskazal
     Synth synth;
     float volume = 0.5f;
     std::vector<Pending> pending;

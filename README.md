@@ -40,15 +40,9 @@ The previous router (`NoteRouter`, 200 ms, with melody detection in `ChannelAnal
 
 `looptest` measures all three.
 
-## Song plans
+## Knowing the whole song
 
-General rules that look at the whole song (part statistics over a long window, a fixed lead part, strong beats, trial runs that favour parts played in full) did not raise the AI score. What does is choosing settings for each song: every song has its own stable preferences.
-
-`tools/py/plan_songs.py` lets the model listen to about 20 variants of a song and writes the best one to `NesVrc6.plans`, which lies next to `NesVrc6.dll`. A plan holds router parameters that differ from the defaults, and an importance and a pulse width for each part. A part is a MIDI channel and its instrument, because channels change instruments. The plugin finds the plan by a hash of the MIDI file, so files can be moved and renamed. Songs without a plan play with the defaults.
-
-The model does not hear a cut melody or a missing bass and likes muted accompaniment. A variant is therefore dropped before the model hears it if it plays less of the melody, bass or accompaniment, adds lead faults, or gives every pulse part the same width.
-
-A VST2 plugin does not know which file is playing. The patch in `foo_midi/` makes foo_midi pass the path to its plugin host in the environment variable `FOO_MIDI_FILE`. Stock foo_midi works too, but without plans.
+A VST2 plugin only sees events as they are played. The patch in `foo_midi/` makes foo_midi pass the path of the song to its plugin host in the environment variable `FOO_MIDI_FILE`, and the plugin loads that file at start. The router does not use it yet. Without the variable (stock foo_midi, archives, formats other than Standard MIDI) the plugin plays as before.
 
 To rebuild the patched component (needs Visual Studio 2026 with ATL):
 
@@ -147,7 +141,6 @@ The total grew with the bass rule and the threshold: `faults` counts a bass on a
 | `calibrate_programs.py`, `gen_tables.py` | measure envelopes of GM instruments on a VST synth, generate `ProgramTable.h` and `SampleData.h` |
 | `measure_loudness.py`, `usage.py`, `gen_loudness.py` | measure instrument loudness on a VST synth, find the pitches each instrument usually plays, generate `LoudnessTable.h` |
 | `compare_channels.py` | compare the balance between channels of real songs with Sound Canvas VA |
-| `plan_songs.py` | choose settings for each song with an AI model, write `NesVrc6.plans` (needs a CUDA GPU and the model, which is not in this repository) |
 | `find_labels.py`, `make_lists.py` | find songs with a named melody track, split songs into training and test lists |
 | `train_melody.py` | train melody detection of the previous router from `evaluate --dump` |
 | `tune.py` | tune the previous router with `faults --serve` (not used for the current weights) |
