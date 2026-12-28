@@ -54,7 +54,7 @@ struct ArrangeParams {
     float hold = 10.0f;      // dB przewagi nuty, ktora juz brzmi
     // Te same dzwieki na kilku kanalach
     float detune = 10.0f;     // centy...
-    float detuneHz = 5.0f;    // ...ale najwyzej tyle Hz
+    float detuneHz = 1.0f;    // ...ale najwyzej tyle Hz
     float detuneOctave = 1.0f; // 1 = takze w roznych oktawach
     // Arpeggio
     float arp = 3.0f;        // od tylu glosow akordu, 0 = nigdy
