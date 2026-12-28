@@ -3,6 +3,7 @@ Fala pochodzi z InstrumentBase.h (MidiToFamiTrackerConverter), wypelnienie z tab
 Uzycie: gen_tables.py <katalog konwertera> <programs.json> <katalog src/music>"""
 import json, re, sys
 import numpy as np
+from scipy.optimize import minimize
 
 conv, cal, out = sys.argv[1:4]
 src = open(conv + '/InstrumentBase.h', encoding='utf-8').read()
@@ -10,6 +11,24 @@ P = json.load(open(cal))
 wave = {}
 for m in re.finditer(r'gm\[(\d+)\] = \{ Preset\((\w+), ([\w.]+), \w+(?:, (\w+))?', src):
     wave[int(m[1])] = (m[2], m[3], m[4] or '')
+SLOW = 100 # ms
+def slow(curves):
+    """Wolny atak: czas do polowy glosnosci nie mowi, kiedy dzwiek osiaga szczyt ani czy potem cichnie (pad 93 narastal dwa razy
+    dluzej niz w SCVA i konczyl 12 dB za glosno). Dopasowuje wiec cala krzywa z Program.h do pierwszych 2,4 s nagrania."""
+    t = np.arange(49) * .05 + .01; w = np.where(t < 1.2, 1., .4); w[0] = .3; ref = []
+    for k, c in curves.items():
+        pw = 10 ** (np.array(c['env'][:49]) / 10); q = np.convolve(np.pad(pw, 2, 'edge'), np.ones(5) / 5, 'valid') # 250 ms: bez dudnien chorusa
+        q[0], q[1] = pw[0], pw[:3].mean(); ref.append((2 ** ((int(k) - 60) / 24), np.maximum(10 * np.log10(q / q.max()), -30)))
+    def error(x):
+        a, d1, kn, d2 = np.abs(x) * (100, 10, -10, 10); e = []; s = np.maximum(0, t - a * .002)
+        for k, v in ref:
+            first = -d1 * k * s; knee = -kn / (d1 * k) if d1 > 0 else 0
+            m = 20 * np.log10(np.clip(t / (max(a, .5) * .002), .03, 1)) + np.where(first > kn, first, kn - d2 * k * (s - knee))
+            d = np.maximum(m, -30) - v; d -= np.average(d, weights=w); e.append(np.sqrt(np.average(d ** 2, weights=w)))
+        return np.mean(e)
+    flat = min((error((a / 100, 0, 0, 0)), a) for a in range(20, 1205, 5))
+    best = min((minimize(error, (a, 1, kn, .2), method='Nelder-Mead', options=dict(maxiter=1500, xatol=1e-3, fatol=1e-4)) for a in (.5, 1, 2, 3, 5) for kn in (.3, .9)), key=lambda z: z.fun)
+    return (flat[1], 0, 0, 0) if flat[0] < best.fun + .35 else tuple(np.abs(best.x) * (100, 10, -10, 10))
 rows = []
 for i in range(128):
     ks = [k for k in ('48', '60', '72') if P[str(i)][k]['peak'] > -70]
@@ -25,7 +44,9 @@ for i in range(128):
     at, r1, kn, r2, rel = np.median(q, 0)
     if r2 < 4: r2 = 0
     if r2 == 0 and kn > -7: r1 = kn = 0       # brzmienie podtrzymywane; dudnienia chorusa pomijamy
-    rows.append((i, at, r1, kn, min(60, r2), rel))
+    r2 = min(60, r2)
+    if at >= SLOW: at, r1, kn, r2 = slow({k: P[str(i)][k] for k in ks})
+    rows.append((i, at, r1, kn, r2, rel))
 W = {'PULSE': 'Pulse', 'TRIANGLE': 'Triangle', 'SAWTOOTH': 'Saw', 'NOISE': 'Noise', 'DPCM': 'Dpcm'}
 # Wypelnienie pulse programow 0..127, po rodzinie GM w slowie: 1 = 12,5%, 3 = 25%, 7 = 50%.
 # Dobrane na 455 utworach. GroovaScore woli waskie w wysokich rejestrach i 25% w oktawie 48-59, a miedzy instrumentami

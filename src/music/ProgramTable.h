@@ -54,9 +54,9 @@ inline constexpr std::array<Program, 128> PROGRAM_TABLE = {{
     {Wave::Pulse, 7, 5.0f, 13.4f, -4.0f, 16.2f, 40.5f}, // 46
     {Wave::Dpcm, 1, 0.0f, 31.9f, -9.6f, 39.4f, 53.6f}, // 47
     {Wave::Pulse, 1, 65.0f, 0.0f, 0.0f, 0.0f, 150.0f}, // 48
-    {Wave::Pulse, 1, 185.0f, 0.0f, 0.0f, 0.0f, 33.7f}, // 49
-    {Wave::Pulse, 7, 240.0f, 0.0f, 0.0f, 0.0f, 38.0f}, // 50
-    {Wave::Pulse, 7, 230.0f, 0.0f, 0.0f, 0.0f, 35.3f}, // 51
+    {Wave::Pulse, 1, 110.0f, 0.0f, 0.0f, 0.0f, 33.7f}, // 49
+    {Wave::Pulse, 7, 170.0f, 0.0f, 0.0f, 0.0f, 38.0f}, // 50
+    {Wave::Pulse, 7, 110.0f, 0.0f, 0.0f, 0.0f, 35.3f}, // 51
     {Wave::Pulse, 3, 85.0f, 0.0f, 0.0f, 0.0f, 63.8f}, // 52
     {Wave::Pulse, 1, 40.0f, 0.0f, 0.0f, 0.0f, 142.9f}, // 53
     {Wave::Pulse, 1, 30.0f, 0.0f, 0.0f, 0.0f, 60.0f}, // 54
@@ -80,7 +80,7 @@ inline constexpr std::array<Program, 128> PROGRAM_TABLE = {{
     {Wave::Pulse, 3, 60.0f, 0.0f, 0.0f, 0.0f, 333.3f}, // 72
     {Wave::Pulse, 7, 35.0f, 0.0f, 0.0f, 0.0f, 230.8f}, // 73
     {Wave::Pulse, 1, 30.0f, 0.0f, 0.0f, 0.0f, 600.0f}, // 74
-    {Wave::Pulse, 1, 175.0f, 0.0f, 0.0f, 0.0f, 333.3f}, // 75
+    {Wave::Pulse, 1, 95.0f, 0.0f, 0.0f, 0.0f, 333.3f}, // 75
     {Wave::Pulse, 7, 75.0f, 0.0f, 0.0f, 0.0f, 375.0f}, // 76
     {Wave::Pulse, 1, 45.0f, 0.0f, 0.0f, 0.0f, 428.6f}, // 77
     {Wave::Pulse, 1, 100.0f, 0.0f, 0.0f, 0.0f, 130.4f}, // 78
@@ -94,19 +94,19 @@ inline constexpr std::array<Program, 128> PROGRAM_TABLE = {{
     {Wave::Pulse, 3, 0.0f, 0.0f, 0.0f, 0.0f, 120.0f}, // 86
     {Wave::Pulse, 1, 0.0f, 9.9f, -3.0f, 5.3f, 428.6f}, // 87
     {Wave::Pulse, 7, 30.0f, 0.0f, 0.0f, 0.0f, 45.5f}, // 88
-    {Wave::Triangle, 1, 375.0f, 0.0f, 0.0f, 0.0f, 50.0f}, // 89
+    {Wave::Triangle, 1, 345.0f, 0.0f, 0.0f, 0.0f, 50.0f}, // 89
     {Wave::Pulse, 3, 5.0f, 0.0f, 0.0f, 0.0f, 96.8f}, // 90
     {Wave::Pulse, 7, 45.0f, 0.0f, 0.0f, 0.0f, 33.3f}, // 91
-    {Wave::Pulse, 1, 100.0f, 40.1f, -12.0f, 0.0f, 45.5f}, // 92
-    {Wave::Saw, 1, 565.0f, 0.0f, 0.0f, 0.0f, 30.0f}, // 93
+    {Wave::Pulse, 1, 97.3f, 11.7f, -4.3f, 1.0f, 45.5f}, // 92
+    {Wave::Saw, 1, 415.6f, 23.0f, -5.9f, 0.0f, 30.0f}, // 93
     {Wave::Pulse, 1, 30.0f, 0.0f, 0.0f, 0.0f, 100.0f}, // 94
-    {Wave::Triangle, 1, 210.0f, 12.3f, -3.7f, 5.7f, 33.3f}, // 95
+    {Wave::Triangle, 1, 217.3f, 8.3f, -2.6f, 4.4f, 33.3f}, // 95
     {Wave::Pulse, 3, 0.0f, 13.3f, -4.0f, 10.7f, 56.6f}, // 96
-    {Wave::Pulse, 3, 270.0f, 0.0f, 0.0f, 0.0f, 29.4f}, // 97
+    {Wave::Pulse, 3, 225.0f, 0.0f, 0.0f, 0.0f, 29.4f}, // 97
     {Wave::Pulse, 3, 0.0f, 44.6f, -13.4f, 19.4f, 66.7f}, // 98
     {Wave::Pulse, 1, 5.0f, 8.7f, -2.6f, 4.8f, 65.2f}, // 99
     {Wave::Pulse, 3, 5.0f, 19.8f, -5.9f, 12.0f, 31.9f}, // 100
-    {Wave::Triangle, 1, 970.0f, 0.0f, 0.0f, 0.0f, 33.3f}, // 101
+    {Wave::Triangle, 1, 965.0f, 0.0f, 0.0f, 0.0f, 33.3f}, // 101
     {Wave::Pulse, 3, 5.0f, 0.0f, 0.0f, 0.0f, 24.0f}, // 102
     {Wave::Pulse, 1, 30.0f, 0.0f, 0.0f, 0.0f, 27.8f}, // 103
     {Wave::Pulse, 1, 10.0f, 9.7f, -2.9f, 7.4f, 38.5f}, // 104
@@ -124,13 +124,13 @@ inline constexpr std::array<Program, 128> PROGRAM_TABLE = {{
     {Wave::Dpcm, 1, 5.0f, 21.8f, -6.5f, 18.7f, 17.8f}, // 116
     {Wave::Dpcm, 1, 0.0f, 18.1f, -5.4f, 46.3f, 61.2f}, // 117
     {Wave::Dpcm, 1, 0.0f, 59.0f, -17.7f, 47.5f, 73.2f}, // 118
-    {Wave::Noise, 1, 580.0f, 0.0f, 0.0f, 60.0f, 500.0f}, // 119
+    {Wave::Noise, 1, 724.9f, 704.4f, -190.5f, 333.0f, 500.0f}, // 119
     {Wave::None, 1, 35.0f, 281.7f, -84.5f, 0.0f, 17.6f}, // 120
     {Wave::None, 1, 0.0f, 94.3f, -28.3f, 24.4f, 200.0f}, // 121
-    {Wave::None, 1, 1470.0f, 0.0f, 0.0f, 0.0f, 43.5f}, // 122
+    {Wave::None, 1, 1200.0f, 0.0f, 0.0f, 0.0f, 43.5f}, // 122
     {Wave::None, 1, 10.0f, 38.8f, -11.6f, 4.8f, 176.5f}, // 123
     {Wave::None, 1, 0.0f, 0.0f, 0.0f, 0.0f, 428.6f}, // 124
-    {Wave::None, 1, 600.0f, 0.0f, 0.0f, 0.0f, 90.9f}, // 125
-    {Wave::None, 1, 745.0f, 0.0f, 0.0f, 0.0f, 88.2f}, // 126
+    {Wave::None, 1, 1200.0f, 0.0f, 0.0f, 0.0f, 90.9f}, // 125
+    {Wave::None, 1, 765.0f, 0.0f, 0.0f, 0.0f, 88.2f}, // 126
     {Wave::Noise, 1, 0.0f, 21.2f, -6.4f, 54.0f, 214.3f}, // 127
 }};
