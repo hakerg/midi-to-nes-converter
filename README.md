@@ -19,9 +19,11 @@ The plugin plays everything 500 ms late, so it knows that much of the future. Th
 Each note has points, and the plan (beam search) collects as many as it can:
 
 - **Importance of the part.** Half of it is loudness and half is only the rank of the part among those playing in the window, in steps of 3 dB. Both use the average level of the part, not of the single note, because velocity in MIDI files is often random.
-- **Place.** The top line of each part, the highest loud note and the lowest note get a bonus; short ornaments get less of it. A note under a held one is not the top line.
+- **Bass on the triangle.** As in most NES music, the bass plays on the triangle even if its instrument is a pulse or a saw (a piano, for example). The bass is the lowest part in the window or the lowest voice of a chord, below about G#3. A quiet echo of the bass does not count, and a part whose own waveform is the triangle goes first. The part keeps its waveform until it moves clearly up or down, and the triangle is not used if it would be much too loud.
+- **Place.** The top line of each part and the highest loud note get a large bonus, the lowest note a small one; short ornaments get less of it. A note under a held one is not the top line.
 - **Less for** a slow attack, a short note, a foreign waveform, and many notes at once in one part (the top voice loses less than the others).
 - **A tone that already sounds** is worth 0.3 of its points.
+- **Threshold.** A note must be worth at least 0.6 of the loudest one, before bonuses, so quiet background parts are left out even when a channel is free. The threshold is lower for chord notes and does not apply to the bass.
 - **Penalties.** Cutting a note costs up to eight times its points, in proportion to what is left of it. A note held only by the pedal is cheap to cut. Silencing a line or moving it to another waveform costs too.
 
 Notes due within 21 ms count as one chord, and the order in which they arrive does not matter. A sounding note never moves to another channel, and a skipped note never enters late. There are no song-wide statistics: besides the notes themselves, the router only remembers the waveform each line used within the last second, so a loop sounds nearly the same every time.
@@ -32,7 +34,7 @@ The previous router (`NoteRouter`, 200 ms, with melody detection in `ChannelAnal
 
 | | Previous router | This router |
 |---|---|---|
-| Notes played differently in the second pass of a loop | 6-12% | 0.8% |
+| Notes played differently in the second pass of a loop | 6-12% | 1.6% |
 | Notes played differently when simultaneous notes arrive in another order | 2-7% | 0% |
 | Notes played differently when velocity changes at random by up to 12 | 6-9% | 5% |
 
@@ -54,7 +56,7 @@ How much a part matters to the router is a separate number: the same GM curve pl
 
 **GroovaScore** (the MusicJudge paper) is a neural model that rates music by ear, without a reference. Its instrumental version was chosen because it agrees with the listener's verdicts on earlier versions of this plugin: it prefers the better one in 64-70% of 130 songs. SongEval failed the same test. GroovaScore's licence allows only non-commercial research, so neither the model nor the script that runs it is in this repository.
 
-More than 100 variants were scored on 112 songs, all with the same model. What it showed:
+Hundreds of variants were scored, all with the same model. What it showed:
 
 - Helpful and used: the attack accent.
 - Pulse widths: 455 songs were scored with random widths for every instrument, 14 times each. The model prefers narrow pulses in high registers and 1/4 between keys 48 and 59; which instrument plays makes no difference to it. 1/8 for everything scores only about 0.005 higher, which is within the noise, so the widths were chosen for variety. The set beats the converter's widths and equals the previous, less varied one.
@@ -63,16 +65,17 @@ More than 100 variants were scored on 112 songs, all with the same model. What i
 - Not to be trusted: a low-pass filter raises the score in 99% of songs, but it does the same to Sound Canvas VA itself, so this is a taste of the model and not a flaw of the plugin. Effects outside the chip are left out anyway.
 - Preview: 500 ms scores 0.005 higher than 200 ms and has 7-12% fewer faults.
 - Unison: the model likes two parts playing the same tone. Full points for it would raise the score by about 0.007, but the second channel is better spent on another note, so it gets 0.3.
-- The weights of the router were tuned twice with CMA-ES. The result was no better than the rounded values used now, and it made loops less stable.
+- Tuning weights is nearly useless. CMA-ES and 16,000 clips with random weights on 403 songs gave at most 0.01.
+- Asking about one part at a time works: 403 songs were scored with each part removed, boosted, limited to 1-3 voices or moved to another waveform (about 17,000 clips). The model wanted the left hand of piano songs removed. It turned out to dislike low parts on a pulse: the same part on the triangle scores 0.08 higher. This is where the bass rule comes from, and removing parts no longer helps.
+- The number of voices in a chord hardly matters to the model.
+- The model did not mind a missing bass line, or an echo played instead of the bass. Such errors were found by looking at what the channels play, so its score alone is not enough.
 
 Result on 120 other songs, not used for tuning:
 
 | Compared with | Songs where this version scores higher | Mean difference |
 |---|---|---|
-| the first version of this router (7292d8e) | 62% | +0.014 +-0.005 |
-| the previous router (bcdea2d) | 48% | -0.015 +-0.007 |
-
-So the model still rates the previous router slightly higher on average. This one was chosen by listening and for its stability.
+| the version before the bass rule (e7c8d03) | 59% | +0.026 +-0.008 |
+| the previous router (bcdea2d) | 54% | +0.012 +-0.009 |
 
 The model does not notice a melody note that is cut short: turning off the rule that protects it changes nothing in the score. That is why the lead melody is measured separately.
 
@@ -84,16 +87,18 @@ The model does not notice a melody note that is cut short: turning off the rule 
 |---|---|---|
 | Lead breaks, 62 ShinkoNetCavy songs | 0.7 | **0.5** |
 | Lead breaks, 68 songs with a labelled melody | **0.4** | 0.5 |
-| Lead breaks, 378 mixed songs | 1.4 | **1.0** |
-| All faults, ShinkoNetCavy | 56.6 | **47.3** |
-| All faults, songs with a labelled melody | **26.5** | 32.8 |
-| All faults, mixed songs | **30.4** | 32.0 |
+| Lead breaks, 378 mixed songs | 1.4 | **1.2** |
+| All faults, ShinkoNetCavy | **56.6** | 58.8 |
+| All faults, songs with a labelled melody | **26.5** | 47.2 |
+| All faults, mixed songs | **30.4** | 43.2 |
+
+The total grew with the bass rule and the threshold: `faults` counts a bass on a foreign waveform and a part left out as errors, while the model prefers both.
 
 `evaluate` guards against buying cleanliness with silence. It weighs notes by partial loudness and reports how much of the melody and bass survives in the same 508 songs:
 
 | Router | Melody | Bass | Labelled melody (68 other songs) |
 |---|---|---|---|
-| **this plugin** | **0.979** | **0.898** | **0.971** |
+| **this plugin** | **0.972** | **0.863** | **0.969** |
 | previous router | 0.967 | 0.910 | 0.960 |
 | converter rules, without song lookahead | 0.885 | 0.748 | 0.878 |
 | oldest-note stealing | 0.845 | 0.807 | 0.858 |

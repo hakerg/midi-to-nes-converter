@@ -11,33 +11,47 @@
 #include <vector>
 
 struct ScoreParams {
-    float loud = 1.0f;       // wykladnik glosnosci (1 = sony)
-    float smooth = 1.0f;    // 0 = glosnosc nuty, 1 = srednia glosnosc jej partii w oknie
-    float prio = 0.5f;      // 0 = punkty za glosnosc, 1 = sama kolejnosc partii wedlug glosnosci
-    float attack = 0.15f;   // ile traci nuta za kazde 50 ms narastania
-    float length = 0.1f;      // wykladnik dlugosci nuty
-    float twin = 0.3f;      // czesc punktow za ton, ktory juz gra
-    float octave = 1.0f;      // to samo dla oktawy
-    float top = 6.0f;       // premia najwyzszej z glosnych nut
+    // Waznosc partii
+    float loud = 0.5f;      // oktawy punktow na 10 dB glosnosci partii
+    float rank = 0.3f;      // oktawy punktow na stopien w kolejnosci partii wedlug glosnosci
+    float attack = 0.6f;    // ile traci nuta za kazde 50 ms narastania
+    float length = 0.1f;    // wykladnik dlugosci nuty
+    // Miejsce nuty
+    float top = 4.5f;       // premia najwyzszej z glosnych nut
     float lasting = 0.25f;  // s; od tej dlugosci premia najwyzszej nuty jest pelna
-    float bass = 2.5f;      // premia najnizszej
-    float chord = 1.2f;      // nuta w akordzie n glosow jednej partii: punkty / n^chord
+    float line = 4.0f;      // premia gornego glosu kazdej partii
+    float chord = 1.4f;     // nuta w akordzie n glosow jednej partii: punkty / n^chord
     float solo = 0.6f;      // jaka czesc tej straty dotyczy gornego glosu
-    float pedal = 0.02f;     // ile z kary za uciecie zostaje, gdy nute trzyma juz tylko pedal
-    float line = 2.5f;      // premia gornego glosu kazdej partii
-    float other = 0.5f;     // nuta na kanale o innej fali
-    float overload = 10.0f;  // fony ponad tolerancje, przy ktorych nuta na trojkacie nie jest juz nic warta
-    float cut = 8.0f;        // kara za uciecie, razy to, ile nuty jeszcze zostalo
-    float shift = 2.0f;      // kara za przejscie partii na inna fale
-    float leave = 4.0f;    // kara, gdy partia grana przed chwila milknie
+    float twin = 0.3f;      // czesc punktow za ton, ktory juz gra
+    float least = 0.6f;     // nuta musi byc warta tyle, co ta czesc najglosniejszej...
+    float leastChord = 0.7f; // ...pomniejszona o tyle samego podzialu punktow w akordzie
+    float low = 1.0f;       // premia najnizszej nuty
+    // Fala
+    float other = 0.5f;     // nuta na obcej fali
+    float tri = 0.4f;       // dodatkowo, gdy to trojkat
+    float overload = 7.0f;  // fony ponad tolerancje, przy ktorych nuta na trojkacie nie jest juz nic warta
+    float bassTri = 3.0f;   // bas na trojkacie, takze gdy jego instrument ma inna fale
+    float bassOther = 0.1f; // taki bas poza trojkatem
+    float bassKey = 56.0f;  // do tej wysokosci
+    float bassOver = 12.0f; // jak `overload`, dla basu
+    float bassLoud = 0.5f;  // ile poltonow nizej warty jest 1 dB przy szukaniu partii basu
+    float bassNative = 8.0f; // to samo za to, ze trojkat jest jej wlasna fala
+    float bassStick = 7.0f; // histereza w poltonach
+    // Kary
+    float cut = 8.0f;       // za uciecie, razy to, ile nuty jeszcze zostalo
+    float pedal = 0.02f;    // ile z tego zostaje, gdy nute trzyma juz tylko pedal
+    float shift = 2.0f;     // za przejscie partii na inna fale
+    float leave = 4.0f;     // gdy partia grana przed chwila milknie
 
     struct Entry { std::string_view name; float ScoreParams::*field; float min, max; };
-    static const std::array<Entry, 19>& entries() {
+    static const std::array<Entry, 27>& entries() {
         using P = ScoreParams;
-        static const std::array<Entry, 19> t = {{{"loud", &P::loud, 0.1f, 1.5f}, {"smooth", &P::smooth, 0.0f, 1.0f}, {"prio", &P::prio, 0.0f, 1.0f}, {"attack", &P::attack, 0.0f, 2.0f}, {"length", &P::length, 0.0f, 1.2f},
-            {"twin", &P::twin, 0.0f, 0.8f}, {"octave", &P::octave, 0.1f, 1.0f}, {"top", &P::top, 0.0f, 10.0f}, {"lasting", &P::lasting, 0.02f, 0.6f}, {"bass", &P::bass, 0.0f, 6.0f},
-            {"chord", &P::chord, 0.0f, 1.5f}, {"solo", &P::solo, 0.0f, 1.0f}, {"line", &P::line, 0.0f, 5.0f}, {"pedal", &P::pedal, 0.0f, 1.0f}, {"other", &P::other, 0.05f, 1.0f}, {"overload", &P::overload, 1.0f, 24.0f},
-            {"cut", &P::cut, 0.0f, 10.0f}, {"shift", &P::shift, 0.0f, 4.0f}, {"leave", &P::leave, 0.0f, 4.0f}}};
+        static const std::array<Entry, 27> t = {{{"loud", &P::loud, 0.0f, 1.5f}, {"rank", &P::rank, 0.0f, 1.0f}, {"attack", &P::attack, 0.0f, 2.0f}, {"length", &P::length, -0.8f, 1.2f},
+            {"top", &P::top, 0.0f, 10.0f}, {"lasting", &P::lasting, 0.02f, 0.6f}, {"line", &P::line, 0.0f, 8.0f}, {"chord", &P::chord, 0.0f, 2.0f}, {"solo", &P::solo, 0.0f, 1.0f},
+            {"twin", &P::twin, 0.0f, 1.0f}, {"least", &P::least, 0.0f, 1.2f}, {"leastChord", &P::leastChord, 0.0f, 1.0f}, {"low", &P::low, 0.0f, 6.0f}, {"other", &P::other, 0.05f, 1.0f}, {"tri", &P::tri, 0.0f, 2.0f},
+            {"overload", &P::overload, 1.0f, 24.0f}, {"bassTri", &P::bassTri, 0.0f, 4.0f}, {"bassOther", &P::bassOther, 0.0f, 1.0f}, {"bassKey", &P::bassKey, 44.0f, 68.0f},
+            {"bassOver", &P::bassOver, 1.0f, 60.0f}, {"bassLoud", &P::bassLoud, 0.0f, 2.0f}, {"bassNative", &P::bassNative, 0.0f, 24.0f}, {"bassStick", &P::bassStick, 0.0f, 12.0f},
+            {"cut", &P::cut, 0.0f, 10.0f}, {"pedal", &P::pedal, 0.0f, 1.0f}, {"shift", &P::shift, 0.0f, 4.0f}, {"leave", &P::leave, 0.0f, 8.0f}}};
         return t;
     }
 };
@@ -85,8 +99,11 @@ private:
         float pitch, weight, points, left = 1.0f; // left: ile glosnosci zostalo po zaniku
         bool mute = false;   // trwa, ale nie dostala kanalu
         bool first = false;  // najwyzszy glos partii w tej grupie
+        bool under = false;  // bas pod linia tej samej partii: nie zmienia jej fali
+        float bass = 0.0f;   // 1 = bas utworu, choc jego instrument ma inna fale niz trojkat
+        float share = 1.0f;  // czesc progu `least`, ktora obowiazuje te nute
     };
-    struct Part { float level = 0.0f, rank = 0.0f; int count = 0; };
+    struct Part { float level = 0.0f, pitch = 0.0f, rank = 0.0f; int count = 0; bool tri = false, bass = false; };
     struct Known { int id; float points; };
     struct Recent { double time = -1e9; int8_t wave = -1; int id = 0; }; // gorny glos partii: do kiedy i na czym gral
     struct State {
@@ -111,8 +128,7 @@ private:
         i.end = n.sounding ? n.endsAt : n.releaseTime;
         i.pitch = n.pitch;
         const Part& part = parts[static_cast<size_t>(n.channel)];
-        const float level = n.level + score.smooth * (part.level - n.level) + loudness::keyWeight(n.pitch);
-        i.weight = std::exp2f((1.0f - score.prio) * score.loud * level / 10.0f - score.prio * 0.6f * part.rank);
+        i.weight = std::exp2f(score.loud * (part.level + loudness::keyWeight(n.pitch)) / 10.0f - score.rank * part.rank);
         const double seconds = std::clamp(std::min(i.end, n.keyUpAt) - i.start, 0.02, 1.0);
         i.points = i.weight * std::pow(static_cast<float>(seconds) / 0.25f, score.length) / (1.0f + score.attack * n.program->attackMs / 50.0f);
         return i;
@@ -158,25 +174,38 @@ private:
         }
     }
 
-    // Velocity bywa losowe, wiec o waznosci nuty moze decydowac cala jej partia w oknie.
+    // Velocity bywa losowe, wiec o waznosci nuty decyduje cala jej partia w oknie: jej srednia glosnosc i miejsce w kolejnosci.
     void rankParts(const std::vector<Note>& notes, const Preview& preview) {
         parts = {};
         for (const auto* list : {&notes, &preview.chord, &preview.later})
             for (const Note& n : *list) {
                 Part& p = parts[static_cast<size_t>(n.channel)];
                 p.level += n.level;
+                p.pitch += n.pitch;
+                p.tri |= classOf(*n.program) == Tri;
                 p.count++;
             }
         std::vector<int> steps; // co 3 dB: blizsze partie sa rownie wazne
-        for (Part& p : parts)
-            if (p.count) {
-                p.level /= static_cast<float>(p.count);
-                steps.push_back(static_cast<int>(std::lround(-p.level / 3.0f)));
-            }
+        const auto step = [](const Part& p) { return static_cast<int>(std::lround(-p.level / 3.0f)); };
+        Part* deepest = nullptr;
+        float depth = 0.0f;
+        int active = 0;
+        for (size_t c = 0; c < 16; c++) {
+            Part& p = parts[c];
+            if (!p.count) continue;
+            p.level /= static_cast<float>(p.count);
+            p.pitch /= static_cast<float>(p.count);
+            steps.push_back(step(p));
+            active++;
+            // Bas to partia najnizsza, ale ciche echo basu nim nie jest.
+            const float height = p.pitch - score.bassLoud * p.level - (p.tri ? score.bassNative : 0.0f) - (begin.last[c] > -MEMORY && begin.wave[c] == Tri ? score.bassStick : 0.0f);
+            if (!deepest || height < depth) { deepest = &p; depth = height; }
+        }
+        if (active > 1) deepest->bass = true;
         std::sort(steps.begin(), steps.end());
         steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
         for (Part& p : parts)
-            if (p.count) p.rank = static_cast<float>(std::lower_bound(steps.begin(), steps.end(), static_cast<int>(std::lround(-p.level / 3.0f))) - steps.begin());
+            if (p.count) p.rank = static_cast<float>(std::lower_bound(steps.begin(), steps.end(), step(p)) - steps.begin());
     }
 
     // Kolejnosc nadejscia nut nie moze miec znaczenia.
@@ -208,24 +237,49 @@ private:
                     voices++;
                 }
             i.first = !above;
+            i.share = std::pow(static_cast<float>(voices), -score.chord * (above ? 1.0f : score.solo) * score.leastChord);
+            if (classOf(*i.note->program) != Tri) i.bass = bassness(i, fresh, around, t);
+            if (parts[static_cast<size_t>(i.channel)].bass || i.bass > 0.0f) i.share = 0.0f;
+            i.under = i.bass > 0.0f && !parts[static_cast<size_t>(i.channel)].bass;
             factor[k] *= std::pow(static_cast<float>(voices), -score.chord * (above ? 1.0f : score.solo)) * (above ? 1.0f : 1.0f + score.line);
             // Krotkie ozdobniki nad melodia nie sa melodia.
             const float lasting = std::clamp(static_cast<float>(i.end - i.start) / score.lasting, 0.0f, 1.0f);
             if (top && sameTone(i.pitch, top->pitch)) factor[k] *= 1.0f + score.top * lasting;
-            else if (low && sameTone(i.pitch, low->pitch)) factor[k] *= 1.0f + score.bass;
+            else if (low && sameTone(i.pitch, low->pitch)) factor[k] *= 1.0f + score.low;
         }
         for (size_t k = 0; k < fresh.size(); k++) fresh[k].points *= factor[k];
         std::sort(fresh.begin(), fresh.end(), [](const Item& a, const Item& b) { return std::tuple(-a.points, -a.pitch, a.channel) < std::tuple(-b.points, -b.pitch, b.channel); });
         if (fresh.size() > 24) fresh.resize(24);
-        groups.push_back({t, items.size(), items.size() + fresh.size()});
+        groups.push_back({t, items.size(), items.size() + fresh.size(), loudest});
         items.insert(items.end(), fresh.begin(), fresh.end());
     }
 
+    // Na NES bas gra trojkat. Basem jest najnizszy glos najnizszej partii albo najnizszy glos akordu, pod ktorym nic nie gra.
+    float bassness(const Item& i, const std::vector<Item>& fresh, const std::vector<const Item*>& around, double t) const {
+        const auto c = static_cast<size_t>(i.channel);
+        const auto held = [](const Item& o) { return std::min(o.end, o.note->keyUpAt); };
+        for (const Item& o : fresh) if (o.channel == i.channel && o.pitch <= i.pitch - 0.5f) return 0.0f;
+        for (const Item& o : items) if (o.channel == i.channel && !o.mute && held(o) > t + OVERLAP && o.pitch <= i.pitch - 0.5f) return 0.0f;
+        float room = 0.0f; // o ile poltonow ponizej granicy
+        if (parts[c].bass) {
+            const bool fresher = begin.last[c] > -MEMORY && begin.wave[c] >= 0;
+            room = score.bassKey - parts[c].pitch + (!fresher ? 0.0f : begin.wave[c] == Tri ? score.bassStick : -score.bassStick);
+        } else {
+            if (i.first) return 0.0f;
+            for (const Item* o : around) if (!o->mute && o->pitch < i.pitch - 0.5f) return 0.0f;
+            for (const Item& o : items) if (o.channel != i.channel && !o.mute && held(o) > t - 0.25 && o.pitch < i.pitch - 0.5f) return 0.0f;
+            room = score.bassKey - i.pitch;
+        }
+        return std::clamp((room + 3.0f) / 6.0f, 0.0f, 1.0f);
+    }
+
     float fit(const Item& i, int cls) const {
-        float f = classOf(*i.note->program) == cls ? 1.0f : score.other;
-        if (cls == Tri)
-            f *= std::clamp(1.0f - (i.note->excess - loudness::triangleTolerance(*i.note->program, i.pitch)) / score.overload, 0.0f, 1.0f);
-        return f;
+        const int own = classOf(*i.note->program);
+        const auto quiet = [&](float limit) { return std::clamp(1.0f - (i.note->excess - loudness::triangleTolerance(*i.note->program, i.pitch)) / limit, 0.0f, 1.0f); };
+        float f = own == cls ? 1.0f : score.other;
+        if (cls != Tri) return f * (1.0f + i.bass * (score.bassOther - 1.0f));
+        f *= (own == Tri ? 1.0f : score.tri) * quiet(score.overload);
+        return f + i.bass * (score.bassTri * quiet(score.bassOver) - f);
     }
 
     float cutCost(const Item& i, double t, bool sameLine) const {
@@ -248,20 +302,19 @@ private:
                 next.clear();
                 for (const State& s : beam) {
                     next.push_back(s); // nie grac
-                    float twin = 0.0f, share = 1.0f;
+                    float twin = 0.0f;
                     for (const int16_t x : s.slot) {
                         if (x < 0) continue;
                         const Item& o = items[static_cast<size_t>(x)];
-                        if (sameTone(o.pitch, item.pitch)) { twin = std::max(twin, o.points * o.left); share = score.twin; }
-                        else if (const float d = std::abs(o.pitch - item.pitch); share == 1.0f && std::abs(d - 12.0f * std::round(d / 12.0f)) < 0.5f) share = score.octave;
+                        if (sameTone(o.pitch, item.pitch)) twin = std::max(twin, o.points * o.left);
                     }
                     for (int cls = 0; cls < CLASSES; cls++) {
-                        float gain = item.points * fit(item, cls);
+                        float gain = item.points * fit(item, cls) - score.least * group.loudest * item.share;
                         if (gain <= 0.0f) continue;
                         // ten sam ton liczy sie raz, z wyzsza punktacja
-                        gain = twin > 0.0f ? std::max(gain, twin) + share * std::min(gain, twin) - twin : gain * share;
+                        if (twin > 0.0f) gain = std::max(gain, twin) + score.twin * std::min(gain, twin) - twin;
                         const auto ch = static_cast<size_t>(item.channel);
-                        if (s.wave[ch] >= 0 && s.wave[ch] != cls && t - s.last[ch] < MEMORY) gain -= score.shift * item.points;
+                        if (!(item.under && cls == Tri) && s.wave[ch] >= 0 && s.wave[ch] != cls && t - s.last[ch] < MEMORY) gain -= score.shift * item.points;
                         const int first = cls == Tri ? 4 : cls == Saw ? 5 : 0, end = first + SLOTS[static_cast<size_t>(cls)];
                         bool emptyDone = false;
                         for (int v = first; v < end; v++) {
@@ -364,7 +417,7 @@ private:
         return least < 1e5f ? found : -1;
     }
 
-    struct Group { double time; size_t from, to; };
+    struct Group { double time; size_t from, to; float loudest; };
     std::vector<Item> items;
     std::array<Part, 16> parts;
     std::vector<Group> groups;
