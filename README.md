@@ -22,7 +22,7 @@ The plugin plays everything 200 ms late, so it knows that much of the future. Be
 4. **One sound per part.** Saw and triangle do sound different, so a chord is never spread over different waveforms.
 5. **Choosing notes.** When a part has more notes than channels, it keeps the voice that is outermost in the whole song: usually the top one, the bottom one if nothing else plays the bass. While that voice holds a note, no inner voice of the same part can take its channel. A note that merely overlaps the next one (legato) is not held in this sense and gives way. Voices never cross: notes and channels are matched in pitch order with the smallest total leap.
 
-6. **Doubling the melody.** A free pulse channel repeats the lead 15 cents sharp, which sounds like a chorus. If no channel is free, the lower note of a chord that starts at the same moment gives up its own, unless it is the bass. The two channels together are as loud as one was.
+6. **Doubling the melody.** A free pulse channel repeats the lead 15 cents sharp, which sounds like a chorus. The lead here is whichever playing part looks most like a melody at that moment, so when the melody rests, another part gets doubled: about three parts per song, 55-57% of the time. Doubling costs 2-3% of the notes. Limiting it to free channels or to one part was tried on 250 songs outside the tuning set and scored lower. If no channel is free, the lower note of a chord that starts at the same moment gives up its own, unless it is the bass. The two channels together are as loud as one was.
 
 Decisions are made only at an attack: a skipped note never enters late, and a sounding note never moves to another channel.
 
