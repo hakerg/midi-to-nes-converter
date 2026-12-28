@@ -1,6 +1,6 @@
 // Czy decyzje sa takie same w drugim obiegu petli i po zmianie kolejnosci rownoczesnych nut?
 #include "../src/Arranger.h"
-#include "../src/midi/MidiFile.h"
+#include "common/MidiFile.h"
 #include "common/ParamsFile.h"
 #include <iostream>
 #include <map>

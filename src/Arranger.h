@@ -86,6 +86,7 @@ public:
             else if (const Program& program = PROGRAM_TABLE[c.program]; !c.drums && isMelodic(program)) {
                 Note n{.channel = ch, .key = d1, .velocity = d2, .program = &program, .start = start};
                 n.pitch = static_cast<float>(d1) + c.pitchOffset();
+                n.duty = dutyOf(n);
                 setLevel(n, c, ahead.masterVolume);
                 upcoming.push_back(n);
                 std::erase_if(announced, [&](const Note& o) { return o.channel == ch && o.key == d1; });
@@ -194,6 +195,14 @@ private:
     }
     static bool isMelodic(const Program& p) { return p.wave == Wave::Pulse || p.wave == Wave::Triangle || p.wave == Wave::Saw; }
 
+    // Plan utworu moze dac partii inne wypelnienie, niz ma jej instrument.
+    int dutyOf(const Note& n) const {
+        if constexpr (requires { router.score; })
+            if (const auto i = router.score.partDuty.find(ScoreParams::partOf(n)); i != router.score.partDuty.end())
+                return i->second;
+        return n.program->duty;
+    }
+
     void markKeyUp(int ch, int key, double start) {
         for (auto* list : {&upcoming, &notes})
             for (Note& n : *list)
@@ -253,6 +262,7 @@ private:
             return;
         Note n{.id = ++lastId, .channel = ch, .key = key, .velocity = velocity, .program = &program, .start = time};
         n.pitch = static_cast<float>(key) + c.pitchOffset();
+        n.duty = dutyOf(n);
         setLevel(n, c, midi.masterVolume);
         for (const Note& u : upcoming)
             if (u.channel == ch && u.key == key && std::abs(u.start - time) < DT)
@@ -355,7 +365,7 @@ private:
                 v.noteId = n.id;
                 v.channel = n.channel;
             }
-            v.duty = n.program->duty;
+            v.duty = n.duty;
             v.pitch = n.pitch;
             v.amplitude = v.muteTicks > 0 ? 0.0f : amplitude;
             v.muteTicks = std::max(0, v.muteTicks - 1);
@@ -379,7 +389,7 @@ private:
         const double held = n.releaseTime >= 0.0 ? std::min(time, n.releaseTime) : time; // puszczony klawisz przerywa narastanie
         const float accent = 1.0f + ACCENT * std::max(0.0f, 1.0f - n.age(time) / ACCENT_TIME);
         const float amplitude = midiGain(n.velocity, c, midi.masterVolume) * n.program->attack(n.age(held) + DT) * accent *
-                                std::pow(10.0f, (envelope + loudness::gainDb(*n.program, wave, n.pitch)) / 20.0f);
+                                std::pow(10.0f, (envelope + loudness::gainDb(*n.program, wave, n.pitch, n.duty)) / 20.0f);
         return std::min(amplitude, wave == Wave::Saw ? 1.4f : 1.0f); // pila ma zapas: 42 stopnie zamiast 30
     }
 

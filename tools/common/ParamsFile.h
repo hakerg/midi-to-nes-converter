@@ -6,6 +6,8 @@
 
 // Plik tekstowy: "nazwa wartosc" w kazdym wierszu; brakujace parametry zostaja domyslne.
 inline RouterParams loadParams(const std::filesystem::path& path) {
+    static const ScoreParams plain = defaultScore;
+    defaultScore = plain;
     RouterParams params;
     std::ifstream f(path);
     std::string name;
@@ -15,8 +17,6 @@ inline RouterParams loadParams(const std::filesystem::path& path) {
                 params.*e.field = v;
     f.clear(); f.seekg(0);
     for (float v; f >> name >> v;)
-        for (const auto& e : ScoreParams::entries())
-            if (e.name == name)
-                defaultScore.*e.field = v;
+        defaultScore.set(name, v);
     return params;
 }

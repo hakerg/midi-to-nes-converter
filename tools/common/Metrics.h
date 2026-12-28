@@ -1,6 +1,6 @@
 #pragma once
 #include "../../src/Arranger.h"
-#include "../../src/midi/MidiFile.h"
+#include "MidiFile.h"
 #include <numeric>
 #include <unordered_map>
 

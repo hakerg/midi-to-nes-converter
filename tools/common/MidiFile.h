@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <vector>
 
-// Czytnik Standard MIDI File: splaszcza sciezki do jednej listy z czasem w sekundach.
+// Czytnik Standard MIDI File dla narzedzi: splaszcza sciezki do jednej listy z czasem w sekundach.
 struct MidiFileEvent {
     double seconds = 0.0;
     uint8_t status = 0, d1 = 0, d2 = 0;

@@ -8,6 +8,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <array>
+#include <map>
+#include <string>
+#include <string_view>
 #include <vector>
 
 struct ScoreParams {
@@ -42,6 +45,24 @@ struct ScoreParams {
     float pedal = 0.02f;    // ile z tego zostaje, gdy nute trzyma juz tylko pedal
     float shift = 2.0f;     // za przejscie partii na inna fale
     float leave = 4.0f;     // gdy partia grana przed chwila milknie
+
+    // Plan utworu (SongPlans.h). Kanal MIDI zmienia instrumenty, wiec partia to kanal * 128 + instrument.
+    std::map<int, float> partBoost; // oktawy punktow
+    std::map<int, int> partDuty;    // wypelnienie pulse w skali VRC6
+    static int partOf(const Note& n) { return n.channel * 128 + static_cast<int>(loudness::indexOf(*n.program)); }
+
+    // Nazwa parametru albo b<kanal>_<instrument> i d<kanal>_<instrument>, liczone od zera.
+    void set(std::string_view name, float value) {
+        for (const Entry& e : entries())
+            if (e.name == name)
+                this->*e.field = std::clamp(value, e.min, e.max);
+        int channel = 0, program = 0;
+        char kind = 0;
+        if (std::sscanf(std::string(name).c_str(), "%c%d_%d", &kind, &channel, &program) != 3 || channel < 0 || channel > 15 || program < 0 || program > 127)
+            return;
+        if (kind == 'b') partBoost[channel * 128 + program] = std::clamp(value, -3.0f, 3.0f);
+        if (kind == 'd') partDuty[channel * 128 + program] = std::clamp(static_cast<int>(value), 0, 7);
+    }
 
     struct Entry { std::string_view name; float ScoreParams::*field; float min, max; };
     static const std::array<Entry, 27>& entries() {
@@ -128,7 +149,8 @@ private:
         i.end = n.sounding ? n.endsAt : n.releaseTime;
         i.pitch = n.pitch;
         const Part& part = parts[static_cast<size_t>(n.channel)];
-        i.weight = std::exp2f(score.loud * (part.level + loudness::keyWeight(n.pitch)) / 10.0f - score.rank * part.rank);
+        const auto boost = score.partBoost.find(ScoreParams::partOf(n));
+        i.weight = std::exp2f(score.loud * (part.level + loudness::keyWeight(n.pitch)) / 10.0f - score.rank * part.rank + (boost == score.partBoost.end() ? 0.0f : boost->second));
         const double seconds = std::clamp(std::min(i.end, n.keyUpAt) - i.start, 0.02, 1.0);
         i.points = i.weight * std::pow(static_cast<float>(seconds) / 0.25f, score.length) / (1.0f + score.attack * n.program->attackMs / 50.0f);
         return i;
