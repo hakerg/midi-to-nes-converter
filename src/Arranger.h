@@ -5,7 +5,7 @@
 #include "music/Loudness.h"
 #include "router/ChannelAnalyzer.h"
 #include "router/NoteRouter.h"
-#include "router/ScoreRouter.h"
+#include "router/SongRouter.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -138,6 +138,24 @@ public:
         if (midi.sysEx(data) == MidiState::SysEx::SystemReset)
             silence();
     }
+
+    // Caly utwor znany z gory: partie prowadzace i aranzacja na kanaly NES.
+    struct Song {
+        std::set<int> leads;
+        std::shared_ptr<const Arrangement> arrangement;
+        Song() = default;
+        explicit Song(const MidiFile& file)
+            : leads(leadparts::find(file)) {
+            // Kazdy port gra osobna instancja wtyczki, ktora slyszy tylko swoje nuty: wspolny uklad by do nich nie pasowal.
+            if (defaultArrange.plan >= 0.5f && file.ports.size() < 2) arrangement = std::make_shared<const Arrangement>(file);
+        }
+    };
+    void setSong(const Song& song) {
+        leads = song.leads;
+        if constexpr (requires { router.song; })
+            router.song = song.arrangement;
+    }
+    void setSong(const MidiFile& file) { setSong(Song(file)); }
 
     void silence() {
         notes.clear();
@@ -353,7 +371,7 @@ private:
     void updateVoices() {
         std::array<bool, MELODIC_VOICES> used{};
         for (const Note& n : notes) {
-            if (n.voice < 0)
+            if (n.voice < 0 || !arpeggioTurn(n))
                 continue;
             Voice& v = voices[static_cast<size_t>(n.voice)];
             used[static_cast<size_t>(n.voice)] = true;
@@ -374,6 +392,19 @@ private:
                 voices[i].amplitude = 0.0f;
             }
         }
+    }
+
+    // Nuty arpeggia dziela kanal: kazda gra przez jedna klatke NES (1/60 s).
+    bool arpeggioTurn(const Note& n) const {
+        int count = 0, place = 0;
+        bool shared = false;
+        for (const Note& o : notes)
+            if (o.voice == n.voice) {
+                shared |= o.arpeggio;
+                place += o.pitch < n.pitch || (o.pitch == n.pitch && o.id < n.id);
+                count++;
+            }
+        return !shared || static_cast<int>(time * 60.0 + 0.01) % count == place;
     }
 
     // Krzywa GM, proporcje instrumentow i wysokosci z Sound Canvas VA, do tego obwiednia instrumentu.
@@ -445,4 +476,4 @@ private:
     bool dirty = false;
 };
 
-using Arranger = BasicArranger<ScoreRouter>;
+using Arranger = BasicArranger<SongRouter>;

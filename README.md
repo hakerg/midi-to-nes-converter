@@ -14,6 +14,8 @@ The DLL is 64-bit and has no dependencies. Its only parameter is the volume.
 
 ## How routing works
 
+If the plugin knows the whole song, it arranges it once when the song loads ("Knowing the whole song" below). Otherwise it decides as it plays, in the way this section describes.
+
 The plugin plays everything 500 ms late, so it knows that much of the future. The delay is constant, so rhythm does not change. At every attack it plans all notes of the next 500 ms again, but carries out only the moment that is due (`Arranger`, `ScoreRouter`). The plan starts from what each channel is playing now.
 
 Each note has points, and the plan (beam search) collects as many as it can:
@@ -44,9 +46,30 @@ The previous router (`NoteRouter`, 200 ms, with melody detection in `ChannelAnal
 
 A VST2 plugin only sees events as they are played. The patch in `foo_midi/` makes foo_midi pass the path of the song to its plugin host in the environment variable `FOO_MIDI_FILE`, and the plugin reads that file at start (`LeadParts.h`). Nothing is stored on disk.
 
-From the whole song it finds the leading parts: those that are the highest of the loud voices for more than half of their playing time and are not just brief episodes. A part is a MIDI channel and its instrument, because channels change instruments. Leading pulse parts play at 12.5%, which sets them apart; every other part keeps the pulse width of its instrument. In 180 songs not used for finding the rule, the AI score rose by 0.003 on average, and by 0.012 in the songs the rule changes. Giving leading parts more priority for channels, favouring strong beats and trial runs of the song did not help, so the routing itself does not use the file.
+`Arrangement` then decides who plays what, before the first note, in memory, with one set of rules for every song (`ArrangeParams`). It works on phrases, not single notes:
 
-Without the variable (stock foo_midi, archives, formats other than Standard MIDI) every part keeps the width of its instrument.
+1. **Voices.** A part is a MIDI channel and its instrument. Its chords are split into voices counted from the top, and a left hand far below the rest becomes a voice of its own.
+2. **Phrases.** Each voice is cut at pauses of 1.5 s.
+3. **Order.** The top line comes first, above all that of a part that is on top for most of the song. Then the bass, then the rest by loudness. The second and further voices of a chord wait behind other parts.
+4. **Copies.** A phrase that repeats what another part plays drops a little; a third copy goes to the end of the queue.
+5. **Channels.** Each phrase in turn takes a waveform with room for all of it. Two parts that alternate can share a channel. If up to 10% of its notes do not fit, only those are dropped. Otherwise only stretches of at least 2 s are played, or nothing.
+6. **Arpeggio.** If a chord of three or more notes lasts at least 0.4 s and has no channels left, its remaining notes alternate with its top note at 60 Hz. This concerns under 2% of notes, melody chords included.
+
+Leading pulse parts play at 12.5%, which sets them apart (`LeadParts.h`); every other part keeps the pulse width of its instrument. In 598 songs, 67% of the notes on pulse channels play at 12.5%, 23% at 25% and 10% at 50%.
+
+The plugin is not told where in the song it is, so `SongRouter` recognises the place from the notes themselves. In 40 songs it found all notes when played from the start and 99.6-99.8% after a jump or in a loop; the others are routed as they come. Arranging takes about 2 ms, and at most 0.7 s for the largest file of 9013. Above 100,000 notes the song is not arranged.
+
+The plugin routes as it plays, and every part keeps the width of its instrument, when it gets no path: stock foo_midi, another host, playing live, or a file it cannot read. Another host can use the arrangement by setting `FOO_MIDI_FILE` in its process before loading the plugin. Files that use several MIDI ports are not arranged either, because each port is played by a separate instance that hears only its own notes.
+
+Compared with routing as it plays (`plan 0`), 48-60 s of each song:
+
+| Songs not used to choose the rules | AI score | Faults per minute | Lead breaks per minute |
+|---|---|---|---|
+| 136 ShinkoNetCavy | +0.019 +-0.005 | 79.5 -> 67.2 | 1.0 -> 0.6 |
+| 120 from the control list | +0.012 +-0.007 | 56.4 -> 45.6 | 1.0 -> 0.4 |
+| 200 random others | +0.007 +-0.005 | 41.9 -> 35.0 | 1.7 -> 1.3 |
+
+The control list was also used to look for faults in earlier versions of the rules. The gain is an average: the arrangement scores higher in 53-57% of songs. Much of it comes from the arpeggio: without it the score rises by only 0.001 to 0.006 in the tuning songs, with nearly the same faults. Rules that cut faults further (37% fewer in the control list) scored lower than routing as it plays in ShinkoNetCavy songs, by 0.016, so they were not used.
 
 To rebuild the patched component (needs Visual Studio 2026 with ATL):
 
@@ -75,7 +98,8 @@ Hundreds of variants were scored, all with the same model. What it showed:
 - Helpful and used: the attack accent.
 - Pulse widths: 455 songs were scored with random widths for every instrument, 14 times each. The model prefers narrow pulses in high registers and 1/4 between keys 48 and 59; which instrument plays makes no difference to it. 1/8 for everything scores only about 0.005 higher, which is within the noise, so the widths were chosen for variety. The set beats the converter's widths and equals the previous, less varied one.
 - Helpful but left out: repeating the melody on a second, slightly detuned pulse. It scores higher in 83% of songs, but a synthesizer should play the notes in the file and not add voices of its own. It also took channels from 2-3% of the notes.
-- Useless or harmful: arpeggios instead of missing chord notes, putting skipped notes on free channels, echo, vibrato, changing the duty during a note.
+- Arpeggios instead of missing chord notes did not help the router that decides as it plays. In the arrangement, limited to longer chords, they do.
+- Useless or harmful: putting skipped notes on free channels, echo, vibrato, changing the duty during a note.
 - Not to be trusted: a low-pass filter raises the score in 99% of songs, but it does the same to Sound Canvas VA itself, so this is a taste of the model and not a flaw of the plugin. Effects outside the chip are left out anyway.
 - Preview: 500 ms scores 0.005 higher than 200 ms and has 7-12% fewer faults.
 - Unison: the model likes two parts playing the same tone. Full points for it would raise the score by about 0.007, but the second channel is better spent on another note, so it gets 0.3.
@@ -97,7 +121,9 @@ The model does not notice a melody note that is cut short: turning off the rule 
 
 **`faults`** counts audible faults per minute in what the NES channels play: cut notes, lines that flicker, missing top or bottom notes, uneven chords, a triangle that is too loud. A fault weighs as much as its note is loud compared with everything else sounding at that moment, in sones. The kinds are not weighed against each other, because nobody has measured how much each one bothers a listener, so the total is only a warning light.
 
-| Per minute | Previous router (bcdea2d) | This version |
+These tables are from before the arrangement and compare the two routers that decide as they play:
+
+| Per minute | Previous router (bcdea2d) | `ScoreRouter` |
 |---|---|---|
 | Lead breaks, 62 ShinkoNetCavy songs | 0.7 | **0.5** |
 | Lead breaks, 68 songs with a labelled melody | **0.4** | 0.5 |
@@ -112,7 +138,7 @@ The total grew with the bass rule and the threshold: `faults` counts a bass on a
 
 | Router | Melody | Bass | Labelled melody (68 other songs) |
 |---|---|---|---|
-| **this plugin** | **0.972** | **0.863** | **0.969** |
+| **`ScoreRouter`** | **0.972** | **0.863** | **0.969** |
 | previous router | 0.967 | 0.910 | 0.960 |
 | converter rules, without song lookahead | 0.885 | 0.748 | 0.878 |
 | oldest-note stealing | 0.845 | 0.807 | 0.858 |
@@ -124,7 +150,7 @@ The total grew with the bass rule and the threshold: `faults` counts a bass on a
 - **Uneven chords.** Of two neighbouring chords of a part, one often loses a note. This is the most common fault left.
 - **500 ms latency.** foo_midi does not compensate for it, and its default "Never loop" stops at the last MIDI event, which cuts the final 500 ms. About half of 584 test songs would lose their last attack. Choose "Never loop. Use decay time" in foo_midi instead. Playing live from a keyboard is impractical.
 - **No console filters** (90 Hz, 440 Hz, 14 kHz), by design. Only the 1 Hz high-pass from NitroNES stays: the NES mixer output is never negative, and this removes the DC offset.
-- **No limiter.** At the default volume (50%) the loudest of 584 test songs peaks at 0.87 of full scale. Near 100% loud songs can clip.
+- **No limiter.** At the default volume (50%) the loudest of 584 test songs peaked at 0.87 of full scale without the arrangement; with it, the loudest of 598 peaks at 0.70. Near 100% loud songs can clip.
 - **Mono.** MIDI pan is ignored.
 - **Sound effects** (GM programs 121-127, SFX kits) are silent.
 - Triangle and DPCM have no volume control, as on the real chip, so notes play there at full volume and long releases are cut short.

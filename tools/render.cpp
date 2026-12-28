@@ -33,7 +33,8 @@ template <class SynthType> static int run(int argc, wchar_t** argv) {
         synth->arranger.router.params = loadParams(argv[6]);
         if constexpr (requires { synth->arranger.router.score; }) synth->arranger.router.score = defaultScore;
     }
-    synth->arranger.leads = leadparts::find(file);
+    if (defaultArrange.plan >= 0.0f) // ujemny: jak wtyczka, ktora nie zna sciezki utworu
+        synth->arranger.setSong(file);
     synth->init(rate);
     size_t next = 0;
     const auto begin = std::chrono::steady_clock::now();

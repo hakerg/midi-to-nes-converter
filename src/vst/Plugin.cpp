@@ -6,19 +6,20 @@
 #include <vector>
 
 // Przerobione foo_midi podaje w zmiennej srodowiskowej hosta sciezke granego pliku. Jeden proces hosta gra jeden utwor,
-// wiec wystarczy przejrzec go raz. Bez sciezki albo przy innym formacie kazda partia ma wypelnienie swojego instrumentu.
-static const std::set<int>& leadsOfSong() {
-    static const std::set<int> leads = []() -> std::set<int> {
+// wiec wystarczy ulozyc go raz, dla wszystkich instancji.
+// Bez sciezki albo przy innym formacie wtyczka uklada kanaly na biezaco.
+static const Arranger::Song& announcedSong() {
+    static const Arranger::Song song = [] {
         const wchar_t* path = _wgetenv(L"FOO_MIDI_FILE");
         if (!path || !*path)
-            return {};
+            return Arranger::Song();
         try {
-            return leadparts::find(MidiFile(path));
+            return Arranger::Song(MidiFile(path));
         } catch (...) {
-            return {};
+            return Arranger::Song();
         }
     }();
-    return leads;
+    return song;
 }
 
 // Host foo_midi (vsthost64.exe) tworzy trzy instancje, po jednej na port MIDI, podaje bloki po 4096
@@ -49,7 +50,7 @@ public:
         effect.object = this;
         effect.uniqueId = 'N' << 24 | 'V' << 16 | 'r' << 8 | '6';
         effect.version = VERSION;
-        synth.arranger.leads = leadsOfSong();
+        synth.arranger.setSong(announcedSong());
         setSampleRate(44100.0);
     }
 

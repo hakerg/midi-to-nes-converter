@@ -17,7 +17,7 @@ struct Trace {
         return v == SAW ? 8 : v == TRIANGLE ? 9 : v >= VRC_PULSE1 ? duty : duty >= 6 ? 7 : duty >= 3 ? 3 : 1;
     }
 
-    template <class Router = ScoreRouter> static Trace of(const MidiFile& file, const RouterParams& params, double limit = 1e9) {
+    template <class Router = SongRouter> static Trace of(const MidiFile& file, const RouterParams& params, double limit = 1e9) {
         Trace trace;
         trace.play<Router>(file, params, limit);
         return trace;
@@ -38,9 +38,10 @@ private:
     template <class Router> void play(const MidiFile& file, const RouterParams& params, double limit) {
         auto arranger = std::make_unique<BasicArranger<Router>>();
         arranger->router.params = params;
-        arranger->leads = leadparts::find(file);
+        arranger->setSong(file);
         constexpr double DT = Arranger::DT;
         std::map<int, PlayedNote> seen;
+        std::map<int, Segment> arpeggios;
         std::array<int, MELODIC_VOICES> current{}, timbre{};
         std::array<double, MELODIC_VOICES> since{};
         std::array<float, MELODIC_VOICES> loudest{};
@@ -64,8 +65,18 @@ private:
                     if (isNew) judge(it->second, *n.program, arranger->midi.channels[static_cast<size_t>(n.channel)]);
                     if (n.sounding) it->second.end = now + DT;
                 }
+            // Nuty arpeggia slychac razem, choc graja na zmiane.
+            std::array<bool, MELODIC_VOICES> shared{};
+            for (const Note& n : arranger->activeNotes())
+                if (n.voice >= 0 && n.arpeggio) shared[static_cast<size_t>(n.voice)] = true;
+            for (const Note& n : arranger->activeNotes())
+                if (n.voice >= 0 && shared[static_cast<size_t>(n.voice)] && arranger->voices[static_cast<size_t>(n.voice)].amplitude > 0.0f) {
+                    auto [it, isNew] = arpeggios.try_emplace(n.id, Segment{n.voice, n.id, now, now, timbreOf(static_cast<size_t>(n.voice), arranger->voices[static_cast<size_t>(n.voice)].duty), n.amplitude});
+                    it->second.end = now + DT;
+                }
             for (size_t v = 0; v < current.size(); v++) {
-                const auto& voice = arranger->voices[v];
+                auto voice = arranger->voices[v];
+                if (shared[v]) voice.noteId = 0;
                 if (voice.noteId == current[v]) {
                     loudest[v] = std::max(loudest[v], voice.amplitude);
                     continue;
@@ -77,6 +88,9 @@ private:
                 loudest[v] = voice.amplitude;
             }
         }
+        for (const auto& [id, s] : arpeggios)
+            segments.push_back(s);
+        std::ranges::stable_sort(segments, {}, &Segment::end);
         for (const auto& [id, n] : seen)
             notes.push_back(n);
     }

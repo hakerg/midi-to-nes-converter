@@ -1,6 +1,7 @@
 """Test calosciowy: laduje plugin prawdziwym hostem foo_midi (vsthost64.exe), gra MIDI po tym samym
 protokole potokowym co foobar2000 i porownuje dzwiek z narzedziem `render`.
-Uzycie: host_test.py <vsthost64.exe> <NesVrc6.dll> <render.exe> <plik.mid> [sekundy] [wynik.wav]"""
+Uzycie: host_test.py <vsthost64.exe> <NesVrc6.dll> <render.exe> <plik.mid> [sekundy] [wynik.wav]
+Zmienna HOST_TEST_NO_PATH=1: host nie podaje sciezki utworu, jak zwykle foo_midi albo inny program."""
 import os, struct, subprocess, sys, tempfile, time
 import mido, numpy as np
 from scipy.io import wavfile
@@ -9,7 +10,9 @@ host, dll, render, midi = sys.argv[1:5]; limit = float(sys.argv[5]) if len(sys.a
 dll, render = os.path.abspath(dll), os.path.abspath(render); SR, BLOCK = 44100, 4096
 units = np.frombuffer(dll.encode('utf-16-le'), '<u2').astype(np.uint64)
 check = int(sum(int(c) * 820109 & 0xFFFF for c in units) & 0xFFFFFFFF)   # (WCHAR)(c * 820109), suma w uint32
-p = subprocess.Popen('"%s" "%s" %x' % (host, dll, check), stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**os.environ, 'FOO_MIDI_FILE': os.path.abspath(midi)})
+env = {**os.environ, 'FOO_MIDI_FILE': os.path.abspath(midi)}; blind = bool(os.environ.get('HOST_TEST_NO_PATH'))
+if blind: env.pop('FOO_MIDI_FILE')
+p = subprocess.Popen('"%s" "%s" %x' % (host, dll, check), stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
 def u32(): 
     b = p.stdout.read(4)
     if len(b) < 4: raise SystemExit('host zakonczyl prace, kod %s' % p.wait())
@@ -38,7 +41,8 @@ for start in range(0, total, BLOCK):
 send(0); code = p.wait(10)
 x = np.concatenate(out); assert len(x) == total and np.isfinite(x).all() and (x[:, 0] == x[:, 1]).all()
 w = os.path.join(tempfile.gettempdir(), 'host_test_%d.wav' % os.getpid())
-subprocess.run([render, midi, w, str(total / SR)], check=True, stdout=subprocess.DEVNULL); r = wavfile.read(w)[1]; os.remove(w)
+q = w + '.txt'; open(q, 'w').write('plan %d\n' % (-1 if blind else 1))
+subprocess.run([render, midi, w, str(total / SR), str(SR), 'perceptual', q], check=True, stdout=subprocess.DEVNULL); r = wavfile.read(w)[1]; os.remove(w); os.remove(q)
 k = min(len(r), total); err = float(np.abs(r[:k] - x[:k, 0]).max()); c = float(np.corrcoef(r[:k], x[:k, 0])[0, 1])
 print('zagrane %.1f s, szczyt %.2f, najwolniejszy blok %.2f ms, korelacja z render %.6f, max roznica %.4f, kod wyjscia %s' % (total / SR, np.abs(x).max(), slow * 1000, c, err, code))
 if len(sys.argv) > 6: wavfile.write(sys.argv[6], SR, x)

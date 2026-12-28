@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -18,6 +19,7 @@ class MidiFile {
 public:
     std::vector<MidiFileEvent> events;
     double duration = 0.0;
+    std::set<int> ports; // porty, na ktorych graja nuty poza perkusja (kanal 10)
 
     explicit MidiFile(const std::filesystem::path& path) {
         std::ifstream in(path, std::ios::binary);
@@ -77,8 +79,9 @@ private:
         }
         return v;
     }
-    void parseTrack(size_t p, size_t end, std::vector<Raw>& out) const {
+    void parseTrack(size_t p, size_t end, std::vector<Raw>& out) {
         uint64_t tick = 0;
+        int port = 0;
         uint8_t running = 0;
         while (p < end) {
             tick += vlq(p, end);
@@ -96,6 +99,8 @@ private:
                 const uint32_t n = vlq(p, end);
                 if (type == 0x51 && n >= 3 && p + 3 <= end)
                     out.push_back({tick, static_cast<uint32_t>(data[p] << 16 | data[p + 1] << 8 | data[p + 2]), {}});
+                if (type == 0x21 && n >= 1 && p < end)
+                    port = data[p];
                 p += n;
                 if (type == 0x2F)
                     break;
@@ -119,6 +124,8 @@ private:
                 r.event.d1 = data[p++];
                 if (two)
                     r.event.d2 = data[p++];
+                if ((status & 0xF0) == 0x90 && (status & 0x0F) != 9 && r.event.d2)
+                    ports.insert(port);
                 out.push_back(std::move(r));
             } else {
                 break;
