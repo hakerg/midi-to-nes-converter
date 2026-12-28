@@ -69,7 +69,7 @@ Compared with routing as it plays (`plan 0`), 48-60 s of each song:
 | 120 from the control list | +0.012 +-0.007 | 56.4 -> 45.6 | 1.0 -> 0.4 |
 | 200 random others | +0.007 +-0.005 | 41.9 -> 35.0 | 1.7 -> 1.3 |
 
-The control list was also used to look for faults in earlier versions of the rules. The gain is an average: the arrangement scores higher in 53-57% of songs. Much of it comes from the arpeggio: without it the score rises by only 0.001 to 0.006 in the tuning songs, with nearly the same faults. Rules that cut faults further (37% fewer in the control list) scored lower than routing as it plays in ShinkoNetCavy songs, by 0.016, so they were not used.
+The control list was also used to look for faults in earlier versions of the rules. The gain is an average: the arrangement scores higher in 53-57% of songs. Much of it comes from the arpeggio: without it the score rises by only 0.001 to 0.006 in the tuning songs, with nearly the same faults. Rules that cut faults further (31% fewer in the control list) scored lower than routing as it plays in ShinkoNetCavy songs, by 0.016, so they were not used.
 
 To rebuild the patched component (needs Visual Studio 2026 with ATL):
 
