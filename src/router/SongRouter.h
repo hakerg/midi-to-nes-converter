@@ -44,7 +44,7 @@ public:
         }
         if (fresh) guessed++;
         if (defaultArrange.live >= 0.5f) {
-            if (fresh) improvise(notes, now);
+            if (fresh) improvise(notes, now, preview.horizon);
             return;
         }
         live.params = params;
@@ -68,8 +68,8 @@ private:
     Arrangement heard;
     std::vector<Place> places;
 
-    void improvise(std::vector<Note>& notes, double now) {
-        const size_t guess = heard.foresee(now + ScoreRouter::LOOKAHEAD_TICKS / 240.0);
+    void improvise(std::vector<Note>& notes, double now, double horizon) {
+        const size_t guess = heard.foresee(horizon);
         heard.replan(now - 0.003);
         heard.unsee(guess);
         repeated += guess > 0;

@@ -15,6 +15,7 @@ add_link_options(-static -static-libgcc -static-libstdc++)
 if(EXISTS ${CMAKE_SOURCE_DIR}/src/vst/Plugin.cpp)
     add_library(NesVrc6 SHARED src/vst/Plugin.cpp src/vst/NesVrc6.def)
     set_target_properties(NesVrc6 PROPERTIES PREFIX "")
+    target_link_libraries(NesVrc6 PRIVATE gdi32 user32)
 endif()
 
 add_executable(render tools/render.cpp)
@@ -35,6 +36,10 @@ add_executable(robustness_test EXCLUDE_FROM_ALL tests/robustness_test.cpp)
 target_compile_definitions(robustness_test PRIVATE _GLIBCXX_ASSERTIONS)
 target_compile_options(robustness_test PRIVATE -ftrapv)
 add_test(NAME robustness COMMAND robustness_test)
+add_executable(plugin_test EXCLUDE_FROM_ALL tests/plugin_test.cpp)
+target_link_options(plugin_test PRIVATE -municode)
+target_link_libraries(plugin_test PRIVATE gdi32 user32)
+add_test(NAME plugin COMMAND plugin_test $<TARGET_FILE:NesVrc6>)
 
 # Test zgodnosci ukladu z emulatorem, z ktorego pochodzi
 set(NITRONES_DIR "${CMAKE_SOURCE_DIR}/../NitroNES" CACHE PATH "Repozytorium NitroNES")

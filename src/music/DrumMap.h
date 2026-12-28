@@ -81,21 +81,21 @@ inline std::optional<DrumSound> fromKit(int program, int key) {
 
     if (kit == Kit::Orchestra) {
         if (key == 35 || key == 36) return pitched(TIMPANI_SET, 33, key, 1.0f);
-        if (key >= 41 && key <= 53) return pitched(TIMPANI_SET, 33, key, 0.85f);
+        if (key >= 41 && key <= 53) return pitched(TIMPANI_SET, 33, key, 0.51f);
         if (key == 38 || key == 40) return noise(9, 9, 0.9f);
-        if (key == 39) return dpcm(STICK, 15, 0.4f);
+        if (key == 39) return dpcm(STICK, 15, 0.12f);
         if (key == 59) return noise(9, 32, 1.0f, false, true);
     }
     const auto tom = [&](int step) {
         if (kit == Kit::Hard) return noise(2 + step, 16, 0.75f);
-        return dpcm(kit == Kit::Electronic ? std::span<const uint8_t>(SYNTH_DRUM) : std::span<const uint8_t>(TOM), 10 + step, 0.75f);
+        return dpcm(kit == Kit::Electronic ? std::span<const uint8_t>(SYNTH_DRUM) : std::span<const uint8_t>(TOM), 10 + step, 0.45f);
     };
     switch (key) {
     case 27: return noise(11, 5, 0.25f, true, false, 10);
     case 28: return noise(11, 3, 0.35f);
     case 29:
     case 30: return noise(9, 4, 0.25f);
-    case 31: return dpcm(STICK, 15, 0.35f);
+    case 31: return dpcm(STICK, 15, 0.105f);
     case 32:
     case 33: return noise(12, 3, 0.25f, true, false, 10);
     case 35:
@@ -104,7 +104,7 @@ inline std::optional<DrumSound> fromKit(int program, int key) {
                     : kit == Kit::Electronic ? std::span<const uint8_t>(TECHNO_KICK)
                     : kit == Kit::Analog     ? std::span<const uint8_t>(ANALOG_KICK)
                                              : std::span<const uint8_t>(KICK), 15, 1.0f);
-    case 37: return dpcm(STICK, 15, 0.45f);
+    case 37: return dpcm(STICK, 15, 0.135f);
     case 38:
     case 40:
         if (kit == Kit::Analog) return noise(7, 12, 0.95f, false, false, 13); // reszte dodaje snareBody
@@ -127,15 +127,15 @@ inline std::optional<DrumSound> fromKit(int program, int key) {
     case 53:
     case 59: return noise(13, 9, 0.45f);
     case 54: return noise(14, 5, 0.3f, true);
-    case 56: return dpcm(STICK, 15, 0.45f);
+    case 56: return dpcm(STICK, 15, 0.135f);
     case 58: return noise(12, 16, 0.25f, true, false, 10);
-    case 60: return dpcm(TOM, 15, 0.45f);
-    case 61: return dpcm(TOM, 14, 0.45f);
-    case 62: return dpcm(TOM, 15, 0.4f);
-    case 63: return dpcm(TOM, 14, 0.45f);
-    case 64: return dpcm(TOM, 13, 0.45f);
-    case 65: return dpcm(TIMBALE, 15, 0.6f);
-    case 66: return dpcm(TIMBALE, 14, 0.6f);
+    case 60: return dpcm(TOM, 15, 0.135f);
+    case 61: return dpcm(TOM, 14, 0.135f);
+    case 62: return dpcm(TOM, 15, 0.12f);
+    case 63: return dpcm(TOM, 14, 0.135f);
+    case 64: return dpcm(TOM, 13, 0.135f);
+    case 65: return dpcm(TIMBALE, 15, 0.18f);
+    case 66: return dpcm(TIMBALE, 14, 0.18f);
     case 67: return noise(12, 5, 0.35f, true);
     case 68: return noise(11, 5, 0.35f, true);
     case 69:
@@ -143,16 +143,16 @@ inline std::optional<DrumSound> fromKit(int program, int key) {
     case 82: return noise(14, 3, 0.25f, false, false, 9);
     case 73: return noise(10, 4, 0.25f, true, false, 10);
     case 74: return noise(10, 9, 0.25f, true, false, 10);
-    case 75: return dpcm(STICK, 15, 0.35f);
-    case 76: return dpcm(STICK, 15, 0.4f);
-    case 77: return dpcm(STICK, 14, 0.4f);
+    case 75: return dpcm(STICK, 15, 0.105f);
+    case 76: return dpcm(STICK, 15, 0.12f);
+    case 77: return dpcm(STICK, 14, 0.12f);
     case 80: return noise(15, 5, 0.25f, true);
     case 81: return noise(15, 16, 0.3f, true);
     case 83: return noise(14, 8, 0.25f, true, false, 10);
     case 84: return noise(15, 16, 0.2f, true, false, 8);
-    case 85: return dpcm(STICK, 15, 0.3f);
-    case 86: return dpcm(TOM, 9, 0.5f);
-    case 87: return dpcm(TOM, 7, 0.5f);
+    case 85: return dpcm(STICK, 15, 0.09f);
+    case 86: return dpcm(TOM, 9, 0.15f);
+    case 87: return dpcm(TOM, 7, 0.15f);
     default: return {};
     }
 }
@@ -170,13 +170,13 @@ inline bool alwaysHasBody(int program) { return kitOf(program) == Kit::Analog; }
 inline std::optional<DrumSound> fromProgram(int program, int key) {
     using namespace samples;
     switch (program) {
-    case 47: return pitched(TIMPANI_SET, 33, key, 0.85f);
+    case 47: return pitched(TIMPANI_SET, 33, key, 0.51f);
     case 55: return pitched(HIT_SET, 60, key, 0.95f);
     case 113: return noise(12, 5, 0.35f, true);
-    case 115: return single(STICK, key, 0.4f);
-    case 116: return single(TAIKO, key, 0.85f);
-    case 117: return single(TOM, key, 0.7f);
-    case 118: return single(SYNTH_DRUM, key, 0.7f);
+    case 115: return single(STICK, key, 0.12f);
+    case 116: return single(TAIKO, key, 0.51f);
+    case 117: return single(TOM, key, 0.42f);
+    case 118: return single(SYNTH_DRUM, key, 0.42f);
     case 119: return DrumSound{.sample = {}, .noisePeriod = 5, .decayFrames = -20, .peakVolume = 10, .weight = 0.5f}; // narasta
     case 127: return noise(1, 16, 0.6f);
     default: return {};

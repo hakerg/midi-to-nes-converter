@@ -10,13 +10,34 @@ Built for foobar2000 with [foo_midi](https://github.com/stuerp/foo_midi). Instru
 2. Copy `build/release/NesVrc6.dll` into the VST folder set in foobar2000 under *Preferences > Playback > Decoding > MIDI*.
 3. Select **NES VRC6** as the player on the same page.
 
-The DLL is 64-bit and has no dependencies. Its only parameter is the volume.
+The DLL is 64-bit and has no dependencies.
+
+## Settings
+
+The plugin has a window (in foobar2000: the *Configure* button next to the player). It shows the song being played, whether it was analysed and how long that took, how many notes found a channel, the delay, and how busy each NES channel has been. foo_midi opens the window in a separate process, so the playing one passes this through shared memory (`Status.h`); nothing is written to disk. There, changes apply from the next song.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Volume | 50% | |
+| Analyse whole song | on | arrange the whole song before playing ("Knowing the whole song"); needs the patched foo_midi |
+| No delay when analysed | on | an analysed song plays without the delay |
+| Delay | 500 ms | how far ahead notes are known when a song is not analysed, 0-1000 ms |
+| Detune | 10 cents | how far apart equal tones on different channels are, 0-30 cents |
+
+What the delay is worth, in AI score on 90 ShinkoNetCavy songs, compared with an analysed song:
+
+| Delay | 0 | 100 ms | 250 ms | 500 ms | 1000 ms |
+|---|---|---|---|---|---|
+| not analysed | -0.029 | -0.026 | -0.013 | -0.004 | -0.004 |
+| analysed | 0.000 | | | 0 | |
+
+An analysed song gains nothing from the delay. Without it the same notes get the same channels when a song is played from the start, and 98% of them after a jump or in a loop.
 
 ## How routing works
 
 If the plugin knows the whole song, it arranges it once when the song loads ("Knowing the whole song" below). Otherwise it applies the same rules as it plays ("Without the path"). This section describes `ScoreRouter`, the router from before both; it stays in the code for comparison (`plan 0`, `live 0`).
 
-The plugin plays everything 500 ms late, so it knows that much of the future. The delay is constant, so rhythm does not change. At every attack it plans all notes of the next 500 ms again, but carries out only the moment that is due (`Arranger`, `ScoreRouter`). The plan starts from what each channel is playing now.
+The plugin plays everything 500 ms late, so it knows that much of the future. The delay is constant, so rhythm does not change. At every attack it plans all notes of the next 500 ms again, but carries out only the moment that is due (`Arranger`, `ScoreRouter`). An analysed song does not need the delay ("Settings"). The plan starts from what each channel is playing now.
 
 Each note has points, and the plan (beam search) collects as many as it can:
 
@@ -30,7 +51,7 @@ Each note has points, and the plan (beam search) collects as many as it can:
 
 Notes due within 21 ms count as one chord, and the order in which they arrive does not matter. A sounding note never moves to another channel, and a skipped note never enters late. There are no song-wide statistics: besides the notes themselves, the router only remembers the waveform each line used within the last second, so a loop sounds nearly the same every time.
 
-Noise and DPCM work separately: a new hit replaces the old one only if it is worth more than what is left of its decay. A snare is noise, with a DPCM layer added when that channel is free (always tried in 808-type kits, otherwise only if a crash holds the noise channel), so a simultaneous kick does not remove it.
+Noise and DPCM work separately: a new hit replaces the old one only if it is worth 1.5 times more than what is left of its decay. Kick and snare are worth the most; on DPCM, toms count for about half of a kick, and sticks, congas and timbales for a tenth to a fifth. The DPCM weights and the factor 1.5 were chosen on 101 songs whose DPCM hits really collide, and checked on 101 others: +0.005 +-0.002 and +0.004 +-0.002 in AI score. In ordinary songs the difference is within the noise. A snare is noise, with a DPCM layer added when that channel is free (always tried in 808-type kits, otherwise only if a crash holds the noise channel), so a simultaneous kick does not remove it.
 
 The previous router (`NoteRouter`, 200 ms, with melody detection in `ChannelAnalyzer`) gave channels to parts from what had sounded so far in the song. It stays in the code for comparison:
 
@@ -55,6 +76,8 @@ A VST2 plugin only sees events as they are played. The patch in `foo_midi/` make
 5. **Network.** A small neural network adjusts the order a little (below).
 6. **Channels.** Each phrase in turn takes a waveform with room for all of it. Two parts that alternate can share a channel. If up to 10% of its notes do not fit, only those are dropped. Otherwise only stretches of at least 2 s are played, and the rest of the phrase looks for room on the next waveform. A line of its own that finds no pulse may use a free saw.
 7. **Arpeggio.** If a chord of three or more notes lasts at least 0.4 s and has no channels left, its remaining notes alternate with its top note at 60 Hz. This concerns about 2% of notes, melody chords included.
+
+**Triangle.** Besides parts whose own instrument is the triangle, only a bass line of at least four notes may use it. Until this rule, inner notes of guitar chords filled the free triangle one at a time, which sounded like random notes. The AI score is the same either way (0.000 +-0.001 and +0.001 +-0.001 on two held-out sets).
 
 Leading pulse parts play at 12.5%, which sets them apart (`LeadParts.h`); every other part keeps the pulse width of its instrument. In 598 songs, 68% of the notes on pulse channels play at 12.5%, 22% at 25% and 10% at 50%.
 
@@ -155,7 +178,7 @@ The total grew with the bass rule and the threshold: `faults` counts a bass on a
 ## Known limits
 
 - **Uneven chords.** Of two neighbouring chords of a part, one often loses a note. This is the most common fault left.
-- **500 ms latency.** foo_midi does not compensate for it, and its default "Never loop" stops at the last MIDI event, which cuts the final 500 ms. About half of 584 test songs would lose their last attack. Choose "Never loop. Use decay time" in foo_midi instead. Playing live from a keyboard is impractical.
+- **500 ms latency** when a song is not analysed. foo_midi does not compensate for it, and its default "Never loop" stops at the last MIDI event, which cuts the final 500 ms. About half of 584 test songs would lose their last attack. Choose "Never loop. Use decay time" in foo_midi instead. Playing live from a keyboard is impractical.
 - **No console filters** (90 Hz, 440 Hz, 14 kHz), by design. Only the 1 Hz high-pass from NitroNES stays: the NES mixer output is never negative, and this removes the DC offset.
 - **No limiter.** At the default volume (50%) the loudest of 584 test songs peaked at 0.87 of full scale without the arrangement; with it, the loudest of 598 peaks at 0.77. Near 100% loud songs can clip.
 - **Mono.** MIDI pan is ignored.
@@ -166,8 +189,8 @@ The total grew with the bass rule and the threshold: `faults` counts a bass on a
 
 ## Tests
 
-- `ctest --test-dir build/release` after building `robustness_test` and `chip_test`. The first feeds random MIDI. The second compares every channel with the NitroNES classes and needs that repository next to this one.
-- `python tests/host_test.py <vsthost64.exe> <NesVrc6.dll> <render.exe> <song.mid>` plays a song through foo_midi's own plugin host and checks that the result equals `render`.
+- `ctest --test-dir build/release` after building `robustness_test`, `plugin_test` and `chip_test`. The first feeds random MIDI. The second loads the DLL as a host does and checks settings, delay and the window, which stays hidden; with a song and a file name it also saves a picture of the window. The third compares every channel with the NitroNES classes and needs that repository next to this one.
+- `python tests/host_test.py <vsthost64.exe> <NesVrc6.dll> <render.exe> <song.mid>` plays a song through foo_midi's own plugin host and checks that the result equals `render`. With `HOST_TEST_SHOW=<picture>` it also opens the window in a second host process, as foo_midi does.
 
 ## Retuning
 

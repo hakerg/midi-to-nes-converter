@@ -1,5 +1,5 @@
 // Renderuje MIDI do WAV tym samym kodem, ktorego uzywa plugin.
-// Uzycie: render <plik.mid> <wynik.wav> [sekundy] [czestotliwosc] [perceptual|oldest|converter] [params.txt]
+// Uzycie: render <plik.mid> <wynik.wav> [sekundy] [czestotliwosc] [perceptual|oldest|converter] [params.txt|-] [opoznienie w s]
 #include "../src/Synth.h"
 #include "common/BaselineRouters.h"
 #include "../src/midi/MidiFile.h"
@@ -29,7 +29,8 @@ template <class SynthType> static int run(int argc, wchar_t** argv) {
     const double seconds = std::min(limit, file.duration + 1.0);
     std::vector<float> out(static_cast<size_t>(seconds * rate));
     auto synth = std::make_unique<SynthType>();
-    if (argc > 6) {
+    if (argc > 7) synth->setLatency(std::stod(argv[7]));
+    if (argc > 6 && std::wstring(argv[6]) != L"-") {
         synth->arranger.router.params = loadParams(argv[6]);
         if constexpr (requires { synth->arranger.router.score; }) synth->arranger.router.score = defaultScore;
     }

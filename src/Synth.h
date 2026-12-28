@@ -31,17 +31,19 @@ public:
         tickIndex = 0;
     }
 
-    // Stale opoznienie wyjscia wzgledem zdarzen, potrzebne na podglad akordu.
-    static double latencySeconds() { return ArrangerType::LOOKAHEAD_TICKS / static_cast<double>(ArrangerType::TICK_RATE); }
+    // Opoznienie wyjscia wzgledem zdarzen, potrzebne na podglad. Zmiana w trakcie grania dotyczy nastepnych zdarzen.
+    double latencySeconds() const { return arranger.lookahead / static_cast<double>(ArrangerType::TICK_RATE); }
+    void setLatency(double seconds) { arranger.lookahead = std::max(0, static_cast<int>(std::lround(seconds * ArrangerType::TICK_RATE))); }
 
     void midiMessage(uint8_t status, uint8_t d1, uint8_t d2) {
-        arranger.announce(status, d1, d2, arranger.now() + latencySeconds());
-        queue.push_back({tickIndex + ArrangerType::LOOKAHEAD_TICKS, {status, d1, d2}, {}});
+        const long long due = dueTick();
+        arranger.announce(status, d1, d2, arranger.now() + static_cast<double>(due - tickIndex) / ArrangerType::TICK_RATE);
+        queue.push_back({due, {status, d1, d2}, {}});
     }
 
     void sysEx(std::span<const uint8_t> data) {
         arranger.announce(data);
-        queue.push_back({tickIndex + ArrangerType::LOOKAHEAD_TICKS, {}, {data.begin(), data.end()}});
+        queue.push_back({dueTick(), {}, {data.begin(), data.end()}});
     }
 
     // Gra `frames` probek mono. Przed kazdym taktem wola `events(probka)`, by przyjac (midiMessage,
@@ -75,6 +77,11 @@ private:
         std::array<uint8_t, 3> data;
         std::vector<uint8_t> sysex;
     };
+
+    long long dueTick() const { // po skroceniu opoznienia zdarzenia nie moga sie wyprzedzic
+        const long long due = tickIndex + arranger.lookahead;
+        return queue.empty() ? due : std::max(due, queue.back().tick);
+    }
 
     void deliverDue() {
         for (; !queue.empty() && queue.front().tick <= tickIndex; queue.pop_front()) {

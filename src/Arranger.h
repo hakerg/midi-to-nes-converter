@@ -37,7 +37,7 @@ struct DrumHit {
 // Zamienia strumien MIDI na stan kanalow NES. Nie wytwarza dzwieku, dzieki czemu ten sam kod
 // dziala w pluginie i w narzedziach strojacych, ktore odtwarzaja korpus bez syntezy.
 // Nuty akordu rzadko przychodza w tej samej chwili, wiec kazde zdarzenie jest najpierw zapowiadane
-// (announce), a LOOKAHEAD_TICKS pozniej wykonywane (midiMessage). Dzieki temu juz pierwsza nuta akordu
+// (announce), a `lookahead` taktow pozniej wykonywane (midiMessage). Dzieki temu juz pierwsza nuta akordu
 // jest oceniana na tle calego akordu, a router wie, co zaraz wejdzie i ktore nuty sa krotkie.
 // Opoznienie jest stale, wiec rytm sie nie zmienia.
 // 240 Hz zamiast 60: przydzial jest rownie dobry, a atak spoznia sie najwyzej o 4 ms, nie o 17.
@@ -46,12 +46,14 @@ template <class Router> class BasicArranger {
 public:
     static constexpr int TICK_RATE = 240;
     static constexpr float DT = 1.0f / TICK_RATE;
-    static constexpr int LOOKAHEAD_TICKS = Router::LOOKAHEAD_TICKS; // 200 ms: dluzszy podglad prawie nic juz nie poprawia
+    static constexpr int LOOKAHEAD_TICKS = Router::LOOKAHEAD_TICKS; // domyslne opoznienie
     static constexpr double CHORD = 5.0 / TICK_RATE; // 21 ms: tyle rozjezdzaja sie akordy, dalej sa juz osobne szybkie nuty
 
     Router router;
     ChannelAnalyzer analyzer;
     MidiState midi;
+    int lookahead = LOOKAHEAD_TICKS; // o tyle taktow zapowiedz wyprzedza wykonanie
+    std::optional<float> detune;     // centy; puste = z ArrangeParams
     std::set<int> leads; // partie prowadzace (LeadParts.h), jesli caly utwor jest znany z gory
 
     BasicArranger() { reset(); }
@@ -118,7 +120,7 @@ public:
         }
     }
     void announce(std::span<const uint8_t> sysex) {
-        if constexpr (requires { router.hear(sysex, time); }) router.hear(sysex, time + LOOKAHEAD_TICKS * DT);
+        if constexpr (requires { router.hear(sysex, time); }) router.hear(sysex, time + lookahead * DT);
         if (ahead.sysEx(sysex) == MidiState::SysEx::SystemReset)
             announced.clear();
     }
@@ -177,7 +179,7 @@ public:
         for (Note& n : notes)
             n.amplitude = amplitudeOf(n);
         if (++sinceAnalysis >= ANALYSIS_TICKS) {
-            analyzer.update(announced, time + LOOKAHEAD_TICKS * DT, DT * ANALYSIS_TICKS);
+            analyzer.update(announced, time + lookahead * DT, DT * ANALYSIS_TICKS);
             sinceAnalysis = 0;
         }
         if (dirty || ++sinceRoute >= REROUTE_TICKS) {
@@ -253,7 +255,7 @@ private:
             n.ending = n.endsAt <= time + CHORD;
         preview.chord.clear();
         preview.later.clear();
-        preview.horizon = time + LOOKAHEAD_TICKS * DT;
+        preview.horizon = time + lookahead * DT;
         for (Note& n : upcoming) {
             const MidiChannel& c = ahead.channels[static_cast<size_t>(n.channel)];
             setLevel(n, c, ahead.masterVolume);
@@ -410,7 +412,7 @@ private:
     // ani nie znosza. Odstrojenie nie zmienia sie do konca nuty.
     float freeDetune(size_t voice, const std::array<bool, MELODIC_VOICES>& used, const std::array<bool, MELODIC_VOICES>& waiting) const {
         for (const float step : {0.0f, 1.0f, -1.0f, 2.0f, -2.0f}) {
-            const float cents = step * defaultArrange.detune;
+            const float cents = step * detune.value_or(defaultArrange.detune);
             bool taken = false;
             for (size_t o = 0; o < used.size(); o++) {
                 if (o == voice || !used[o] || waiting[o]) continue;
