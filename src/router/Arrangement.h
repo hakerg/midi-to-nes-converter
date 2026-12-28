@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <numeric>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -38,6 +39,11 @@ struct ArrangeParams {
     float move = 1.0f;       // samodzielna linia bez miejsca przestawia na inna fale frazy, ktore ja blokuja; 0 = nie
     float chordMiss = 0.04f; // to samo dla dalszych glosow akordu: lepiej, by ich nie bylo,
     float chordRun = 3.0f;   // niz by raz byly, a raz nie
+    // Powtorzenia (gdy caly utwor jest znany)
+    float same = 1.0f;       // 1 = powtorzone fragmenty graja za kazdym razem tak samo, 0 = o kazdym rozstrzyga sie osobno
+    float rescue = 0.15f;    // linia, ktora tak czesto jest najwyzsza, to melodia: dogrywa, co sie miesci, nawet gdy nie wszedzie
+    float few = 8.0f;        // grupa do tylu akordow to jeszcze nie fraza: laczy sie z sasiednia przez pauze...
+    float fewGap = 4.0f;     // ...krotsza niz tyle s
     float fade = 14.0f;      // dB; nuta, ktora tak przycichla, oddaje kanal
     // Fala
     float bassKey = 65.0f;   // do tej sredniej wysokosci bas gra trojkat
@@ -71,7 +77,7 @@ struct ArrangeParams {
             Entry{"aLow", &P::low, 0, 60}, Entry{"aNative", &P::native, 0, 20}, Entry{"aSecond", &P::second, 0, 50}, Entry{"aFurther", &P::further, 0, 30},
             Entry{"aNet", &P::net, -40, 60}, Entry{"aUnison", &P::unison, 0, 60}, Entry{"aCrowd", &P::crowd, 0, 60}, Entry{"aQuiet", &P::quiet, 5, 60}, Entry{"aHand", &P::hand, 0, 24}, Entry{"aGap", &P::gap, 0.2f, 4},
             Entry{"aMiss", &P::miss, 0, 0.3f}, Entry{"aRun", &P::run, 0.5f, 12}, Entry{"aMove", &P::move, 0, 1}, Entry{"aChordMiss", &P::chordMiss, 0, 0.3f}, Entry{"aChordRun", &P::chordRun, 0.5f, 60},
-            Entry{"aFade", &P::fade, 4, 40}, Entry{"aBassKey", &P::bassKey, 45, 65}, Entry{"aBassLine", &P::bassLine, 1, 20}, Entry{"aBassOver", &P::bassOver, 0, 25}, Entry{"aOver", &P::over, 0, 15},
+            Entry{"aFew", &P::few, 0, 20}, Entry{"aFewGap", &P::fewGap, 0, 20}, Entry{"aRescue", &P::rescue, 0, 1.01f}, Entry{"aSame", &P::same, 0, 1}, Entry{"aFade", &P::fade, 4, 40}, Entry{"aBassKey", &P::bassKey, 45, 65}, Entry{"aBassLine", &P::bassLine, 1, 20}, Entry{"aBassOver", &P::bassOver, 0, 25}, Entry{"aOver", &P::over, 0, 15},
             Entry{"aTriangle", &P::triangle, 0, 1}, Entry{"aSaw", &P::saw, 0, 1}, Entry{"live", &P::live, 0, 1}, Entry{"lWindow", &P::window, 2, 60}, Entry{"lStay", &P::stay, 0, 60}, Entry{"lForesee", &P::foresee, 0, 30}, Entry{"lMatch", &P::match, 4, 200}, Entry{"lHold", &P::hold, 0, 60}, Entry{"aDetune", &P::detune, 0, 30}, Entry{"aDetuneHz", &P::detuneHz, 0.1f, 100}, Entry{"aDetuneOctave", &P::detuneOctave, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}, Entry{"aArpTop", &P::arpTop, 0, 1.01f}};
         return table;
     }
@@ -89,9 +95,11 @@ inline ArrangeParams defaultArrange;
 //                 trafiaja na jeden kanal, a tlo wypelnia to, co zostalo
 //   3. gdy sie nie miesci: samodzielna linia przestawia blokujace ja frazy na inna fale, jesli moga tam zagrac w calosci.
 //                 Inaczej gra tylko te dluzsze kawalki, ktore mieszcza sie bez ciecia, albo wcale
-//   4. kopie:     fraza, ktorej nuty graja juz w innej partii, spada w kolejce, a przy dwoch takich partiach na jej koniec
+//   4. powtorki:  fragmenty partii, ktore wracaja w utworze, staja sie jedna fraza i graja za kazdym razem na tej samej fali.
+//                 Co nie miesci sie wszedzie, nie gra nigdzie; tylko melodia dogrywa, co moze
+//   5. kopie:     fraza, ktorej nuty graja juz w innej partii, spada w kolejce, a przy dwoch takich partiach na jej koniec
 //      Lekkie poprawki kolejnosci daje mala siec (PhraseNet)
-//   5. arpeggio:  nuty akordu w tle, dla ktorych zabraklo kanalu, graja na przemian z jego gornym glosem
+//   6. arpeggio:  nuty akordu w tle, dla ktorych zabraklo kanalu, graja na przemian z jego gornym glosem
 // ============================================================================
 class Arrangement {
 public:
@@ -256,6 +264,7 @@ private:
         bool bass = false, going = false;
         std::vector<Pool> pools; // fale, na ktorych moze grac
         int8_t pool = -1; // na ktorej fali dotad grala
+        std::vector<size_t> members; // powtorzenia polaczone w jedna fraze: miejsca w `notes`, od ktorych sie zaczynaja
     };
 
     static constexpr size_t CROWD = 1000; // tyle nut pamieta plan na biezaco
@@ -439,15 +448,11 @@ private:
             x = std::max(x, n.level);
         }
         for (const auto& [part, list] : byPart) {
-            for (size_t i = 0, next; i < list.size(); i = next) {
-                double end = 0.0;
+            const auto ends = groups(list);
+            for (size_t i = 0, next, g = 0; i < list.size(); i = next) {
                 std::map<int, Phrase> layers;
-                for (next = i; next < list.size(); next++) {
-                    const SongNote& n = notes[static_cast<size_t>(list[next])];
-                    if (next > i && n.start > end + p.gap) break;
-                    end = std::max(end, n.need);
-                    layers[n.layer].notes.push_back(list[next]);
-                }
+                next = ends[g++];
+                for (size_t k = i; k < next; k++) layers[notes[static_cast<size_t>(list[k])].layer].notes.push_back(list[k]);
                 for (auto& [layer, f] : layers) {
                     f.part = part;
                     f.layer = layer;
@@ -462,7 +467,148 @@ private:
                 }
             }
         }
+        if (!live && p.same >= 0.5f) {
+            twins.resize(notes.size());
+            std::ranges::iota(twins, 0);
+            for (const auto& [part, list] : byPart) findTwins(list);
+            for (int& t : twins) t = twin(t);
+            joinRepeats();
+        }
         std::ranges::stable_sort(phrases, std::greater{}, &Phrase::priority);
+    }
+
+    // Podzial nut partii na frazy: miejsca, w ktorych sie koncza.
+    std::vector<size_t> groups(const std::vector<int>& list) const {
+        struct Group { size_t end; int chords; double start, stop; };
+        std::vector<Group> all;
+        double chord = -1e9;
+        for (size_t k = 0; k < list.size(); k++) {
+            const SongNote& n = notes[static_cast<size_t>(list[k])];
+            if (all.empty() || n.start > all.back().stop + p.gap) all.push_back({k, 0, n.start, 0.0}), chord = -1e9;
+            Group& g = all.back();
+            if (n.start > chord + CHORD) g.chords++, chord = n.start;
+            g.end = k + 1;
+            g.stop = std::max(g.stop, n.need);
+        }
+        if (!live)
+            for (size_t i = 1; i < all.size();) {
+                Group &a = all[i - 1], &b = all[i];
+                if (static_cast<float>(std::min(a.chords, b.chords)) < p.few && b.start - a.stop < p.fewGap) {
+                    a = {b.end, a.chords + b.chords, a.start, b.stop};
+                    all.erase(all.begin() + static_cast<long long>(i));
+                } else i++;
+            }
+        std::vector<size_t> ends;
+        for (const Group& g : all) ends.push_back(g.end);
+        return ends;
+    }
+
+    // Blizniaczki: nuty tej samej partii, ktore w roznych miejscach utworu sa tym samym dzwiekiem tego samego fragmentu.
+    // Fragment powtarza sie, gdy zgadzaja sie wysokosci i rytm co najmniej osmiu kolejnych akordow albo calej frazy.
+    std::vector<int> twins; // nuta -> przedstawicielka jej blizniaczek
+    int twin(int i) {
+        while (twins[static_cast<size_t>(i)] != i) i = twins[static_cast<size_t>(i)] = twins[static_cast<size_t>(twins[static_cast<size_t>(i)])];
+        return i;
+    }
+    void findTwins(const std::vector<int>& list) {
+        constexpr size_t GRAM = 4, LONG = 8, TRIES = 48;
+        struct Chord { double start; std::vector<int> notes; bool first; };
+        std::vector<Chord> chords;
+        const auto ends = groups(list);
+        for (size_t k = 0, g = 0; k < list.size(); k++) {
+            const SongNote& n = notes[static_cast<size_t>(list[k])];
+            const bool first = k == 0 || k == ends[g];
+            if (first && k) g++;
+            if (first || n.start > chords.back().start + CHORD) chords.push_back({n.start, {}, first});
+            chords.back().notes.push_back(list[k]);
+        }
+        const auto key = [&](int i) { return notes[static_cast<size_t>(i)].key; };
+        for (Chord& c : chords) std::ranges::stable_sort(c.notes, {}, key);
+        const size_t count = chords.size();
+        const auto starts = [&](size_t i) { return i >= count || chords[i].first; };
+        const auto equal = [&](size_t a, size_t b) { return std::ranges::equal(chords[a].notes, chords[b].notes, {}, key, key); };
+        const auto rhythm = [&](size_t a, size_t b) { // odstep od poprzedniego akordu
+            const double x = chords[a].start - chords[a - 1].start, y = chords[b].start - chords[b - 1].start;
+            return std::abs(x - y) < 0.03 + 0.15 * std::min(x, y);
+        };
+        std::map<std::array<int, GRAM>, std::vector<size_t>> seen;
+        const auto gram = [&](size_t i) {
+            std::array<int, GRAM> g{};
+            for (size_t k = 0; k < GRAM && (k == 0 || !starts(i + k)); k++) // krotsza fraza konczy sie zerami
+                for (const int n : chords[i + k].notes) g[k] = g[k] * 131 + key(n) + 1;
+            return g;
+        };
+        size_t known = 0; // dotad akordy maja juz blizniaczki
+        for (size_t i = 0; i < count; i++) {
+            auto& places = seen[gram(i)];
+            if (i >= known || starts(i)) {
+                size_t best = 0, from = 0;
+                for (size_t t = places.size(), tries = 0; t-- > 0 && tries < TRIES; tries++) {
+                    const size_t j = places[t];
+                    size_t n = 0;
+                    while (i + n < count && j + n < i && equal(i + n, j + n) && (n == 0 || (starts(i + n) && starts(j + n)) || rhythm(i + n, j + n))) n++;
+                    const bool whole = starts(i) && starts(j) && [&] { // cala fraza
+                        for (size_t k = 1; k <= n; k++) if (starts(i + k) && starts(j + k)) return true;
+                        return false;
+                    }();
+                    if ((n >= LONG || whole) && n > best) best = n, from = j;
+                }
+                for (size_t n = 0; n < best; n++)
+                    for (size_t k = 0; k < chords[i + n].notes.size(); k++) twins[static_cast<size_t>(twin(chords[i + n].notes[k]))] = twin(chords[from + n].notes[k]);
+                known = std::max(known, i + best);
+            }
+            places.push_back(i);
+        }
+    }
+
+    // Frazy, ktore w polowie skladaja sie z tych samych fragmentow, staja sie jedna fraza: maja wspolna waznosc i wspolne miejsce.
+    void joinRepeats() {
+        std::vector<int> root(phrases.size());
+        std::ranges::iota(root, 0);
+        const auto find = [&](int i) { while (root[static_cast<size_t>(i)] != i) i = root[static_cast<size_t>(i)] = root[static_cast<size_t>(root[static_cast<size_t>(i)])]; return i; };
+        std::map<std::pair<int, int>, std::vector<int>> holders; // blizniaczki, glos -> frazy
+        for (size_t i = 0; i < phrases.size(); i++)
+            for (const int k : phrases[i].notes) {
+                auto& h = holders[{twins[static_cast<size_t>(k)], phrases[i].layer}];
+                if (h.empty() || h.back() != static_cast<int>(i)) h.push_back(static_cast<int>(i));
+            }
+        std::map<std::pair<int, int>, size_t> common;
+        for (const auto& [t, h] : holders)
+            for (size_t k = 1; k < h.size(); k++)
+                for (size_t m = k > 8 ? k - 8 : 0; m < k; m++) common[{h[m], h[k]}]++;
+        for (const auto& [pair, n] : common)
+            if (const Phrase &a = phrases[static_cast<size_t>(pair.first)], &b = phrases[static_cast<size_t>(pair.second)]; 2 * n >= std::min(a.notes.size(), b.notes.size()))
+                root[static_cast<size_t>(find(pair.second))] = find(pair.first);
+        std::map<int, std::vector<size_t>> families;
+        for (size_t i = 0; i < phrases.size(); i++) families[find(static_cast<int>(i))].push_back(i);
+        std::vector<Phrase> joined;
+        for (const auto& [id, list] : families) joined.push_back(list.size() > 1 ? join(list) : std::move(phrases[list.front()]));
+        phrases = std::move(joined);
+    }
+
+    Phrase join(const std::vector<size_t>& list) const {
+        Phrase all;
+        all.part = phrases[list.front()].part;
+        all.layer = phrases[list.front()].layer;
+        double time = 0.0, heard = 0.0, bass = 0.0;
+        for (const size_t i : list) {
+            const Phrase& f = phrases[i];
+            double t = 0.0;
+            for (const int k : f.notes) t += length(notes[static_cast<size_t>(k)]);
+            const auto w = static_cast<float>(t);
+            time += t;
+            bass += f.bass ? t : 0.0;
+            all.level += w * f.level, all.topShare += w * f.topShare, all.lowShare += w * f.lowShare, all.pitch += w * f.pitch, all.bassBonus += w * f.bassBonus, all.around += w * f.around;
+            if (f.priority > -900.0f) heard += t, all.priority += w * f.priority;
+            all.members.push_back(all.notes.size());
+            all.notes.insert(all.notes.end(), f.notes.begin(), f.notes.end());
+        }
+        const auto w = static_cast<float>(time);
+        all.level /= w, all.topShare /= w, all.lowShare /= w, all.pitch /= w, all.bassBonus /= w, all.around /= w;
+        all.priority = heard > 0.5 * time ? all.priority / static_cast<float>(heard) : -1000.0f;
+        all.bass = bass > 0.5 * time;
+        all.todo = all.notes;
+        return all;
     }
 
     float inner(int layer) const { return p.second + p.further * static_cast<float>(layer == BOTTOM ? 0 : layer - 1); }
@@ -657,7 +803,7 @@ private:
         return list;
     }
 
-    void place(const Phrase& f, bool copy) {
+    void place(const Phrase& f, bool copy, bool alone = false) { // alone: jedno wystapienie powtarzanej frazy
         auto pools = poolsFor(f, copy);
         if (f.pool >= 0 && f.going) pools = {static_cast<Pool>(f.pool)}; // linia w trakcie nie zmienia barwy
         else if (const auto i = std::ranges::find(pools, static_cast<Pool>(f.pool)); i != pools.end()) std::rotate(pools.begin(), i, i + 1);
@@ -668,13 +814,12 @@ private:
             for (size_t j = k + 1; j < f.todo.size(); j++) // ten sam glos partii moze przejsc na nastepna nute
                 if (const double s = notes[static_cast<size_t>(f.todo[j])].start; s > n.start + 0.03) { mono[k] = std::min(mono[k], s); break; }
         }
-        const size_t allowed = static_cast<size_t>((f.layer ? p.chordMiss : p.miss) * static_cast<double>(f.todo.size()));
         for (const Pool pool : pools) {
             auto taken = tryAll(f.todo, ends, pool);
             if (taken.size() == f.todo.size()) return;
             for (const int i : taken) undo(i);
             taken = tryAll(f.todo, mono, pool);
-            if (f.todo.size() - taken.size() <= allowed) {
+            if (enough(f)) {
                 closeGaps(f, pool);
                 return;
             }
@@ -682,7 +827,7 @@ private:
         }
         if (f.todo.size() == f.notes.size() && f.layer == 0 && p.move >= 0.5f)
             for (const Pool pool : pools)
-                if (makeRoom(f, mono, pool, allowed)) return;
+                if (makeRoom(f, mono, pool)) return;
         if (f.todo.size() < f.notes.size() && (f.going || !foreseen)) { // na biezaco: grajaca fraza gra, dopoki sie miesci, a milczaca nie wchodzi na chwile
             if (!f.going) return;
             const auto taken = tryAll(f.todo, mono, pools.front());
@@ -691,6 +836,7 @@ private:
             for (; k < taken.size(); k++) undo(taken[k]);
             return;
         }
+        if (!live && p.same >= 0.5f && !alone) return placeRepeats(f, mono, pools, copy);
         for (const Pool pool : pools) { // tylko kawalki, ktore mieszcza sie bez ciecia; reszta linii szuka miejsca na nastepnej fali
             tryAll(f.todo, mono, pool);
             keepRuns(f.todo, f.layer ? p.chordRun : p.run, pool);
@@ -698,8 +844,64 @@ private:
         }
     }
 
+    // W kazdym powtorzeniu moze zabraknac miejsca tylko dla niewielu nut.
+    bool enough(const Phrase& f) const {
+        const float miss = f.layer ? p.chordMiss : p.miss;
+        bool all = true;
+        const auto check = [&](const std::vector<int>& list, size_t) {
+            const auto lost = std::ranges::count_if(list, [&](int i) { return notes[static_cast<size_t>(i)].pool < 0; });
+            all &= lost <= static_cast<long long>(miss * static_cast<double>(list.size()));
+        };
+        if (f.members.empty()) check(f.todo, 0);
+        else eachRepeat(f, check);
+        return all;
+    }
+
+    // Powtorzenia nie mieszcza sie w calosci na jednej fali. Graja te kawalki, dla ktorych jest miejsce w kazdym wystapieniu,
+    // a melodia dogrywa jeszcze to, co miesci sie tylko w niektorych.
+    void placeRepeats(const Phrase& f, const std::vector<double>& mono, const std::vector<Pool>& pools, bool copy) {
+        const auto plays = [&](int i) { return notes[static_cast<size_t>(i)].pool >= 0; };
+        const double run = f.layer ? p.chordRun : p.run;
+        for (const Pool pool : pools) {
+            tryAll(f.todo, mono, pool);
+            for (std::ptrdiff_t before = -1, now = 0; now != before;) {
+                before = std::ranges::count_if(f.todo, plays);
+                std::vector<bool> silent(notes.size()); // [blizniaczki]: gdzies zabraklo miejsca
+                for (const int i : f.todo)
+                    if (!plays(i)) silent[static_cast<size_t>(twins[static_cast<size_t>(i)])] = true;
+                for (const int i : f.todo)
+                    if (plays(i) && silent[static_cast<size_t>(twins[static_cast<size_t>(i)])]) undo(i);
+                eachRepeat(f, [&](const std::vector<int>& list, size_t) { keepRuns(list, run, pool); });
+                now = std::ranges::count_if(f.todo, plays);
+            }
+            if (std::ranges::any_of(f.todo, plays)) break;
+        }
+        if (f.layer || f.topShare < p.rescue) return;
+        eachRepeat(f, [&](const std::vector<int>& list, size_t from) {
+            if (std::ranges::none_of(list, plays)) {
+                Phrase one = f;
+                one.members.clear();
+                one.notes = one.todo = list;
+                place(one, copy, true);
+                return;
+            }
+            const std::vector<double> ends(mono.begin() + static_cast<std::ptrdiff_t>(from), mono.begin() + static_cast<std::ptrdiff_t>(from + list.size()));
+            for (const Pool pool : pools) {
+                tryAll(list, ends, pool);
+                keepRuns(list, run, pool);
+            }
+        });
+    }
+    template <class Do> static void eachRepeat(const Phrase& f, Do&& act) { // act(nuty, od ktorego miejsca we frazie)
+        if (f.members.empty()) return act(f.notes, 0);
+        for (size_t m = 0; m < f.members.size(); m++) {
+            const auto from = f.notes.begin() + static_cast<std::ptrdiff_t>(f.members[m]);
+            act(std::vector<int>(from, m + 1 < f.members.size() ? f.notes.begin() + static_cast<std::ptrdiff_t>(f.members[m + 1]) : f.notes.end()), f.members[m]);
+        }
+    }
+
     // Fraza nie miesci sie nigdzie: te, ktore zajmuja jej fale, przechodza w calosci i bez skracania na inna, jesli moga.
-    bool makeRoom(const Phrase& f, const std::vector<double>& ends, Pool pool, size_t allowed) {
+    bool makeRoom(const Phrase& f, const std::vector<double>& ends, Pool pool) {
         struct Moved { std::vector<int> notes; Pool from; };
         std::vector<Moved> moved;
         const auto shift = [&](const std::vector<int>& list, Pool to) {
@@ -743,7 +945,7 @@ private:
             shift(list, to);
             moved.push_back({std::move(list), pool});
             const auto taken = tryAll(f.todo, ends, pool);
-            if (f.todo.size() - taken.size() <= allowed) {
+            if (enough(f)) {
                 closeGaps(f, pool);
                 return true;
             }
