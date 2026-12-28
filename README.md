@@ -26,6 +26,22 @@ Decisions are made only at an attack: a skipped note never enters late, and a so
 
 Noise and DPCM work separately: a new hit replaces the old one only if it is worth more than what is left of its decay. A snare is noise, with a DPCM layer added when that channel is free (always tried in 808-type kits, otherwise only if a crash holds the noise channel), so a simultaneous kick does not remove it.
 
+## Score router (this branch)
+
+On this branch `ScoreRouter` replaces the router described above. Each note has points and the plan for the next 500 ms collects as many as it can (beam search, renewed at every attack; only its first moment is carried out).
+
+- Points grow with loudness and slightly with length, and fall with a slow attack, a foreign waveform and the number of notes the part plays at once. The top line of each part, the highest loud note and the lowest one get a bonus; short ornaments get less of it.
+- A tone that already sounds is worth a tenth. Cutting a note costs up to eight times its points, in proportion to what is left of it. Silencing a line or moving it to another waveform costs too.
+- There are no song-wide statistics. The router only remembers the waveform each line used within the last second.
+
+| | Main router | Score router |
+|---|---|---|
+| Notes played differently in the second pass of a loop (60 songs) | 6-12% | 0-3% |
+| Notes played differently when simultaneous notes arrive in another order | 2-7% | 0% |
+| GroovaScore, 120 songs not used for tuning | reference | -0.026 +-0.006, better in 38% |
+
+`looptest` measures the first two rows.
+
 ## Loudness
 
 The balance between instruments follows Roland Sound Canvas VA. Each GM program was measured on both synths at eight pitches with the Zwicker model (ISO 532-1), and the difference became a gain table by program and key (`LoudnessTable.h`). Noise drums have a gain for each key of each kit. In 808-type kits the snare uses two channels, noise and DPCM; it was measured as one sound, and the noise layer balances the sum. The NES mixer is not linear, so a hit sounds louder or quieter depending on where the last DPCM sample ended; hits were therefore measured both alone and after a kick, and averaged. Attack, decay and release times were measured on Sound Canvas VA too.

@@ -1,0 +1,334 @@
+#pragma once
+#include "../music/Loudness.h"
+#include "ChannelAnalyzer.h"
+#include "Note.h"
+#include "NoteRouter.h"
+#include "RouterParams.h"
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <array>
+#include <vector>
+
+struct ScoreParams {
+    float loud = 1.01f;      // wykladnik glosnosci (1 = sony)
+    float attack = 0.15f;    // ile traci nuta za kazde 50 ms narastania
+    float length = 0.101f;    // wykladnik dlugosci nuty
+    float twin = 0.1f;      // czesc punktow za ton, ktory juz gra
+    float octave = 0.984f;    // to samo dla oktawy
+    float top = 6.0f;       // premia najwyzszej z glosnych nut
+    float lasting = 0.25f;  // s; od tej dlugosci premia najwyzszej nuty jest pelna
+    float bass = 2.5f;      // premia najnizszej
+    float chord = 1.23f;     // nuta w akordzie n glosow jednej partii: punkty / n^chord
+    float pedal = 0.177f;     // ile z kary za uciecie zostaje, gdy nute trzyma juz tylko pedal
+    float line = 2.5f;      // premia gornego glosu kazdej partii
+    float other = 0.5f;     // nuta na kanale o innej fali
+    float overload = 10.6f;  // fony ponad tolerancje, przy ktorych nuta na trojkacie nie jest juz nic warta
+    float cut = 7.98f;       // kara za uciecie, razy to, ile nuty jeszcze zostalo
+    float shift = 2.02f;     // kara za przejscie partii na inna fale
+    float leave = 4.0f;     // kara, gdy partia grana przed chwila milknie
+
+    struct Entry { std::string_view name; float ScoreParams::*field; float min, max; };
+    static const std::array<Entry, 16>& entries() {
+        using P = ScoreParams;
+        static const std::array<Entry, 16> t = {{{"loud", &P::loud, 0.1f, 1.5f}, {"attack", &P::attack, 0.0f, 2.0f}, {"length", &P::length, 0.0f, 1.2f},
+            {"twin", &P::twin, 0.0f, 0.8f}, {"octave", &P::octave, 0.1f, 1.0f}, {"top", &P::top, 0.0f, 10.0f}, {"lasting", &P::lasting, 0.02f, 0.6f}, {"bass", &P::bass, 0.0f, 6.0f},
+            {"chord", &P::chord, 0.0f, 1.5f}, {"line", &P::line, 0.0f, 5.0f}, {"pedal", &P::pedal, 0.0f, 1.0f}, {"other", &P::other, 0.05f, 1.0f}, {"overload", &P::overload, 1.0f, 24.0f},
+            {"cut", &P::cut, 0.0f, 10.0f}, {"shift", &P::shift, 0.0f, 4.0f}, {"leave", &P::leave, 0.0f, 4.0f}}};
+        return t;
+    }
+};
+
+// ============================================================================
+// Kazda nuta MIDI ma punkty; plan na najblizsze 500 ms ma ich zebrac jak najwiecej. Nuta, ktora zaczela grac, nie zmienia
+// kanalu, a jej uciecie kosztuje. Plan powstaje od nowa przy kazdym ataku (przeszukiwanie wiazkowe), wykonywana jest tylko
+// jego pierwsza chwila. Kolejnosc nut akordu nie ma znaczenia. Nie ma statystyk calego utworu: router pamieta tylko, na
+// jakiej fali grala przed chwila (do 1 s) linia kazdej partii, wiec zapetlony utwor gra prawie tak samo.
+// ============================================================================
+inline ScoreParams defaultScore;
+
+class ScoreRouter {
+public:
+    static constexpr int LOOKAHEAD_TICKS = 120; // 500 ms
+    RouterParams params; // tylko drumSteal
+    ScoreParams score = defaultScore;
+
+    void reset() { known.clear(); recent = {}; }
+
+    void route(std::vector<Note>& notes, const Preview& preview, const ChannelAnalyzer&, double now) {
+        std::erase_if(known, [&](const Known& k) { return std::none_of(notes.begin(), notes.end(), [&](const Note& n) { return n.id == k.id; }); });
+        for (Recent& r : recent)
+            for (const Note& n : notes)
+                if (r.id && n.id == r.id && n.sounding && n.voice >= 0) r.time = now;
+        if (std::all_of(notes.begin(), notes.end(), [](const Note& n) { return n.decided; }))
+            return;
+        collect(notes, preview, now);
+        plan();
+        apply(notes, now);
+    }
+
+private:
+    static constexpr double CHORD = 0.021, MEMORY = 1.0;
+    static constexpr double OVERLAP = 0.12; // tyle nut tej samej partii moze zachodzic na siebie w legato
+    static constexpr size_t BEAM = 32;
+    enum Class : int8_t { Pulse, Tri, Saw, CLASSES };
+    static constexpr std::array<int, CLASSES> SLOTS = {4, 1, 1};
+
+    struct Item {
+        const Note* note; // w `notes` albo w podgladzie
+        int id;           // 0 = dopiero wejdzie
+        int channel;
+        double start, end;
+        float pitch, weight, points, left = 1.0f; // left: ile glosnosci zostalo po zaniku
+        bool first = false;  // najwyzszy glos partii w tej grupie
+    };
+    struct Known { int id; float points; };
+    struct Recent { double time = -1e9; int8_t wave = -1; int id = 0; }; // gorny glos partii: do kiedy i na czym gral
+    struct State {
+        std::array<int16_t, 6> slot; // pulse 0-3, trojkat 4, pila 5; indeks w items albo -1
+        std::array<int8_t, 16> wave;
+        std::array<float, 16> last;
+        int16_t root = 0;
+        float total = 0.0f;
+        std::array<int16_t, 24> pick; // decyzje pierwszej grupy: klasa albo -1
+    };
+
+    static int classOf(int voice) { return voice == TRIANGLE ? Tri : voice == SAW ? Saw : Pulse; }
+    static int classOf(const Program& p) { return p.wave == Wave::Triangle ? Tri : p.wave == Wave::Saw ? Saw : Pulse; }
+    static bool sameTone(float a, float b) { return std::abs(a - b) < 0.5f; }
+
+    Item make(const Note& n) const {
+        Item i{.note = &n, .id = n.id, .channel = n.channel, .start = n.start, .end = n.sounding ? n.endsAt : n.releaseTime, .pitch = n.pitch};
+        i.weight = std::pow(loudness::sones(n.level + loudness::keyWeight(n.pitch)), score.loud);
+        const double seconds = std::clamp(i.end - i.start, 0.02, 1.0);
+        i.points = i.weight * std::pow(static_cast<float>(seconds) / 0.25f, score.length) / (1.0f + score.attack * n.program->attackMs / 50.0f);
+        return i;
+    }
+
+    void collect(const std::vector<Note>& notes, const Preview& preview, double now) {
+        items.clear();
+        groups.clear();
+        begin = State{};
+        begin.slot.fill(-1);
+        begin.pick.fill(-1);
+        for (size_t c = 0; c < 16; c++) {
+            begin.wave[c] = recent[c].wave;
+            begin.last[c] = static_cast<float>(recent[c].time - now);
+        }
+        origin = now;
+        std::vector<Item> fresh;
+        for (const Note& n : notes) {
+            Item i = make(n);
+            if (!n.decided) { fresh.push_back(i); continue; }
+            if (!n.sounding || n.endsAt <= now + 0.004) continue;
+            for (const Known& k : known) if (k.id == n.id) i.points = k.points;
+            i.left = std::exp2f(n.envelope / 10.0f);
+            if (n.voice >= 0) {
+                const int base = classOf(n.voice) == Tri ? 4 : classOf(n.voice) == Saw ? 5 : 0;
+                for (int s = base; s < 4 || s == base; s++)
+                    if (begin.slot[static_cast<size_t>(s)] < 0) { begin.slot[static_cast<size_t>(s)] = static_cast<int16_t>(items.size()); break; }
+            }
+            items.push_back(i); // nuty bez kanalu tez licza sie do tego, kto jest najwyzej
+        }
+        for (const Note& n : preview.chord) fresh.push_back(make(n));
+        addGroup(fresh, now);
+        std::vector<Item> later;
+        for (const Note& n : preview.later) later.push_back(make(n));
+        std::sort(later.begin(), later.end(), before);
+        for (size_t i = 0; i < later.size();) {
+            fresh.clear();
+            const double t = later[i].start;
+            for (; i < later.size() && later[i].start <= t + CHORD; i++) fresh.push_back(later[i]);
+            addGroup(fresh, t);
+        }
+    }
+
+    // Kolejnosc nadejscia nut nie moze miec znaczenia.
+    static bool before(const Item& a, const Item& b) {
+        return std::tuple(a.start, -a.pitch, a.channel) < std::tuple(b.start, -b.pitch, b.channel);
+    }
+
+    void addGroup(std::vector<Item>& fresh, double t) {
+        std::vector<const Item*> around;
+        for (const Item& i : items) if (i.end > t + OVERLAP) around.push_back(&i);
+        for (const Item& i : fresh) around.push_back(&i);
+        float loudest = 0.0f;
+        for (const Item* i : around) loudest = std::max(loudest, i->weight * i->left);
+        const Item *top = nullptr, *low = nullptr;
+        for (const Item* i : around) {
+            if (i->weight * i->left < 0.4f * loudest) continue;
+            if (!top || i->pitch > top->pitch) top = i;
+            if (!low || i->pitch < low->pitch) low = i;
+        }
+        std::vector<float> factor(fresh.size(), 1.0f);
+        for (size_t k = 0; k < fresh.size(); k++) {
+            Item& i = fresh[k];
+            bool above = false;
+            int voices = 0;
+            for (const Item& o : fresh) if (o.channel == i.channel) { above |= o.pitch > i.pitch; voices++; }
+            for (const Item& o : items) if (o.channel == i.channel && o.start > t - CHORD && o.end > t + 0.03) { above |= o.pitch > i.pitch; voices++; }
+            i.first = !above;
+            factor[k] *= std::pow(static_cast<float>(voices), -score.chord) * (above ? 1.0f : 1.0f + score.line);
+            // Krotkie ozdobniki nad melodia nie sa melodia.
+            const float lasting = std::clamp(static_cast<float>(i.end - i.start) / score.lasting, 0.0f, 1.0f);
+            if (top && sameTone(i.pitch, top->pitch)) factor[k] *= 1.0f + score.top * lasting;
+            else if (low && sameTone(i.pitch, low->pitch)) factor[k] *= 1.0f + score.bass;
+        }
+        for (size_t k = 0; k < fresh.size(); k++) fresh[k].points *= factor[k];
+        std::sort(fresh.begin(), fresh.end(), [](const Item& a, const Item& b) { return std::tuple(-a.points, -a.pitch, a.channel) < std::tuple(-b.points, -b.pitch, b.channel); });
+        if (fresh.size() > 24) fresh.resize(24);
+        groups.push_back({t, items.size(), items.size() + fresh.size()});
+        items.insert(items.end(), fresh.begin(), fresh.end());
+    }
+
+    float fit(const Item& i, int cls) const {
+        float f = classOf(*i.note->program) == cls ? 1.0f : score.other;
+        if (cls == Tri)
+            f *= std::clamp(1.0f - (i.note->excess - loudness::triangleTolerance(*i.note->program, i.pitch)) / score.overload, 0.0f, 1.0f);
+        return f;
+    }
+
+    float cutCost(const Item& i, double t, bool sameLine) const {
+        const double left = i.end > 1e8 ? 1.0 : std::max(0.0, i.end - t - (sameLine ? OVERLAP : 0.02)) / std::max(0.05, i.end - i.start);
+        return 0.05f * i.points * i.left + score.cut * (i.note->keyDown ? 1.0f : score.pedal) * i.points * i.left * static_cast<float>(left);
+    }
+
+    void plan() {
+        std::vector<State> beam{begin}, next;
+        for (size_t g = 0; g < groups.size(); g++) {
+            const Group& group = groups[g];
+            const auto t = static_cast<float>(group.time - origin);
+            for (State& s : beam) {
+                for (int16_t& x : s.slot) if (x >= 0 && items[static_cast<size_t>(x)].end <= group.time + 0.004) x = -1;
+            }
+            for (size_t i = group.from; i < group.to; i++) {
+                const Item& item = items[i];
+                next.clear();
+                for (const State& s : beam) {
+                    next.push_back(s); // nie grac
+                    float twin = 0.0f, share = 1.0f;
+                    for (const int16_t x : s.slot) {
+                        if (x < 0) continue;
+                        const Item& o = items[static_cast<size_t>(x)];
+                        if (sameTone(o.pitch, item.pitch)) { twin = std::max(twin, o.points * o.left); share = score.twin; }
+                        else if (const float d = std::abs(o.pitch - item.pitch); share == 1.0f && std::abs(d - 12.0f * std::round(d / 12.0f)) < 0.5f) share = score.octave;
+                    }
+                    for (int cls = 0; cls < CLASSES; cls++) {
+                        float gain = item.points * fit(item, cls);
+                        if (gain <= 0.0f) continue;
+                        // ten sam ton liczy sie raz, z wyzsza punktacja
+                        gain = twin > 0.0f ? std::max(gain, twin) + share * std::min(gain, twin) - twin : gain * share;
+                        const auto ch = static_cast<size_t>(item.channel);
+                        if (s.wave[ch] >= 0 && s.wave[ch] != cls && t - s.last[ch] < MEMORY) gain -= score.shift * item.points;
+                        const int first = cls == Tri ? 4 : cls == Saw ? 5 : 0, end = first + SLOTS[static_cast<size_t>(cls)];
+                        bool emptyDone = false;
+                        for (int v = first; v < end; v++) {
+                            const int16_t x = s.slot[static_cast<size_t>(v)];
+                            if (x < 0 && emptyDone) continue;
+                            if (x >= static_cast<int16_t>(group.from)) continue; // nuta z tego samego akordu
+                            float cost = 0.0f;
+                            if (x < 0) emptyDone = true; else cost = cutCost(items[static_cast<size_t>(x)], group.time, item.first && items[static_cast<size_t>(x)].channel == item.channel && std::abs(items[static_cast<size_t>(x)].pitch - item.pitch) < 12.5f);
+                            State n = s;
+                            n.slot[static_cast<size_t>(v)] = static_cast<int16_t>(i);
+                            n.total += gain - cost;
+                            if (item.first || t - n.last[ch] >= MEMORY) n.wave[ch] = static_cast<int8_t>(cls);
+                            if (g == 0) n.pick[i - group.from] = static_cast<int16_t>(x < 0 ? cls : 8 + x);
+                            std::sort(n.slot.begin(), n.slot.begin() + 4); // kanaly pulse sa jednakowe
+                            next.push_back(n);
+                        }
+                    }
+                }
+                prune(next);
+                beam.swap(next);
+            }
+            for (State& s : beam)
+                for (size_t i = group.from; i < group.to; i++) {
+                    const Item& item = items[i];
+                    const auto ch = static_cast<size_t>(item.channel);
+                    if (!item.first) continue;
+                    // Linia trwa, gdy gra ja ta partia albo unisono inna partia na tej samej fali.
+                    bool sounds = false;
+                    for (int v = 0; v < 6; v++)
+                        if (const int16_t x = s.slot[static_cast<size_t>(v)]; x >= 0)
+                            sounds |= static_cast<size_t>(x) == i || (sameTone(items[static_cast<size_t>(x)].pitch, item.pitch) && s.wave[ch] == (v < 4 ? Pulse : v == 4 ? Tri : Saw));
+                    if (sounds) s.last[ch] = static_cast<float>(std::min(item.end, item.start + 0.5) - origin);
+                    else if (t - s.last[ch] < MEMORY) s.total -= score.leave * item.points;
+                }
+            if (g == 0) {
+                roots = beam;
+                for (size_t k = 0; k < beam.size(); k++) beam[k].root = static_cast<int16_t>(k);
+            }
+        }
+        best = *std::max_element(beam.begin(), beam.end(), [](const State& a, const State& b) { return a.total < b.total; });
+    }
+
+    static void prune(std::vector<State>& s) {
+        std::stable_sort(s.begin(), s.end(), [](const State& a, const State& b) { return a.total > b.total; });
+        std::vector<State> kept;
+        for (const State& x : s) {
+            const bool copy = std::any_of(kept.begin(), kept.end(), [&](const State& k) { return k.slot == x.slot && k.wave == x.wave; });
+            if (!copy) kept.push_back(x);
+            if (kept.size() == BEAM) break;
+        }
+        s.swap(kept);
+    }
+
+    void apply(std::vector<Note>& notes, double now) {
+        const Group& g = groups[0];
+        std::vector<std::pair<int, int>> order; // id, wybor
+        for (size_t i = g.from; i < g.to; i++)
+            if (items[i].id) { order.push_back({items[i].id, best.pick[i - g.from]}); known.push_back({items[i].id, items[i].points}); }
+        for (size_t i = g.from; i < g.to; i++)
+            if (items[i].id && best.pick[i - g.from] >= 8) { // ofiara
+                const int victim = items[static_cast<size_t>(best.pick[i - g.from] - 8)].id;
+                for (Note& n : notes) if (n.id == victim) { freed.push_back({items[i].id, n.voice}); n.voice = -1; }
+            }
+        for (const auto& [id, pick] : order) {
+            Note& n = *std::find_if(notes.begin(), notes.end(), [id = id](const Note& x) { return x.id == id; });
+            if (pick < 0) continue;
+            int voice = -1;
+            if (pick >= 8) { for (const auto& f : freed) if (f.first == id) voice = f.second; }
+            else if (pick == Tri) voice = TRIANGLE;
+            else if (pick == Saw) voice = SAW;
+            else voice = freePulse(notes, n);
+            if (voice < 0) continue;
+            for (Note& o : notes) if (o.voice == voice) o.voice = -1; // wybrzmiewajacy ogon
+            n.voice = voice;
+            owner[static_cast<size_t>(voice)] = n.channel;
+        }
+        freed.clear();
+        const State& after = roots[static_cast<size_t>(best.root)];
+        for (size_t i = g.from; i < g.to; i++) {
+            const auto ch = static_cast<size_t>(items[i].channel);
+            if (!items[i].id || !items[i].first || after.last[ch] <= 0.0f) continue;
+            recent[ch] = {now, after.wave[ch], 0};
+            for (const Note& n : notes) if (n.voice >= 0 && sameTone(n.pitch, items[i].pitch) && (n.id == items[i].id || !recent[ch].id)) recent[ch].id = n.id;
+        }
+        for (Note& n : notes) n.decided = true;
+    }
+
+    int freePulse(const std::vector<Note>& notes, const Note& n) const {
+        int found = -1;
+        float least = 1e9f;
+        for (const int v : {PULSE2, PULSE1, VRC_PULSE2, VRC_PULSE1}) {
+            if (std::any_of(freed.begin(), freed.end(), [&](const auto& f) { return f.second == v; })) continue; // obiecany innej nucie
+            float cost = owner[static_cast<size_t>(v)] == n.channel ? -0.01f : 0.0f;
+            if (n.pitch < 34.0f && (v == PULSE1 || v == PULSE2)) cost += 0.5f; // ponizej zasiegu 2A03
+            for (const Note& o : notes)
+                if (o.voice == v) cost += o.sounding && o.endsAt > origin + 0.004 ? 1e6f : 1.0f + o.amplitude;
+            if (cost < least) { least = cost; found = v; }
+        }
+        return least < 1e5f ? found : -1;
+    }
+
+    struct Group { double time; size_t from, to; };
+    std::vector<Item> items;
+    std::vector<Group> groups;
+    std::vector<Known> known;
+    std::vector<std::pair<int, int>> freed;
+    std::array<Recent, 16> recent{};
+    std::array<int, 6> owner{};
+    State begin, best;
+    std::vector<State> roots; // stany po pierwszej grupie
+    double origin = 0.0;
+};

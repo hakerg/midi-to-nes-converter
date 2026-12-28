@@ -17,7 +17,7 @@ struct Trace {
         return v == SAW ? 8 : v == TRIANGLE ? 9 : v >= VRC_PULSE1 ? duty : duty >= 6 ? 7 : duty >= 3 ? 3 : 1;
     }
 
-    template <class Router = NoteRouter> static Trace of(const MidiFile& file, const RouterParams& params, double limit = 1e9) {
+    template <class Router = ScoreRouter> static Trace of(const MidiFile& file, const RouterParams& params, double limit = 1e9) {
         Trace trace;
         trace.play<Router>(file, params, limit);
         return trace;
@@ -47,7 +47,7 @@ private:
         const double end = std::min(limit, file.duration + 1.0);
         for (long tick = 0; tick * DT < end; tick++) {
             const double now = tick * DT;
-            for (; announced < file.events.size() && file.events[announced].seconds <= now + Arranger::LOOKAHEAD_TICKS * DT; announced++) {
+            for (; announced < file.events.size() && file.events[announced].seconds <= now + BasicArranger<Router>::LOOKAHEAD_TICKS * DT; announced++) {
                 const MidiFileEvent& e = file.events[announced];
                 e.status == 0xF0 ? arranger->announce(e.sysex) : arranger->announce(e.status, e.d1, e.d2, std::ceil(e.seconds / DT) * DT);
             }

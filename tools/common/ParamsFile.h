@@ -13,5 +13,10 @@ inline RouterParams loadParams(const std::filesystem::path& path) {
         for (const auto& e : RouterParams::entries())
             if (e.name == name)
                 params.*e.field = v;
+    f.clear(); f.seekg(0);
+    for (float v; f >> name >> v;)
+        for (const auto& e : ScoreParams::entries())
+            if (e.name == name)
+                defaultScore.*e.field = v;
     return params;
 }

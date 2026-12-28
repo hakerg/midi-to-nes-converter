@@ -31,6 +31,7 @@ template <class SynthType> static int run(int argc, wchar_t** argv) {
     auto synth = std::make_unique<SynthType>();
     if (argc > 6) {
         synth->arranger.router.params = loadParams(argv[6]);
+        if constexpr (requires { synth->arranger.router.score; }) synth->arranger.router.score = defaultScore;
     }
     synth->init(rate);
     size_t next = 0;

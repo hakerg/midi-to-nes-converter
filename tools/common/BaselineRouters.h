@@ -13,6 +13,7 @@ inline std::vector<int> voicesFor(const Note& n) {
 
 struct Base {
     RouterParams params;
+    static constexpr int LOOKAHEAD_TICKS = 48;
     void reset() {}
 };
 

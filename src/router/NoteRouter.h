@@ -24,6 +24,7 @@ enum VoiceId { PULSE1, PULSE2, VRC_PULSE1, VRC_PULSE2, SAW, TRIANGLE, MELODIC_VO
 // ============================================================================
 class NoteRouter {
 public:
+    static constexpr int LOOKAHEAD_TICKS = 48;
     RouterParams params;
 
     void reset() {

@@ -4,6 +4,7 @@
 #include "music/Loudness.h"
 #include "router/ChannelAnalyzer.h"
 #include "router/NoteRouter.h"
+#include "router/ScoreRouter.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -42,7 +43,7 @@ template <class Router> class BasicArranger {
 public:
     static constexpr int TICK_RATE = 240;
     static constexpr float DT = 1.0f / TICK_RATE;
-    static constexpr int LOOKAHEAD_TICKS = 48; // 200 ms: dluzszy podglad prawie nic juz nie poprawia
+    static constexpr int LOOKAHEAD_TICKS = Router::LOOKAHEAD_TICKS; // 200 ms: dluzszy podglad prawie nic juz nie poprawia
     static constexpr double CHORD = 5.0 / TICK_RATE; // 21 ms: tyle rozjezdzaja sie akordy, dalej sa juz osobne szybkie nuty
 
     Router router;
@@ -430,4 +431,4 @@ private:
     bool dirty = false;
 };
 
-using Arranger = BasicArranger<NoteRouter>;
+using Arranger = BasicArranger<ScoreRouter>;

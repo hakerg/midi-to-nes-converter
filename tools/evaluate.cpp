@@ -40,7 +40,7 @@ template <class Router> static Result run(const Song& song, const RouterParams& 
     int noiseId = 0, sampleId = 0;
     for (long tick = 0; tick * static_cast<double>(Arranger::DT) < end; tick++) {
         const double now = tick * static_cast<double>(Arranger::DT);
-        const double horizon = now + Arranger::LOOKAHEAD_TICKS * static_cast<double>(Arranger::DT);
+        const double horizon = now + BasicArranger<Router>::LOOKAHEAD_TICKS * static_cast<double>(Arranger::DT);
         for (; announced < events.size() && events[announced].seconds <= horizon; announced++) {
             const MidiFileEvent& e = events[announced];
             e.status == 0xF0 ? arranger->announce(e.sysex) : arranger->announce(e.status, e.d1, e.d2, std::ceil(e.seconds / Arranger::DT) * Arranger::DT);
@@ -147,7 +147,7 @@ int wmain(int argc, wchar_t** argv) try {
         parallel(songs.size(), [&](size_t i) {
             r[i] = router == L"oldest"      ? run<baseline::StealOldest>(songs[i], p, seconds, false)
                    : router == L"converter" ? run<baseline::ConverterRules>(songs[i], p, seconds, false)
-                                            : run<NoteRouter>(songs[i], p, seconds, !dump.empty());
+                                            : run<ScoreRouter>(songs[i], p, seconds, !dump.empty());
         });
         return r;
     };
