@@ -80,6 +80,7 @@ public:
         const MidiChannel& c = ahead.channels[static_cast<size_t>(ch)];
         d1 &= 0x7F;
         d2 &= 0x7F;
+        if constexpr (requires { router.hear(status, d1, d2, start); }) router.hear(status, d1, d2, start);
         switch (status & 0xF0) {
         case 0x80: announceOff(ch, d1, start); break;
         case 0x90:
@@ -117,6 +118,7 @@ public:
         }
     }
     void announce(std::span<const uint8_t> sysex) {
+        if constexpr (requires { router.hear(sysex, time); }) router.hear(sysex, time + LOOKAHEAD_TICKS * DT);
         if (ahead.sysEx(sysex) == MidiState::SysEx::SystemReset)
             announced.clear();
     }
@@ -145,8 +147,9 @@ public:
         std::set<int> leads;
         std::shared_ptr<const Arrangement> arrangement;
         Song() = default;
-        explicit Song(const MidiFile& file)
-            : leads(leadparts::find(file)) {
+        explicit Song(const MidiFile& file) {
+            if (defaultArrange.plan < 0.0f) return; // jak bez sciezki
+            leads = leadparts::find(file);
             // Kazdy port gra osobna instancja wtyczki, ktora slyszy tylko swoje nuty: wspolny uklad by do nich nie pasowal.
             if (defaultArrange.plan >= 0.5f && file.ports.size() < 2) arrangement = std::make_shared<const Arrangement>(file);
         }
@@ -218,6 +221,7 @@ private:
 
     // Partia prowadzaca gra najwezszym pulse, przez co odcina sie od tla. Pozostale maja wypelnienie swojego instrumentu.
     int dutyOf(const Note& n) const {
+        if (n.duty >= 0) return n.duty;
         return n.program->wave == Wave::Pulse && leads.contains(leadparts::partOf(n.channel, *n.program)) ? 1 : n.program->duty;
     }
 

@@ -4,7 +4,7 @@
 #include <memory>
 
 // ============================================================================
-// Gra wedlug aranzacji calego utworu, jesli jest znana; bez niej o kanalach decyduje ScoreRouter.
+// Gra wedlug aranzacji calego utworu, jesli jest znana; bez niej uklada ja na biezaco z tego, co juz uslyszal.
 // ----------------------------------------------------------------------------
 // Wtyczka nie wie, w ktorym miejscu utworu jest: odtwarzacz przewija i zapetla. Miejsce rozpoznaja same nuty: przesuniecie
 // miedzy czasem silnika a czasem utworu jest dobre, gdy zapowiedziane nuty sa w pliku dokladnie tam, gdzie powinny.
@@ -18,6 +18,7 @@ public:
 
     void reset() {
         live.reset();
+        heard = Arrangement();
         places.clear();
         planned = 0;
         guessed = 0;
@@ -42,18 +43,50 @@ public:
             return;
         }
         if (fresh) guessed++;
+        if (defaultArrange.live >= 0.5f) {
+            if (fresh) improvise(notes, now);
+            return;
+        }
         live.params = params;
         live.score = score;
         live.route(notes, preview, analyzer, now);
     }
 
-    int planned = 0, guessed = 0; // ile nut z planu, ile bez
+    // Kazde zdarzenie zaraz po zapowiedzi: z tego powstaje plan, gdy utwor nie jest znany.
+    void hear(uint8_t status, uint8_t d1, uint8_t d2, double time) {
+        heard.trim();
+        heard.hear(status, d1, d2, time);
+    }
+    void hear(std::span<const uint8_t> sysex, double time) { heard.hear(0xF0, 0, 0, time, sysex); }
+
+    int planned = 0, guessed = 0, repeated = 0; // ile nut z planu, ile bez
 
 private:
     struct Place { double from, offset; }; // od tej chwili silnika czas utworu = czas silnika + offset
     static constexpr size_t ENOUGH = 3;
     ScoreRouter live;
+    Arrangement heard;
     std::vector<Place> places;
+
+    void improvise(std::vector<Note>& notes, double now) {
+        const size_t guess = heard.foresee(now + ScoreRouter::LOOKAHEAD_TICKS / 240.0);
+        heard.replan(now - 0.003);
+        heard.unsee(guess);
+        repeated += guess > 0;
+        for (Note& n : notes) {
+            if (n.decided) continue;
+            n.decided = true;
+            const int i = heard.start(n.channel, n.key, n.start);
+            if (i < 0) continue;
+            const Arrangement::SongNote& s = heard.notes[static_cast<size_t>(i)];
+            if (heard.leads(s.part) && n.program->wave == Wave::Pulse) n.duty = 1;
+            if (s.voice < 0) continue;
+            for (Note& o : notes)
+                if (&o != &n && o.voice == s.voice && !(o.decided && std::abs(o.start - n.start) < 0.022 && (o.arpeggio || s.arpOf >= 0))) o.voice = -1;
+            n.voice = s.voice;
+            n.arpeggio = s.arpOf >= 0;
+        }
+    }
 
     int lookUp(const Note& n) const {
         for (size_t k = places.size(); k-- > 0;)

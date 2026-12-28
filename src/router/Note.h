@@ -20,6 +20,7 @@ struct Note {
     bool sounding = true;  // klawisz albo pedal
     bool decided = false;  // router juz raz o niej rozstrzygnal
     int voice = -1;
+    int duty = -1;         // wypelnienie inne niz instrumentu; -1 = instrumentu
     bool arpeggio = false; // dzieli kanal z inna nuta tego akordu
     bool ending = false;   // skonczy sie, zanim wybrzmi caly nadchodzacy akord
 
