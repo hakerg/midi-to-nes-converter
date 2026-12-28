@@ -22,7 +22,7 @@ The plugin has a window (in foobar2000: the *Configure* button next to the playe
 | Analyse whole song | on | arrange the whole song before playing ("Knowing the whole song"); needs the patched foo_midi |
 | No delay when analysed | on | an analysed song plays without the delay |
 | Delay | 500 ms | how far ahead notes are known when a song is not analysed, 0-1000 ms |
-| Detune | 10 cents | how far apart equal tones on different channels are, 0-30 cents |
+| Detune | 10 cents | how far apart equal tones on different channels are, 0-30 cents, at most 5 Hz |
 
 What the delay is worth, in AI score on 90 ShinkoNetCavy songs, compared with an analysed song:
 
@@ -83,7 +83,7 @@ Leading pulse parts play at 12.5%, which sets them apart (`LeadParts.h`); every 
 
 The plugin is not told where in the song it is, so `SongRouter` recognises the place from the notes themselves. In 40 songs it found all notes when played from the start and 99.6-99.8% after a jump or in a loop; the others are routed as they come. Arranging takes about 3 ms, and at most 1 s for the largest file of 9013. Above 100,000 notes the song is not arranged.
 
-**Detune.** When several channels play the same tone, also in different octaves, each one after the first is detuned by 10 cents, as in GXSCC, until its note ends. Only notes from the file are affected. This is the largest gain of all: +0.025 in AI score on 200 songs, and better in over 80% of them; unison alone gives about half of it.
+**Detune.** When several channels play the same tone, also in different octaves, each one after the first is detuned by 10 cents, as in GXSCC, but at most 5 Hz, until its note ends. High up, 10 cents would beat at 7-28 Hz, because the chip can only change pitch there in large steps; with the limit, notes above about E6 are not detuned at all. The limit costs nothing in AI score (+0.001 and 0.000 +-0.001), while 3 Hz costs 0.003-0.005, 2 Hz 0.006 and 1 Hz 0.012. For the amount itself, 10 cents is the best: 5 cents scores 0.010 lower and 15 cents 0.006 lower. Only notes from the file are affected. This is the largest gain of all: +0.025 in AI score on 200 songs, and better in over 80% of them; unison alone gives about half of it.
 
 **Without the path** (stock foo_midi, another host, live playing, a file that cannot be read) the plugin makes the same kind of plan at every chord, from the last 5 s and the 500 ms preview. Parts keep their roles from everything heard so far, a phrase that is playing goes first, and one that has been silent does not enter for a moment. If the last 64 notes already sounded once, the plugin also knows what comes next, up to 8 s ahead. This scores the same as the plan made from the file (difference 0.000 and -0.001 on two sets of 100 songs), but has more faults. It takes about 0.1% of the time of an ordinary song. Another host can pass the file by setting `FOO_MIDI_FILE` in its process before loading the plugin. Files that use several MIDI ports are always planned this way, because each port is played by a separate instance that hears only its own notes.
 

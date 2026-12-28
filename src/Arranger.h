@@ -409,16 +409,18 @@ private:
     }
 
     // Ten sam dzwiek na kilku kanalach, takze w roznych oktawach: kazdy nastepny jest lekko odstrojony, wiec sie nie zlewaja
-    // ani nie znosza. Odstrojenie nie zmienia sie do konca nuty.
+    // ani nie znosza. Odstrojenie nie zmienia sie do konca nuty. Wysoko te same centy dudnia coraz szybciej, stad granica w Hz.
     float freeDetune(size_t voice, const std::array<bool, MELODIC_VOICES>& used, const std::array<bool, MELODIC_VOICES>& waiting) const {
+        const float hz = 440.0f * std::exp2f((voices[voice].pitch - 69.0f) / 12.0f);
+        const float unit = std::min(detune.value_or(defaultArrange.detune), 1200.0f * std::log2f(1.0f + defaultArrange.detuneHz / hz));
         for (const float step : {0.0f, 1.0f, -1.0f, 2.0f, -2.0f}) {
-            const float cents = step * detune.value_or(defaultArrange.detune);
+            const float cents = step * unit;
             bool taken = false;
             for (size_t o = 0; o < used.size(); o++) {
                 if (o == voice || !used[o] || waiting[o]) continue;
                 const float apart = std::abs(voices[o].pitch - voices[voice].pitch);
                 const bool same = apart < 0.3f || (defaultArrange.detuneOctave >= 0.5f && std::abs(std::remainder(apart, 12.0f)) < 0.3f);
-                taken |= same && voices[o].detune == cents;
+                taken |= same && std::abs(voices[o].detune - cents) < 0.3f * std::max(0.5f, unit); // w innej oktawie granica daje inne centy
             }
             if (!taken) return cents;
         }
