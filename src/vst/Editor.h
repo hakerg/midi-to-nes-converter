@@ -69,7 +69,7 @@ private:
         {Settings::Analyse, L"Analyse whole song", L"Read the MIDI file before playing and arrange all of it at once.\nNeeds foo_midi with the song path patch."},
         {Settings::Instant, L"No delay when analysed", L"An analysed song needs no look-ahead, so it can play without the delay."},
         {Settings::Delay, L"Delay", L"How far ahead notes are known when a song is not analysed.\nBelow 500 ms more melodies are cut; above it nothing improves."},
-        {Settings::Detune, L"Detune", L"Shifts equal tones on different channels slightly apart, as GXSCC does,\nby at most 1 Hz per step. 0 turns it off."},
+        {Settings::Detune, L"Detune", L"Shifts equal tones on different channels slightly apart, as GXSCC does,\nby about 1 Hz at most. 0 turns it off."},
     }};
     static constexpr std::array<const wchar_t*, status::CHANNELS> CHANNEL_NAMES = {L"Pulse 1", L"Pulse 2", L"VRC 1", L"VRC 2", L"Saw", L"Triangle", L"Noise", L"DPCM"};
 

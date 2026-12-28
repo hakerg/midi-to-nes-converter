@@ -22,6 +22,7 @@ struct Voice {
     int duty = 3;         // skala VRC6
     int muteTicks = 0;    // krotka przerwa rozdzielajaca powtorzone dzwieki
     float detune = 0.0f;  // centy
+    int detuneSteps = 0;  // ale co najmniej tyle krokow rejestru, ze znakiem
 };
 
 struct DrumHit {
@@ -388,6 +389,7 @@ private:
                 v.noteId = n.id;
                 v.channel = n.channel;
                 v.detune = 0.0f;
+                v.detuneSteps = 0;
                 fresh[static_cast<size_t>(n.voice)] = !n.arpeggio;
             }
             v.duty = dutyOf(n);
@@ -403,18 +405,20 @@ private:
         }
         for (const size_t i : {size_t{TRIANGLE}, size_t{PULSE1}, size_t{PULSE2}, size_t{VRC_PULSE1}, size_t{VRC_PULSE2}, size_t{SAW}})
             if (fresh[i]) {
-                voices[i].detune = freeDetune(i, used, fresh);
+                setDetune(i, used, fresh);
                 fresh[i] = false;
             }
     }
 
     // Ten sam dzwiek na kilku kanalach, takze w roznych oktawach: kazdy nastepny jest lekko odstrojony, wiec sie nie zlewaja
     // ani nie znosza. Odstrojenie nie zmienia sie do konca nuty. Wysoko te same centy dudnia coraz szybciej, stad granica w Hz.
-    float freeDetune(size_t voice, const std::array<bool, MELODIC_VOICES>& used, const std::array<bool, MELODIC_VOICES>& waiting) const {
+    // Rejestr ma tam jednak kroki wieksze niz ta granica, wiec liczy sie tez co najmniej jeden krok (Synth).
+    void setDetune(size_t voice, const std::array<bool, MELODIC_VOICES>& used, const std::array<bool, MELODIC_VOICES>& waiting) {
         const float hz = 440.0f * std::exp2f((voices[voice].pitch - 69.0f) / 12.0f);
         const float unit = std::min(detune.value_or(defaultArrange.detune), 1200.0f * std::log2f(1.0f + defaultArrange.detuneHz / hz));
-        for (const float step : {0.0f, 1.0f, -1.0f, 2.0f, -2.0f}) {
-            const float cents = step * unit;
+        if (unit <= 0.0f) return;
+        for (const int step : {0, 1, -1, 2, -2}) {
+            const float cents = static_cast<float>(step) * unit;
             bool taken = false;
             for (size_t o = 0; o < used.size(); o++) {
                 if (o == voice || !used[o] || waiting[o]) continue;
@@ -422,9 +426,11 @@ private:
                 const bool same = apart < 0.3f || (defaultArrange.detuneOctave >= 0.5f && std::abs(std::remainder(apart, 12.0f)) < 0.3f);
                 taken |= same && std::abs(voices[o].detune - cents) < 0.3f * std::max(0.5f, unit); // w innej oktawie granica daje inne centy
             }
-            if (!taken) return cents;
+            if (taken) continue;
+            voices[voice].detune = cents;
+            voices[voice].detuneSteps = step;
+            return;
         }
-        return 0.0f;
     }
 
     // Nuty arpeggia dziela kanal: kazda gra przez jedna klatke NES (1/60 s).

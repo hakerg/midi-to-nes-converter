@@ -110,7 +110,12 @@ private:
             if (v.noteId == 0)
                 continue;
             const double clock = i == SAW ? SAW_CLOCK : i == TRIANGLE ? TRIANGLE_CLOCK : PULSE_CLOCK;
-            periods[i] = periodFor(clock, v.pitch + v.detune / 100.0f, i == PULSE1 || i == PULSE2 || i == TRIANGLE ? 0x7FF : 0xFFF);
+            const int longest = i == PULSE1 || i == PULSE2 || i == TRIANGLE ? 0x7FF : 0xFFF;
+            periods[i] = periodFor(clock, v.pitch + v.detune / 100.0f, longest);
+            if (v.detuneSteps) { // wyzszy dzwiek to krotszy okres
+                const int apart = periodFor(clock, v.pitch, longest) - v.detuneSteps;
+                periods[i] = std::clamp(v.detuneSteps > 0 ? std::min(periods[i], apart) : std::max(periods[i], apart), 0, longest);
+            }
         }
         // Dwa pulse o identycznym okresie maja stala, przypadkowa roznice faz i moga sie znosic.
         for (size_t i = PULSE2; i <= VRC_PULSE2; i++)
