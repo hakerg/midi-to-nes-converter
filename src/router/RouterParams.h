@@ -20,7 +20,7 @@ struct RouterParams {
     float top = 3.56f;        // kara za brak najwyzszej z glosnych nut calego utworu
     float unisonBass = 4.0f;  // przewaga partii trojkatnej, gdy inna gra z nia unisono
     float overload = 8.0f;    // kara za partie, ktora trojkat zagralby glosniej, niz ma brzmiec
-    float drumSteal = 1.5f;   // ile nowe uderzenie musi byc warte wzgledem reszty starego
+    float drumSteal = 1.5f;   // DPCM: ile nowe uderzenie musi byc warte wzgledem reszty starego
 
     struct Entry {
         std::string_view name;

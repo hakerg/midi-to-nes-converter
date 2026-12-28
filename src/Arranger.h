@@ -488,7 +488,9 @@ private:
         if (slot.sound) {
             const float left = 1.0f - static_cast<float>(time - slot.start) / slot.sound->seconds();
             const bool sameHit = slot.channel == ch && slot.key == key && time - slot.start > 0.02;
-            if (!sameHit && value < slot.value * std::max(0.0f, left) * router.params.drumSteal)
+            // Slychac poczatki uderzen, nie ich ogony: rownie wazny dzwiek zawsze przerywa trwajacy, chyba ze graja razem.
+            const bool equal = time - slot.start > CHORD && sound.weight >= slot.sound->weight;
+            if (!sameHit && !equal && value < slot.value * std::max(0.0f, left) * (sound.usesSample() ? router.params.drumSteal : 1.0f))
                 return false;
         }
         if (!sound.usesSample())
