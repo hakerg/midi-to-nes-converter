@@ -226,6 +226,14 @@ public:
         return -1;
     }
 
+    // Nuty graja na przemian na jednym kanale: druga wchodzi do trwajacego arpeggia pierwszej.
+    bool shareChannel(int before, int now) const {
+        if (before < 0 || now < 0) return false;
+        const SongNote &a = notes[static_cast<size_t>(before)], &b = notes[static_cast<size_t>(now)];
+        return (a.arpOf >= 0 || b.arpOf >= 0) && (a.arpOf >= 0 ? a.arpOf : before) == (b.arpOf >= 0 ? b.arpOf : now) &&
+               (std::abs(a.start - b.start) < 0.022 || a.need > b.start + CHORD);
+    }
+
     // Partia prowadzi, sadzac po tym, co dotad bylo slychac.
     bool leads(int part) const {
         const auto i = parts.find(part);
@@ -999,7 +1007,8 @@ private:
         close(list.size());
     }
 
-    // Nuty akordu, dla ktorych zabraklo kanalu, graja na przemian z jego gornym glosem.
+    // Nuty akordu, dla ktorych zabraklo kanalu, graja na przemian z jego gornym glosem. Gdy gorna nuta trwa dluzej, a pod nia
+    // zmienia sie akord, arpeggio gra dalej z nowymi nutami.
     void arpeggiate() {
         for (const Phrase& f : phrases) {
             if (f.layer != 0 || f.topShare > p.arpTop) continue;
@@ -1019,6 +1028,16 @@ private:
                 if (others.empty() || voices < static_cast<int>(p.arp)) continue;
                 others.resize(std::min(others.size(), static_cast<size_t>(p.arpSize) - 1));
                 for (const int k : others) notes[static_cast<size_t>(k)].arpOf = i;
+                if (live) continue; // na biezaco nastepne akordy nie sa jeszcze znane
+                for (size_t k = static_cast<size_t>(i) + 1; k < notes.size() && notes[k].start < n.need; k++) {
+                    SongNote& m = notes[k];
+                    if (m.part != n.part || m.start <= n.start + CHORD || m.pool >= 0 || m.arpOf >= 0 || std::abs(m.pitch - n.pitch) > 24.5f ||
+                        m.need - m.start < p.arpTime || m.need > n.need + CHORD) continue;
+                    const auto playing = std::ranges::count_if(others, [&](int o) { return notes[static_cast<size_t>(o)].need > m.start + CHORD; });
+                    if (playing + 1 >= static_cast<int>(p.arpSize)) continue;
+                    m.arpOf = i;
+                    others.push_back(static_cast<int>(k));
+                }
             }
         }
     }

@@ -16,11 +16,16 @@ struct DrumSound {
     int noisePeriod = 0;             // indeks okresu szumu, 0 = najwyzszy
     bool shortMode = false;
     bool pitchDrop = false; // opadajacy atak jak w mocnych werblach i crashach
-    int decayFrames = 16;   // liniowe wybrzmienie w klatkach 60 Hz
+    int decayFrames = 16;   // liniowe wybrzmienie w klatkach 60 Hz; ujemne = tyle narasta i urywa sie
     int peakVolume = 15;
     float weight = 0.5f; // istotnosc rytmiczna 0..1
 
     bool usesSample() const { return !sample.empty(); }
+    bool swells() const { return decayFrames < 0; }
+    float envelope(int frame) const { // 0..1, kanal szumu
+        const float progress = static_cast<float>(frame) / static_cast<float>(std::abs(decayFrames));
+        return std::max(0.0f, swells() ? std::min(1.0f, progress) : 1.0f - progress);
+    }
     float seconds() const {
         static constexpr int periods[16] = {428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54};
         return usesSample() ? static_cast<float>(sample.size() * 8) * static_cast<float>(periods[rate]) / 1789773.0f
@@ -177,7 +182,8 @@ inline std::optional<DrumSound> fromProgram(int program, int key) {
     case 116: return single(TAIKO, key, 0.51f);
     case 117: return single(TOM, key, 0.42f);
     case 118: return single(SYNTH_DRUM, key, 0.42f);
-    case 119: return DrumSound{.sample = {}, .noisePeriod = 5, .decayFrames = -20, .peakVolume = 10, .weight = 0.5f}; // narasta
+    case 119: // Reverse Cymbal: w Sound Canvas VA kazdy klawisz narasta 1,35 s, a wyzszy jest jasniejszy
+        return DrumSound{.sample = {}, .noisePeriod = std::clamp(static_cast<int>(std::lround(9.0f - static_cast<float>(key - 36) / 10.0f)), 3, 12), .decayFrames = -81, .weight = 0.5f};
     case 127: return noise(1, 16, 0.6f);
     default: return {};
     }

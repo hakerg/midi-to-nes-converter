@@ -133,18 +133,17 @@ private:
     }
 
     void writeNoise() {
-        const DrumHit& hit = arranger.noiseHit;
-        if (!hit.sound) {
+        const DrumHit* hit = arranger.noise();
+        if (!hit) {
             chip.setNoise(0, 0, false);
             return;
         }
-        const DrumSound& s = *hit.sound;
-        const int frame = static_cast<int>((arranger.now() - hit.start) * 60.0);
-        const float progress = static_cast<float>(frame) / static_cast<float>(std::abs(s.decayFrames));
-        const float envelope = s.decayFrames > 0 ? 1.0f - progress : progress;
+        const DrumSound& s = *hit->sound;
+        const int frame = hit->frame(arranger.now());
         const int drop = s.pitchDrop ? (frame < 2 ? 2 : frame < 4 ? 1 : 0) : 0;
-        chip.setNoise(volumeOf(std::max(0.0f, envelope) * hit.amplitude * static_cast<float>(s.peakVolume) / 15.0f),
-                      std::min(15, s.noisePeriod + drop), s.shortMode);
+        const int volume = s.swells() ? static_cast<int>(std::lround(s.envelope(frame) * static_cast<float>(volumeOf(hit->amplitude * static_cast<float>(s.peakVolume) / 15.0f)))) // od ciszy
+                                      : volumeOf(hit->level(arranger.now()));
+        chip.setNoise(volume, std::min(15, s.noisePeriod + drop), s.shortMode);
     }
 
     void writeSample() {

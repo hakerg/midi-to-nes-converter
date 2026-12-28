@@ -52,6 +52,44 @@ static bool loudOctaveSurvives() {
     return std::ranges::all_of(plan.notes, [](const auto& n) { return n.channel != 0 || n.velocity != 101 || n.pool >= 0; });
 }
 
+// Akord zaczyna sie jako arpeggio, a pod trzymana gorna nuta zmieniaja sie dolne: musza grac dalej.
+static bool arpeggioFollowsChords() {
+    std::vector<TestNote> notes{{0, 81, 90, 0, 7000}};
+    for (int bar = 0; bar < 4; bar++)
+        for (const int key : {76, 69}) notes.push_back({0, key - bar, 90, bar * 1750, 1740});
+    for (int beat = 0; beat < 14; beat++)
+        for (int ch = 1; ch < 6; ch++) notes.push_back({ch, 40 + 5 * ch + beat % 3, 120, beat * 480, 470});
+    const Arrangement plan = arrange(notes, std::array<uint8_t, 6>{48, 80, 80, 80, 80, 38});
+    int together = 0, later = 0;
+    for (const auto& n : plan.notes)
+        if (n.arpOf >= 0) (n.start < 0.1 ? together : later)++;
+    return together == 2 && later == 6;
+}
+
+// Reverse Cymbal narasta do puszczenia klawisza, najwyzej 1,35 s, a werbel w tym czasie zawsze slychac.
+static bool cymbalSwells() {
+    Arranger a;
+    const auto run = [&a](double seconds) { for (const double end = a.now() + seconds; a.now() < end;) a.tick(); };
+    const auto swelling = [&a] { return a.noise() && a.noise()->sound->swells(); };
+    a.midiMessage(0xC0, 119, 0);
+    a.midiMessage(0x90, 60, 100);
+    run(0.3);
+    const float early = swelling() ? a.noise()->level(a.now()) : 1.0f;
+    run(0.7);
+    bool ok = swelling() && a.noise()->level(a.now()) > 2.0f * early;
+    a.midiMessage(0x99, 40, 100);
+    a.tick();
+    ok &= !swelling();
+    a.midiMessage(0x80, 60, 0);
+    run(1.0);
+    ok &= a.idle();
+    a.midiMessage(0x90, 60, 100);
+    run(1.3);
+    ok &= swelling();
+    run(0.1);
+    return ok && a.idle();
+}
+
 // Dwa razy ten sam fragment, za drugim razem z dodatkowa partia: tlo ma grac tak samo, a melodia zawsze.
 // Zwraca liczbe nut zagranych za drugim razem inaczej, a przy braku melodii -1.
 static int repeatedDifferently(float same) {
@@ -82,6 +120,14 @@ int main() {
     int failures = 0;
     if (!loudOctaveSurvives()) {
         std::printf("cicha oktawa wyparla glosna melodie\n");
+        failures++;
+    }
+    if (!arpeggioFollowsChords()) {
+        std::printf("arpeggio urywa sie pod trzymana nuta\n");
+        failures++;
+    }
+    if (!cymbalSwells()) {
+        std::printf("reverse cymbal nie narasta do konca nuty\n");
         failures++;
     }
     if (const int together = repeatedDifferently(1.0f), apart = repeatedDifferently(0.0f); together != 0 || apart <= 0) { // bez wspolnej decyzji test ma cos wykryc

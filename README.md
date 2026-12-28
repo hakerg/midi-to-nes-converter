@@ -53,6 +53,8 @@ Notes due within 21 ms count as one chord, and the order in which they arrive do
 
 Noise and DPCM work separately: a hit at least as important as the one still sounding always replaces it, and a less important one only if it is worth more than what is left of the old decay (on DPCM 1.5 times more). Of hits within 21 ms the most valuable plays. A silent channel always plays. Kick and snare are worth the most; on DPCM, toms count for about half of a kick, and sticks, congas and timbales for a tenth to a fifth. The DPCM weights and the factor 1.5 were chosen on 101 songs whose DPCM hits really collide, and checked on 101 others: +0.005 +-0.002 and +0.004 +-0.002 in AI score. At first the factor applied to noise too, which the model liked slightly better (by 0.000 and 0.004), but it hid crashes and snares behind the tails of other hits: 5% of crashes and 11% of snares, now under 1%. A snare is noise, with a DPCM layer added when that channel is free (always tried in 808-type kits, otherwise only if a crash holds the noise channel), so a simultaneous kick does not remove it.
 
+The reverse cymbal (program 119) is a swell, not a hit. As on Sound Canvas VA, it rises in a straight line for 1.35 s at every key, stops dead, and ends early when the key is released; higher keys are brighter (noise period 9 at key 36, 3 at key 96). It never takes the noise channel from the drums: a hit is heard at once, and the swell returns when the hit's tail is quieter. Its loudness is fitted to Sound Canvas VA, which leaves only a few of the 16 volume steps, so the rise is coarse.
+
 The previous router (`NoteRouter`, 200 ms, with melody detection in `ChannelAnalyzer`) gave channels to parts from what had sounded so far in the song. It stays in the code for comparison:
 
 | | Previous router | This router |
@@ -76,7 +78,7 @@ A VST2 plugin only sees events as they are played. The patch in `foo_midi/` make
 5. **Copies.** A phrase that repeats what another part plays drops a little; a third copy goes to the end of the queue.
 6. **Network.** A small neural network adjusts the order a little (below).
 7. **Channels.** Each phrase in turn takes a waveform with room for all of it. Two parts that alternate can share a channel. If up to 10% of its notes do not fit, only those are dropped. If a line of its own fits nowhere, the phrases in its way move to another waveform they are allowed, whole and unshortened, when that makes room. Otherwise only stretches of at least 2 s are played, and, only without the path, the rest of the phrase looks for room on the next waveform. A line of its own that finds no pulse may use a free saw.
-8. **Arpeggio.** If a chord of three or more notes lasts at least 0.4 s and has no channels left, its remaining notes alternate with its top note at 60 Hz. This concerns about 2% of notes, melody chords included.
+8. **Arpeggio.** If a chord of three or more notes lasts at least 0.4 s and has no channels left, its remaining notes alternate with its top note at 60 Hz. If the top note is held while the notes below it change, the new ones join in, so the arpeggio does not stop halfway (only with the path). This concerns about 2% of notes, melody chords included.
 
 **Triangle.** Besides parts whose own instrument is the triangle, only a bass line of at least four notes may use it. Until this rule, inner notes of guitar chords filled the free triangle one at a time, which sounded like random notes. The AI score is the same either way (0.000 +-0.001 and +0.001 +-0.001 on two held-out sets).
 

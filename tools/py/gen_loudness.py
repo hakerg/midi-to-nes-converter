@@ -19,7 +19,7 @@ S = np.array([ref[str(p)] for p in range(128)]); N = np.array([nes.get(str(p), S
 gain = np.array(old.get('PROGRAM_GAIN', np.zeros((128, 8))))
 error, before = S + OFFSET - N, gain.copy()
 for p in range(128):
-    if str(p) in nes and (table[p][0] in ('Pulse', 'Saw') or p in (113, 127)): # te dwa gra kanal szumu; 119 narasta inaczej niz w SCVA
+    if str(p) in nes and (table[p][0] in ('Pulse', 'Saw') or p in (113, 119, 127)): # te trzy gra kanal szumu
         g = gain[p] + np.clip(error[p], -15, 15); mid = np.median(g[1:7]); g = np.clip(g, mid - 6, mid + 6) # poza zakresem instrumentu SCVA bywa cichy
         q = np.pad(g, 1, 'edge'); gain[p] = np.clip((q[:-2] + 2 * q[1:-1] + q[2:]) / 4, -20, 8)
 # Glosnosc samych fal: potrzebna, gdy instrument gra na innej niz swoja. Wzorce to brzmienia podtrzymywane.

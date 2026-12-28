@@ -36,7 +36,7 @@ public:
                 const Arrangement::SongNote& s = song->notes[static_cast<size_t>(i)];
                 if (s.voice < 0) continue;
                 for (Note& o : notes)
-                    if (&o != &n && o.voice == s.voice && !(o.decided && std::abs(o.start - n.start) < 0.022 && (o.arpeggio || s.arpOf >= 0))) o.voice = -1;
+                    if (&o != &n && o.voice == s.voice && !(o.decided && song->shareChannel(lookUp(o), i))) o.voice = -1;
                 n.voice = s.voice;
                 n.arpeggio = s.arpOf >= 0;
             }

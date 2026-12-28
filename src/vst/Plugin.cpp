@@ -142,7 +142,7 @@ private:
         if (!slot) return;
         reported += count;
         for (size_t i = 0; i < status::CHANNELS; i++) {
-            const bool plays = i < MELODIC_VOICES ? synth.arranger.voices[i].amplitude > 0.0f : (i == MELODIC_VOICES ? synth.arranger.noiseHit : synth.arranger.sampleHit).sound.has_value();
+            const bool plays = i < MELODIC_VOICES ? synth.arranger.voices[i].amplitude > 0.0f : i == MELODIC_VOICES ? synth.arranger.noise() != nullptr : synth.arranger.sampleHit.sound.has_value();
             busy[i] += plays ? count : 0;
             slot->busy[i] = static_cast<float>(static_cast<double>(busy[i]) / static_cast<double>(reported));
         }

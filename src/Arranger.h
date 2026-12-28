@@ -32,6 +32,9 @@ struct DrumHit {
     double start = 0.0;
     float amplitude = 0.0f;
     float value = 0.0f;
+
+    int frame(double now) const { return static_cast<int>((now - start) * 60.0); }
+    float level(double now) const { return sound->envelope(frame(now)) * amplitude * static_cast<float>(sound->peakVolume) / 15.0f; } // kanal szumu
 };
 
 // ============================================================================
@@ -71,6 +74,7 @@ public:
         voices = {};
         noiseHit = {};
         sampleHit = {};
+        swells.clear();
         for (int ch = 0; ch < 16; ch++)
             analyzer.setProgram(ch, 0);
         time = 0.0;
@@ -89,8 +93,9 @@ public:
         case 0x90:
             if (!d2)
                 announceOff(ch, d1, start);
-            else if (const auto sound = drumFor(c, d1))
-                upcomingDrums.push_back({sound->usesSample(), ch, d1, start, drumValue(*sound, midiGain(d2, c, ahead.masterVolume))});
+            else if (const auto sound = drumFor(c, d1)) {
+                if (!sound->swells()) upcomingDrums.push_back({sound->usesSample(), ch, d1, start, drumValue(*sound, midiGain(d2, c, ahead.masterVolume))});
+            }
             else if (const Program& program = PROGRAM_TABLE[c.program]; !c.drums && isMelodic(program)) {
                 Note n{.channel = ch, .key = d1, .velocity = d2, .program = &program, .start = start};
                 n.pitch = static_cast<float>(d1) + c.pitchOffset();
@@ -169,6 +174,7 @@ public:
         voices = {};
         noiseHit.sound.reset();
         sampleHit.sound.reset();
+        swells.clear();
         dirty = true;
     }
 
@@ -191,19 +197,30 @@ public:
         updateVoices();
         updateDrum(noiseHit);
         updateDrum(sampleHit);
+        std::erase_if(swells, [this](const DrumHit& s) { return time - s.start > s.sound->seconds(); });
         time += DT;
     }
 
-    bool idle() const { return notes.empty() && !noiseHit.sound && !sampleHit.sound; }
+    bool idle() const { return notes.empty() && !noiseHit.sound && !sampleHit.sound && swells.empty(); }
     double now() const { return time; }
     const std::vector<Note>& activeNotes() const { return notes; }
 
     std::array<Voice, MELODIC_VOICES> voices;
     DrumHit noiseHit, sampleHit;
 
+    // Co slychac na kanale szumu. Narastajacy dzwiek ustepuje uderzeniom i wraca, gdy ich ogon jest juz od niego cichszy.
+    const DrumHit* noise() const {
+        const DrumHit* best = noiseHit.sound ? &noiseHit : nullptr;
+        if (best && time - best->start < HIT_ONSET) return best;
+        for (const DrumHit& s : swells)
+            if (!best || s.level(time) > best->level(time)) best = &s;
+        return best;
+    }
+
 private:
     static constexpr int REROUTE_TICKS = 12; // 50 ms: zanikanie zmienia waznosc nut takze bez zdarzen
     static constexpr int ANALYSIS_TICKS = 8;
+    static constexpr double HIT_ONSET = 0.05; // s; poczatek uderzenia slychac zawsze
     static constexpr float MIN_NOTE = 0.03f; // krotsze nuty nie daja wrazenia wysokosci
     static constexpr float SILENT_DB = -28.0f;
     static constexpr float ACCENT = 1.0f;       // o ile glosniejszy jest sam poczatek nuty
@@ -269,6 +286,11 @@ private:
     void noteOn(int ch, int key, int velocity) {
         const MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
         if (const auto sound = drumFor(c, key)) {
+            if (sound->swells()) {
+                endSwells(ch, key);
+                swells.push_back({.sound = sound, .channel = ch, .key = key, .velocity = velocity, .start = time, .amplitude = noiseAmplitude(c, key, velocity)});
+                return;
+            }
             const bool played = hit(*sound, ch, key, velocity);
             if (c.drums && (!played || drums::alwaysHasBody(c.program)))
                 if (const auto body = drums::snareBody(c.program, key); body && !sampleContested(key))
@@ -295,7 +317,12 @@ private:
         dirty = true;
     }
 
+    void endSwells(int ch, int key = -1) {
+        std::erase_if(swells, [=](const DrumHit& s) { return s.channel == ch && (key < 0 || s.key == key); });
+    }
+
     void noteOff(int ch, int key) {
+        if (!midi.channels[static_cast<size_t>(ch)].sustain) endSwells(ch, key);
         for (Note& n : notes)
             if (n.channel == ch && n.key == key && n.keyDown)
                 release(n, false);
@@ -324,6 +351,7 @@ private:
             std::erase_if(notes, [ch](const Note& n) { return n.channel == ch; });
             if (noiseHit.channel == ch) noiseHit.sound.reset();
             if (sampleHit.channel == ch) sampleHit.sound.reset();
+            endSwells(ch);
             dirty = true;
             break;
         case 123:
@@ -331,6 +359,7 @@ private:
         case 125:
         case 126:
         case 127:
+            endSwells(ch);
             for (Note& n : notes)
                 if (n.channel == ch)
                     release(n, false);
@@ -467,6 +496,10 @@ private:
         return key < 27 || key > 87 ? 0.0f : DRUM_GAIN[static_cast<size_t>(drums::kitOf(c.program))][static_cast<size_t>(key - 27)];
     }
 
+    float noiseAmplitude(const MidiChannel& c, int key, int velocity) const {
+        return std::min(1.0f, midiGain(velocity, c, midi.masterVolume) * std::pow(10.0f, noiseGainDb(c, key) / 20.0f));
+    }
+
     static float drumValue(const DrumSound& sound, float amplitude) { return sound.weight * (0.4f + 0.6f * std::min(1.0f, amplitude)); }
 
     bool sampleContested(int key) const {
@@ -480,8 +513,7 @@ private:
     bool hit(const DrumSound& sound, int ch, int key, int velocity) {
         DrumHit& slot = sound.usesSample() ? sampleHit : noiseHit;
         const MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
-        float amplitude = midiGain(velocity, c, midi.masterVolume);
-        const float value = drumValue(sound, amplitude);
+        const float amplitude = midiGain(velocity, c, midi.masterVolume), value = drumValue(sound, amplitude);
         for (const UpcomingDrum& next : upcomingDrums) // zaraz przerwie je mocniejsze uderzenie
             if (next.start <= time + CHORD && next.sample == sound.usesSample() && next.key != key && next.value > value)
                 return false;
@@ -493,9 +525,8 @@ private:
             if (!sameHit && !equal && value < slot.value * std::max(0.0f, left) * (sound.usesSample() ? router.params.drumSteal : 1.0f))
                 return false;
         }
-        if (!sound.usesSample())
-            amplitude *= std::pow(10.0f, noiseGainDb(c, key) / 20.0f);
-        slot = {.sound = sound, .hitId = slot.hitId + 1, .channel = ch, .key = key, .velocity = velocity, .start = time, .amplitude = std::min(1.0f, amplitude), .value = value};
+        slot = {.sound = sound, .hitId = slot.hitId + 1, .channel = ch, .key = key, .velocity = velocity, .start = time,
+                .amplitude = sound.usesSample() ? std::min(1.0f, amplitude) : noiseAmplitude(c, key, velocity), .value = value};
         return true;
     }
 
@@ -510,6 +541,7 @@ private:
     std::vector<Note> announced; // klawisze wcisniete wedlug zapowiedzi: na nich uczy sie analyzer
     Preview preview;
     std::vector<UpcomingDrum> upcomingDrums;
+    std::vector<DrumHit> swells; // narastajace dzwieki, do puszczenia klawisza
     double time = 0.0;
     int lastId = 0;
     int sinceRoute = 0;
