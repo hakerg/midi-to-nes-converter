@@ -33,6 +33,7 @@ template <class SynthType> static int run(int argc, wchar_t** argv) {
         synth->arranger.router.params = loadParams(argv[6]);
         if constexpr (requires { synth->arranger.router.score; }) synth->arranger.router.score = defaultScore;
     }
+    synth->arranger.leads = leadparts::find(file);
     synth->init(rate);
     size_t next = 0;
     const auto begin = std::chrono::steady_clock::now();

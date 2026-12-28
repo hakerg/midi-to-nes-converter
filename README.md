@@ -42,7 +42,11 @@ The previous router (`NoteRouter`, 200 ms, with melody detection in `ChannelAnal
 
 ## Knowing the whole song
 
-A VST2 plugin only sees events as they are played. The patch in `foo_midi/` makes foo_midi pass the path of the song to its plugin host in the environment variable `FOO_MIDI_FILE`, and the plugin loads that file at start. The router does not use it yet. Without the variable (stock foo_midi, archives, formats other than Standard MIDI) the plugin plays as before.
+A VST2 plugin only sees events as they are played. The patch in `foo_midi/` makes foo_midi pass the path of the song to its plugin host in the environment variable `FOO_MIDI_FILE`, and the plugin reads that file at start (`LeadParts.h`). Nothing is stored on disk.
+
+From the whole song it finds the leading parts: those that are the highest of the loud voices for more than half of their playing time and are not just brief episodes. A part is a MIDI channel and its instrument, because channels change instruments. Leading pulse parts play at 12.5%, which sets them apart; every other part keeps the pulse width of its instrument. In 180 songs not used for finding the rule, the AI score rose by 0.003 on average, and by 0.012 in the songs the rule changes. Giving leading parts more priority for channels, favouring strong beats and trial runs of the song did not help, so the routing itself does not use the file.
+
+Without the variable (stock foo_midi, archives, formats other than Standard MIDI) every part keeps the width of its instrument.
 
 To rebuild the patched component (needs Visual Studio 2026 with ATL):
 

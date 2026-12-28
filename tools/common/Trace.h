@@ -38,6 +38,7 @@ private:
     template <class Router> void play(const MidiFile& file, const RouterParams& params, double limit) {
         auto arranger = std::make_unique<BasicArranger<Router>>();
         arranger->router.params = params;
+        arranger->leads = leadparts::find(file);
         constexpr double DT = Arranger::DT;
         std::map<int, PlayedNote> seen;
         std::array<int, MELODIC_VOICES> current{}, timbre{};

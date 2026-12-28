@@ -1,4 +1,5 @@
 #pragma once
+#include "midi/LeadParts.h"
 #include "midi/MidiState.h"
 #include "music/DrumMap.h"
 #include "music/Loudness.h"
@@ -9,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <optional>
+#include <set>
 #include <vector>
 
 // Co ma w danej chwili zagrac kanal NES.
@@ -49,6 +51,7 @@ public:
     Router router;
     ChannelAnalyzer analyzer;
     MidiState midi;
+    std::set<int> leads; // partie prowadzace (LeadParts.h), jesli caly utwor jest znany z gory
 
     BasicArranger() { reset(); }
 
@@ -193,6 +196,11 @@ private:
         return c.drums ? drums::fromKit(c.program, key) : drums::fromProgram(c.program, key);
     }
     static bool isMelodic(const Program& p) { return p.wave == Wave::Pulse || p.wave == Wave::Triangle || p.wave == Wave::Saw; }
+
+    // Partia prowadzaca gra najwezszym pulse, przez co odcina sie od tla. Pozostale maja wypelnienie swojego instrumentu.
+    int dutyOf(const Note& n) const {
+        return n.program->wave == Wave::Pulse && leads.contains(leadparts::partOf(n.channel, *n.program)) ? 1 : n.program->duty;
+    }
 
     void markKeyUp(int ch, int key, double start) {
         for (auto* list : {&upcoming, &notes})
@@ -355,7 +363,7 @@ private:
                 v.noteId = n.id;
                 v.channel = n.channel;
             }
-            v.duty = n.program->duty;
+            v.duty = dutyOf(n);
             v.pitch = n.pitch;
             v.amplitude = v.muteTicks > 0 ? 0.0f : amplitude;
             v.muteTicks = std::max(0, v.muteTicks - 1);
@@ -379,7 +387,7 @@ private:
         const double held = n.releaseTime >= 0.0 ? std::min(time, n.releaseTime) : time; // puszczony klawisz przerywa narastanie
         const float accent = 1.0f + ACCENT * std::max(0.0f, 1.0f - n.age(time) / ACCENT_TIME);
         const float amplitude = midiGain(n.velocity, c, midi.masterVolume) * n.program->attack(n.age(held) + DT) * accent *
-                                std::pow(10.0f, (envelope + loudness::gainDb(*n.program, wave, n.pitch)) / 20.0f);
+                                std::pow(10.0f, (envelope + loudness::gainDb(*n.program, wave, n.pitch, dutyOf(n))) / 20.0f);
         return std::min(amplitude, wave == Wave::Saw ? 1.4f : 1.0f); // pila ma zapas: 42 stopnie zamiast 30
     }
 

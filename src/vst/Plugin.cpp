@@ -1,25 +1,24 @@
 #include "../Synth.h"
-#include "../midi/MidiFile.h"
 #include "Vst2.h"
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <vector>
 
-// Przerobione foo_midi podaje w zmiennej srodowiskowej hosta sciezke granego pliku. Jeden proces hosta gra
-// jeden utwor, wiec wystarczy wczytac go raz. Bez sciezki albo przy innym formacie wtyczka gra jak dotad.
-static const MidiFile* announcedSong() {
-    static const std::unique_ptr<const MidiFile> song = []() -> std::unique_ptr<const MidiFile> {
+// Przerobione foo_midi podaje w zmiennej srodowiskowej hosta sciezke granego pliku. Jeden proces hosta gra jeden utwor,
+// wiec wystarczy przejrzec go raz. Bez sciezki albo przy innym formacie kazda partia ma wypelnienie swojego instrumentu.
+static const std::set<int>& leadsOfSong() {
+    static const std::set<int> leads = []() -> std::set<int> {
         const wchar_t* path = _wgetenv(L"FOO_MIDI_FILE");
         if (!path || !*path)
-            return nullptr;
+            return {};
         try {
-            return std::make_unique<const MidiFile>(path);
+            return leadparts::find(MidiFile(path));
         } catch (...) {
-            return nullptr;
+            return {};
         }
     }();
-    return song.get();
+    return leads;
 }
 
 // Host foo_midi (vsthost64.exe) tworzy trzy instancje, po jednej na port MIDI, podaje bloki po 4096
@@ -50,6 +49,7 @@ public:
         effect.object = this;
         effect.uniqueId = 'N' << 24 | 'V' << 16 | 'r' << 8 | '6';
         effect.version = VERSION;
+        synth.arranger.leads = leadsOfSong();
         setSampleRate(44100.0);
     }
 
@@ -155,7 +155,6 @@ private:
             synth.sysEx(p.sysex);
     }
 
-    const MidiFile* song = announcedSong(); // caly utwor, jesli host go wskazal
     Synth synth;
     float volume = 0.5f;
     std::vector<Pending> pending;
