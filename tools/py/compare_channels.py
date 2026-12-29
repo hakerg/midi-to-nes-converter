@@ -33,7 +33,7 @@ if __name__ == '__main__':
         for ch, c in use.items():
             if sum(c.values()) >= 12: jobs.append(solo(ev, ch)); info.append((s, c.most_common(1)[0][0]))
     with ThreadPoolExecutor(1 + len(dlls)) as t, ProcessPoolExecutor(8) as pool:
-        runs = [t.submit(record, host, ref, 0, jobs)] + [t.submit(record, host, d, .2, jobs) for d in dlls]
+        runs = [t.submit(record, host, ref, 0, jobs)] + [t.submit(record, host, os.path.abspath(d), 0, jobs) for d in dlls]
         L = [np.array(list(pool.map(phon, r.result(), [97.4 if i == 0 else 95.6] * len(jobs)))) for i, r in enumerate(runs)]
     song, kind = np.array([i[0] for i in info]), np.array(['perkusja' if p == 128 else waves[p] for _, p in info])
     for name, l in zip(dlls, L[1:]):
