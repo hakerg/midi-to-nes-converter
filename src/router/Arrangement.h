@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <map>
 #include <numeric>
+#include <set>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -64,10 +65,12 @@ struct ArrangeParams {
     float detuneMin = 7.0f;   // ...i nie mniej niz tyle centow
     float detuneOctave = 1.0f; // 1 = takze w roznych oktawach
     // Arpeggio
-    float arp = 3.0f;        // od tylu glosow akordu, 0 = nigdy
+    float arp = 3.0f;        // akord ma co najmniej tyle glosow, 0 = nigdy
     float arpSize = 3.0f;    // najwiecej nut na kanale
-    float arpTime = 0.4f;    // s; krotszy akord nie zdazy zabrzmiec
-    float arpTop = 1.01f;     // partia, ktora tak czesto jest najwyzsza, to melodia, a nie tlo
+    float arpTime = 0.15f;   // s; krotszy akord nie zdazy zabrzmiec
+    float arpAlways = 0.9f;  // partia nadaje sie, gdy tyle jej czasu to co najmniej dwuglos...
+    float arpChords = 0.5f;  // ...tyle to akordy...
+    float arpShare = 0.2f;   // ...a w tylu z nich zabraklo kanalu
 
     struct Entry { std::string_view name; float ArrangeParams::*field; float min, max; };
     static const auto& entries() {
@@ -78,7 +81,7 @@ struct ArrangeParams {
             Entry{"aNet", &P::net, -40, 60}, Entry{"aUnison", &P::unison, 0, 60}, Entry{"aCrowd", &P::crowd, 0, 60}, Entry{"aQuiet", &P::quiet, 5, 60}, Entry{"aHand", &P::hand, 0, 24}, Entry{"aGap", &P::gap, 0.2f, 4},
             Entry{"aMiss", &P::miss, 0, 0.3f}, Entry{"aRun", &P::run, 0.5f, 12}, Entry{"aMove", &P::move, 0, 1}, Entry{"aChordMiss", &P::chordMiss, 0, 0.3f}, Entry{"aChordRun", &P::chordRun, 0.5f, 60},
             Entry{"aStretch", &P::stretch, 0, 1000}, Entry{"aEcho", &P::echo, 0, 100}, Entry{"aSame", &P::same, 0, 1}, Entry{"aFade", &P::fade, 4, 40}, Entry{"aBassKey", &P::bassKey, 45, 65}, Entry{"aBassLine", &P::bassLine, 1, 20}, Entry{"aBassOver", &P::bassOver, 0, 25}, Entry{"aOver", &P::over, 0, 15},
-            Entry{"aTriangle", &P::triangle, 0, 1}, Entry{"aSaw", &P::saw, 0, 1}, Entry{"live", &P::live, 0, 1}, Entry{"lWindow", &P::window, 2, 60}, Entry{"lStay", &P::stay, 0, 60}, Entry{"lForesee", &P::foresee, 0, 30}, Entry{"lMatch", &P::match, 4, 200}, Entry{"lHold", &P::hold, 0, 60}, Entry{"aDetune", &P::detune, 0, 30}, Entry{"aDetuneHz", &P::detuneHz, 0.1f, 100}, Entry{"aDetuneMin", &P::detuneMin, 0, 30}, Entry{"aDetuneOctave", &P::detuneOctave, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}, Entry{"aArpTop", &P::arpTop, 0, 1.01f}};
+            Entry{"aTriangle", &P::triangle, 0, 1}, Entry{"aSaw", &P::saw, 0, 1}, Entry{"live", &P::live, 0, 1}, Entry{"lWindow", &P::window, 2, 60}, Entry{"lStay", &P::stay, 0, 60}, Entry{"lForesee", &P::foresee, 0, 30}, Entry{"lMatch", &P::match, 4, 200}, Entry{"lHold", &P::hold, 0, 60}, Entry{"aDetune", &P::detune, 0, 30}, Entry{"aDetuneHz", &P::detuneHz, 0.1f, 100}, Entry{"aArpAlways", &P::arpAlways, 0, 1}, Entry{"aArpChords", &P::arpChords, 0, 1}, Entry{"aArpShare", &P::arpShare, 0, 1}, Entry{"aDetuneMin", &P::detuneMin, 0, 30}, Entry{"aDetuneOctave", &P::detuneOctave, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}};
         return table;
     }
 };
@@ -134,7 +137,17 @@ public:
         for (SongNote& n : notes) n.end = std::min(n.end, file.duration + 0.1), findNeed(n);
         findRoles();
         makePhrases();
+        const auto before = phrases;
         placePhrases();
+        for (size_t i = 0; i < notes.size(); i++) weighArpeggio(i);
+        if (!arpParts.empty()) { // od nowa: ich nizsze glosy nie potrzebuja kanalow
+            for (const auto& [i, need] : saved) notes[static_cast<size_t>(i)].need = need;
+            for (SongNote& n : notes) n.pool = -1;
+            saved.clear();
+            phrases = before;
+            placePhrases();
+            arpeggiate();
+        }
         assignVoices();
         for (size_t i = 0; i < notes.size(); i++) index[static_cast<size_t>(notes[i].channel * 128 + notes[i].key)].push_back(static_cast<int>(i));
     }
@@ -170,6 +183,7 @@ public:
         findRoles();
         makePhrases();
         placePhrases(now);
+        arpeggiate();
         assignVoices();
     }
 
@@ -218,12 +232,20 @@ public:
             if (n.channel != channel || n.key != key || n.decided || n.start > time + 0.013) continue;
             n.decided = true;
             if (n.pool >= 0) waves[n.part * 8 + n.layer] = n.pool;
+            weighArpeggio(i);
             if (n.voice >= 0)
-                for (SongNote& o : notes)
-                    if (&o != &n && o.decided && !o.cut && o.voice == n.voice && o.need > time && !(std::abs(o.start - n.start) < 0.022 && (o.arpOf >= 0 || n.arpOf >= 0)))
+                for (size_t k = 0; k < notes.size(); k++)
+                    if (SongNote& o = notes[k]; &o != &n && o.decided && !o.cut && o.voice == n.voice && o.need > time && !shareChannel(static_cast<int>(k), static_cast<int>(i)))
                         o.cut = true, o.need = time;
             return static_cast<int>(i);
         }
+        return -1;
+    }
+
+    // Miejsce nuty, ktora juz weszla.
+    int started(int channel, int key, double time) const {
+        for (size_t i = notes.size(); i-- > 0;)
+            if (const SongNote& n = notes[i]; n.decided && n.channel == channel && n.key == key && std::abs(n.start - time) < 0.013) return static_cast<int>(i);
         return -1;
     }
 
@@ -745,6 +767,7 @@ private:
                 continue;
             }
             if (priority <= -900.0f || phrases[i].todo.empty()) continue;
+            if (phrases[i].layer > 0 && arpParts.contains(phrases[i].part)) continue;
             const Phrase& f = phrases[i];
             if (const int count = late[i] ? 0 : copies(f)) {
                 late[i] = true;
@@ -764,7 +787,6 @@ private:
             phrases[i].pools = poolsFor(f, late[i]);
             place(f, late[i]);
         }
-        if (p.arp >= 2.0f) arpeggiate();
     }
 
     std::vector<Pool> poolsFor(const Phrase& f, bool copy) const {
@@ -774,7 +796,8 @@ private:
         excess = (excess - tolerance) / static_cast<float>(f.notes.size());
         const bool tri = excess < (f.bass ? p.bassOver : p.over);
         std::vector<Pool> list;
-        if (tri && (g.wave == Wave::Triangle || (f.bass && static_cast<float>(f.notes.size()) >= p.bassLine))) list.push_back(Tri);
+        // Linia basu to osobna linia albo lewa reka, a nie srodkowy glos akordu, pod ktorym bas akurat milczy.
+        if (tri && (g.wave == Wave::Triangle || (f.bass && (f.layer == 0 || f.layer == BOTTOM) && static_cast<float>(f.notes.size()) >= p.bassLine))) list.push_back(Tri);
         if (g.wave == Wave::Saw) list.push_back(Saw);
         list.push_back(Pulse);
         if (g.wave != Wave::Saw && p.saw >= (f.layer == 0 && !copy ? 0.5f : 1.0f)) list.push_back(Saw);
@@ -1008,32 +1031,61 @@ private:
         close(list.size());
     }
 
-    // Nuty akordu, dla ktorych zabraklo kanalu, graja na przemian z jego gornym glosem. Gdy gorna nuta trwa dluzej, a pod nia
-    // zmienia sie akord, arpeggio gra dalej z nowymi nutami.
+    // Arpeggio brzmi jak inny instrument, wiec partia gra tak zawsze albo nigdy. Nadaje sie ta, ktora gra prawie same dluzsze
+    // akordy i nie zawsze dostaje na nie kanaly. Bez znanego utworu rozstrzyga to, co partia dotad zagrala: decyzja zapada
+    // dopiero po dluzszej chwili i trudniej ja cofnac, zeby partia nie skakala miedzy oboma brzmieniami.
+    struct Chords { double all = 0.0, together = 0.0, chords = 0.0, missing = 0.0; int count = 0; };
+    std::map<int, Chords> chordsOf;
+    std::set<int> arpParts;
+    static constexpr int ARP_SURE = 16; // akordow
+    void weighArpeggio(size_t i) { // po kolei dla kazdej nuty, ktora ma juz kanal albo go nie dostala
+        const SongNote& n = notes[i];
+        if (n.layer != 0 || p.arp < 2.0f) return;
+        int voices = 1, silent = 0;
+        eachTogether(i, [&](size_t k) { voices++, silent += notes[k].pool < 0; });
+        Chords& c = chordsOf[n.part];
+        const double time = length(n);
+        c.all += time;
+        if (voices >= 2 && n.need - n.start >= p.arpTime) {
+            c.together += time;
+            c.chords += voices >= static_cast<int>(p.arp) ? time : 0.0;
+            c.count++;
+            if (n.pool >= 0 && n.pool != Tri && silent > 0) c.missing += time;
+        }
+        const bool fits = c.together > p.arpAlways * c.all && c.chords > p.arpChords * c.all && c.missing > p.arpShare * c.together;
+        if (live ? fits && c.count >= ARP_SURE && c.all >= 10.0 : fits) arpParts.insert(n.part);
+        else if (!live || c.together < 0.8 * c.all) arpParts.erase(n.part);
+    }
+    // Pozostale nuty tego samego akordu partii.
+    template <class Do> void eachTogether(size_t i, Do&& act) const {
+        const SongNote& n = notes[i];
+        for (size_t k = i; k-- > 0 && notes[k].start >= n.start - CHORD;)
+            if (notes[k].part == n.part) act(k);
+        for (size_t k = i + 1; k < notes.size() && notes[k].start <= n.start + CHORD; k++)
+            if (notes[k].part == n.part) act(k);
+    }
+
+    // Nizsze nuty akordu graja na przemian z jego gornym glosem. Gdy gorna nuta trwa dluzej, a pod nia zmienia sie akord,
+    // arpeggio gra dalej z nowymi nutami.
     void arpeggiate() {
         for (const Phrase& f : phrases) {
-            if (f.layer != 0 || f.topShare > p.arpTop) continue;
+            if (f.layer != 0 || !arpParts.contains(f.part)) continue;
             for (const int i : f.notes) {
-                SongNote& n = notes[static_cast<size_t>(i)];
-                if (n.decided || n.pool < 0 || n.need - n.start < p.arpTime) continue;
-                std::vector<int> others;
-                int voices = 1; // glosow w akordzie
-                const auto look = [&](size_t k) {
+                const SongNote& n = notes[static_cast<size_t>(i)];
+                if (n.pool < 0 || (n.decided && !n.held)) continue;
+                std::vector<int> others; // moga juz grac
+                for (size_t k = 0; n.decided && k < notes.size(); k++)
+                    if (notes[k].decided && notes[k].arpOf == i && !notes[k].cut) others.push_back(static_cast<int>(k));
+                eachTogether(static_cast<size_t>(i), [&](size_t k) {
                     const SongNote& m = notes[k];
-                    if (m.part != n.part || static_cast<int>(k) == i || std::abs(m.start - n.start) > CHORD) return;
-                    voices++;
                     if (!m.decided && m.pool < 0 && m.arpOf < 0 && std::abs(m.pitch - n.pitch) < 24.5f) others.push_back(static_cast<int>(k));
-                };
-                for (size_t k = static_cast<size_t>(i); k-- > 0 && notes[k].start >= n.start - CHORD;) look(k);
-                for (size_t k = static_cast<size_t>(i) + 1; k < notes.size() && notes[k].start <= n.start + CHORD; k++) look(k);
-                if (others.empty() || voices < static_cast<int>(p.arp)) continue;
+                });
                 others.resize(std::min(others.size(), static_cast<size_t>(p.arpSize) - 1));
                 for (const int k : others) notes[static_cast<size_t>(k)].arpOf = i;
-                if (live) continue; // na biezaco nastepne akordy nie sa jeszcze znane
                 for (size_t k = static_cast<size_t>(i) + 1; k < notes.size() && notes[k].start < n.need; k++) {
                     SongNote& m = notes[k];
-                    if (m.part != n.part || m.start <= n.start + CHORD || m.pool >= 0 || m.arpOf >= 0 || std::abs(m.pitch - n.pitch) > 24.5f ||
-                        m.need - m.start < p.arpTime || m.need > n.need + CHORD) continue;
+                    if (m.part != n.part || m.start <= n.start + CHORD || m.decided || m.pool >= 0 || m.arpOf >= 0 || std::abs(m.pitch - n.pitch) > 24.5f ||
+                        m.need > n.need + CHORD) continue;
                     const auto playing = std::ranges::count_if(others, [&](int o) { return notes[static_cast<size_t>(o)].need > m.start + CHORD; });
                     if (playing + 1 >= static_cast<int>(p.arpSize)) continue;
                     m.arpOf = i;

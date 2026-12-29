@@ -82,7 +82,7 @@ private:
             if (heard.leads(s.part) && n.program->wave == Wave::Pulse) n.duty = 1;
             if (s.voice < 0) continue;
             for (Note& o : notes)
-                if (&o != &n && o.voice == s.voice && !(o.decided && std::abs(o.start - n.start) < 0.022 && (o.arpeggio || s.arpOf >= 0))) o.voice = -1;
+                if (&o != &n && o.voice == s.voice && !(o.decided && heard.shareChannel(heard.started(o.channel, o.key, o.start), i))) o.voice = -1;
             n.voice = s.voice;
             n.arpeggio = s.arpOf >= 0;
         }

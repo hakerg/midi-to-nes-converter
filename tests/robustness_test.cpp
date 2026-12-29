@@ -116,6 +116,29 @@ static bool cymbalSwells() {
     return ok && a.idle();
 }
 
+// Partia gra akordy jako arpeggio zawsze albo nigdy, a srodkowe glosy akordow nie trafiaja na trojkat, gdy bas milczy.
+static bool arpeggioIsSteady() {
+    std::vector<TestNote> notes;
+    const auto note = [&](int ch, int key, int at, int length) { notes.push_back({ch, key, 100, at, length}); };
+    constexpr int BEAT = 480;
+    for (int beat = 0; beat < 64; beat++) {
+        const int at = beat * BEAT, step = beat * 5 % 7;
+        for (const int k : {60, 64, 67, 71}) note(1, k + step, at, beat % 8 < 4 ? BEAT - 20 : BEAT / 2); // takze krotsze
+        if (beat % 16 < 8) note(0, 84 + step, at, BEAT - 20), note(3, 79 + step, at, BEAT - 20), note(4, 76 + step, at, BEAT - 20); // raz ciasno, raz luzno
+        if (beat % 16 != 15) note(2, 36 + step, at, BEAT - 20);
+    }
+    const Arrangement plan = arrange(notes, std::array<uint8_t, 5>{80, 48, 33, 73, 68}, ArrangeParams{});
+    std::set<int> withArpeggio;
+    int chords = 0, arpeggios = 0;
+    for (const auto& n : plan.notes) {
+        if (n.arpOf >= 0) withArpeggio.insert(n.arpOf);
+        if (n.voice == TRIANGLE && n.channel != 2) return false;
+    }
+    for (size_t i = 0; i < plan.notes.size(); i++)
+        if (plan.notes[i].channel == 1 && plan.notes[i].layer == 0) chords++, arpeggios += withArpeggio.contains(static_cast<int>(i));
+    return chords == 64 && arpeggios == 64;
+}
+
 // Portamento: CC5=64 to 23 poltony na sekunde od ostatniego klawisza; CC84 wskazuje poczatek tylko jednej nucie.
 static bool glides() {
     Arranger a;
@@ -230,6 +253,7 @@ static int repeatedDifferently(float same) {
         }
     ArrangeParams params;
     params.same = same;
+    params.arp = 0.0f; // akordy maja walczyc o kanaly
     const Arrangement plan = arrange(notes, std::array<uint8_t, 5>{80, 48, 33, 73, 68}, params);
     int different = 0;
     for (const auto& n : plan.notes) {
@@ -256,6 +280,10 @@ int main() {
     }
     if (!cymbalSwells()) {
         std::printf("reverse cymbal nie narasta do konca nuty\n");
+        failures++;
+    }
+    if (!arpeggioIsSteady()) {
+        std::printf("arpeggio przelacza sie albo akord wchodzi na trojkat\n");
         failures++;
     }
     if (!detunesFinely()) {
