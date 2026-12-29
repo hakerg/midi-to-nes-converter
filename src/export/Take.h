@@ -40,6 +40,7 @@ struct Take {
     std::vector<Tick> ticks;
     std::vector<Hit> hits;
     std::vector<float> audio;
+    long loopTick = 0; // dokad wraca zapetlony utwor
     int skipped = 0; // nuty z innych portow MIDI
 
     double seconds() const { return static_cast<double>(chip.size()) / tickRate; }
@@ -86,15 +87,20 @@ struct Take {
         };
         std::vector<float> block(1024);
         const double length = std::min(file.duration, o.seconds);
-        while (true) {
+        const size_t loopEnd = file.repeat ? static_cast<size_t>(std::lround(file.repeat->toSeconds * tickRate)) : 0; // petla nie czeka na wybrzmienie
+        while (!loopEnd || chip.size() < loopEnd) {
             const double now = static_cast<double>(done) / rate;
-            if (now >= o.seconds || now >= length + (o.live ? 1.0 : TAIL) || (!o.live && now >= length && next >= file.events.size() && arranger.idle())) break;
+            if (now >= o.seconds || now >= length + (o.live ? 1.0 : TAIL) || (!o.live && !loopEnd && now >= length && next >= file.events.size() && arranger.idle())) break;
             const int frames = static_cast<int>(std::min<double>(static_cast<double>(block.size()), std::ceil(std::min(length + 1.0, o.seconds) * rate) - static_cast<double>(done)));
             const int run = frames > 0 ? frames : static_cast<int>(block.size());
             synth->render(block.data(), run, events, ticked);
             if (o.audioRate) audio.insert(audio.end(), block.begin(), block.begin() + run);
             done += static_cast<size_t>(run);
             if (o.progress && !o.progress(std::min(1.0, now / std::max(length, 0.001)))) throw Cancelled();
+        }
+        if (loopEnd && chip.size() >= loopEnd) {
+            chip.resize(loopEnd), ticks.resize(loopEnd);
+            loopTick = std::lround(file.repeat->fromSeconds * tickRate);
         }
     }
 

@@ -150,7 +150,7 @@ private:
         row(L"Playing");
         toggle(L"VRC6 expansion", 118, L"Two more pulses and a sawtooth. Off: only the channels of the NES itself, so fewer notes fit.", settings.vrc6);
         toggle(L"Detune equal tones", 138, L"When several channels play the same tone, each is tuned slightly apart, so they do not cancel each other out.", settings.detune);
-        toggle(L"Loop", 58, L"FTM, NSF and NES start again at the end. Sound files play once.", settings.loop);
+        toggle(L"Loop", 58, L"FTM, NSF and NES repeat as the loop markers in the MIDI file say, or from the beginning.", settings.loop);
 
         const auto sound = [this] { return wants({Format::Wav, Format::Mp3, Format::Flac, Format::Ogg}); };
         row(L"Sound files", sound);

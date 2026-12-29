@@ -51,14 +51,20 @@ public:
             if (macroBytes() <= MACRO_BYTES || longest < 24) break;
         }
         writeSamples();
-        for (size_t c = 0; c < ftm::CHANNELS; c++)
-            if (c != ftm::Dpcm) writeChannel(c);
+        for (size_t c = 0; c < ftm::CHANNELS; c++) {
+            if (c == ftm::Dpcm) continue;
+            writeChannel(c);
+            if (o.loop) closeLoop(c);
+        }
         writeFlow();
         cutPatterns();
     }
 
     // Gdy siatka jest dobierana, a szybkie nuty nie mieszcza sie w rzedach, probuje dwa i trzy razy gestszych.
-    static std::unique_ptr<FamiTrackerExport> make(const MidiFile& file, const FamiTrackerOptions& options) {
+    static std::unique_ptr<FamiTrackerExport> make(const MidiFile& original, FamiTrackerOptions options) {
+        options.loop &= !original.once;
+        const MidiFile file = options.loop ? original.looped() : original;
+        options.grid.loop = options.loop;
         auto best = std::make_unique<FamiTrackerExport>(file, options);
         const auto lost = [](const FamiTrackerExport& e) { return static_cast<double>(e.info.lost) / std::max(1, e.info.notes); };
         if (options.grid.rowsPerBeat) return best;
@@ -192,7 +198,8 @@ private:
                 if (now.noteId == 0) {
                     if (before.noteId) list.back().to = tick, list.back().last = true;
                 } else {
-                    const bool same = before.noteId && (now.chord.size ? now.chord == before.chord : !before.chord.size && now.noteId == before.noteId);
+                    const bool again = tick == take.loopTick && now.sounding; // po powrocie kanal gra co innego, wiec nuta musi zaczac sie od nowa
+                    const bool same = before.noteId && !again && (now.chord.size ? now.chord == before.chord : !before.chord.size && now.noteId == before.noteId);
                     if (!same) {
                         if (before.noteId) list.back().to = tick;
                         start(v, tick, now);
@@ -513,8 +520,10 @@ private:
         kit.name = "DPCM drums";
         Level level;
         long before = -1;
+        bool entered = !take.loopTick; // pierwsze uderzenie po powrocie moze przerwac ostatnia probke petli
         const auto hit = [&](size_t row, long tick, const ChipState& c, const DrumSound& s) {
-            const bool joins = std::abs(level.at(tick) - ftm::DPCM_REST) > SMALL_JUMP || level.playing(); // fala moze akurat mijac srodek
+            const bool joins = std::abs(level.at(tick) - ftm::DPCM_REST) > SMALL_JUMP || level.playing() /* fala moze akurat mijac srodek */ || (!entered && tick >= take.loopTick);
+            entered |= tick >= take.loopTick;
             const auto [key, fresh] = keyOf.try_emplace({c.sample.data(), c.sampleRate, joins}, 0);
             if (fresh) { // klawisz perkusji GM (wersja bez skoku trzy oktawy wyzej), a gdy zajety, nastepny wolny
                 int k = std::clamp((s.program >= 0 ? s.key : s.setupKey ? s.setupKey : s.key) - 24 + (joins ? 36 : 0), 0, ftm::NOTES - 1);
@@ -688,6 +697,27 @@ private:
         }
     }
 
+    // Po powrocie na poczatek petli efekty maja byc takie, jak za pierwszym razem, a ostatnia nuta ma ucichnac.
+    void closeLoop(size_t channel) {
+        static constexpr std::array<std::pair<ftm::Effect, int>, 3> LASTING = {{{ftm::FinePitch, 0x80}, {ftm::Vibrato, 0}, {ftm::Glide, 0}}};
+        const size_t start = grid.frames[grid.loopFrame].first;
+        std::array<int, 3> now{}, there{};
+        for (size_t i = 0; i < 3; i++) now[i] = LASTING[i].second;
+        bool plays = false, played = false;
+        auto& column = cells[channel];
+        for (size_t r = 0; r < column.size(); r++) {
+            for (const auto& [effect, value] : column[r].effects)
+                for (size_t i = 0; i < 3; i++)
+                    if (effect == LASTING[i].first) now[i] = value;
+            if (column[r].note) plays = column[r].note < ftm::RELEASE;
+            if (r == start) there = now, played = plays;
+        }
+        Cell& cell = column[start];
+        for (size_t i = 0; i < 3; i++)
+            if (now[i] != there[i] && std::ranges::none_of(cell.effects, [&](const auto& e) { return e.first == LASTING[i].first; })) add(cell, LASTING[i].first, there[i]);
+        if (plays && !played && !cell.note && channel != ftm::Noise) cell.note = ftm::RELEASE;
+    }
+
     void correct(Cell& cell, Player& p, size_t voice, long a, long b) const {
         const int c = bestColumn(p, voice, a, b);
         if (c == p.column || error(p, voice, a, b, p.column) - error(p, voice, a, b, c) < LEAST_GAIN) return;
@@ -760,7 +790,7 @@ private:
         for (size_t f = 0; f < grid.frames.size(); f++) {
             const auto& frame = grid.frames[f];
             Cell& last = column[frame.first + frame.rows - 1];
-            if (f + 1 == grid.frames.size()) add(last, o.loop ? ftm::Jump : ftm::Halt, 0);
+            if (f + 1 == grid.frames.size()) add(last, o.loop ? ftm::Jump : ftm::Halt, o.loop ? static_cast<int>(grid.loopFrame) : 0);
             else if (static_cast<int>(frame.rows) < grid.patternRows) add(last, ftm::Skip, 0);
         }
     }

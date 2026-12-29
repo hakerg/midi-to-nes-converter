@@ -162,6 +162,78 @@ void modules() {
     check(std::ranges::any_of(beats->module.instruments.back().keys, [](const auto& k) { return k.second.level < 0; }), "perkusja: uderzenia bez skoku");
 }
 
+// Kazdy rodzaj znacznikow, a w module: skok na poczatek petli, tempo i nuty po powrocie.
+void loops() {
+    const auto text = [](const char* s) {
+        std::vector<uint8_t> e = {0xFF, 6, static_cast<uint8_t>(std::strlen(s))};
+        e.insert(e.end(), s, s + std::strlen(s));
+        return e;
+    };
+    const auto control = [](int c, int v) { return std::vector<uint8_t>{0xB0, static_cast<uint8_t>(c), static_cast<uint8_t>(v)}; };
+    using Marks = std::vector<std::pair<int, std::vector<uint8_t>>>; // cwiercnuta, zdarzenie
+    const auto song = [](const Marks& marks) {
+        Song s = waltzAfterMarch();
+        for (const auto& [beat, e] : marks) s.events.push_back({beat * 96, e});
+        const auto path = s.save("e");
+        MidiFile file(path);
+        std::filesystem::remove(path);
+        return file;
+    };
+    struct Case { const char* name; Marks marks; double from, to; }; // from < 0: bez petli
+    const std::vector<Case> cases = {
+        {"loopStart/loopEnd", {{4, text("loopStart")}, {25, text("loopEnd")}}, 4, 25},
+        {"[ ]", {{8, text("[")}, {22, text("]")}}, 8, 22},
+        {"track_LoopStart", {{8, text("SMF_x_Track_1_LoopStart")}}, 8, 27.9375},
+        {"Loop Loop", {{4, text("Loop")}, {16, text("Loop")}, {27, text("Loop")}}, 4, 16},
+        {"Begin Loop, Loop", {{4, text("Begin Loop")}, {16, text("Loop")}}, 4, 16},
+        {"tylko Loop", {{4, text("Loop")}}, -1, 0},
+        {"RPG Maker", {{8, control(111, 0)}}, 8, 27.9375},
+        {"HMI", {{4, control(110, 0)}, {16, control(111, 0)}}, 4, 16},
+        {"XMI", {{0, control(111, 127)}, {4, control(116, 0)}, {5, control(116, 2)}, {6, control(117, 127)}, {16, control(117, 127)}}, 4, 16},
+        {"EMIDI bez petli", {{0, control(110, 127)}, {0, control(111, 4)}}, -1, 0},
+        {"pusta", {{8, text("loopStart")}, {8, text("loopEnd")}}, 8, 27.9375},
+    };
+    for (const auto& c : cases) {
+        const MidiFile file = song(c.marks);
+        const std::string name = std::string("petla ") + c.name;
+        check(file.loop.has_value() == (c.from >= 0), name + (file.loop ? ": niepotrzebna" : ": brak"));
+        if (!file.loop || c.from < 0) continue;
+        check(std::abs(file.loop->from - c.from) < 1e-6 && std::abs(file.loop->to - c.to) < 1e-6, name + ": " + std::to_string(file.loop->from) + " - " + std::to_string(file.loop->to));
+        FamiTrackerOptions o;
+        o.loop = true;
+        const auto made = FamiTrackerExport::make(file, o);
+        limits(*made, name);
+        const auto& frame = made->grid.frames[made->grid.loopFrame];
+        check(std::abs(made->grid.rows[frame.first].beat - c.from) < 1e-6 && std::abs(made->grid.rows.back().beat - c.to) < 1e-6, name + ": patterny nie pokrywaja petli");
+        const auto& last = made->module.patterns[ftm::Dpcm][static_cast<size_t>(made->module.frames.back()[ftm::Dpcm])][made->grid.frames.back().rows - 1];
+        check(std::ranges::contains(last.effects, std::pair(ftm::Jump, static_cast<uint8_t>(made->grid.loopFrame))), name + ": brak skoku");
+        const auto& first = made->module.patterns[ftm::Dpcm][static_cast<size_t>(made->module.frames[made->grid.loopFrame][ftm::Dpcm])][0];
+        const bool faster = std::ranges::any_of(first.effects, [](const auto& e) { return e.first == ftm::Speed; });
+        check(faster == (c.from < 16 && c.to > 16), name + ": tempo po powrocie");
+        const double seconds = c.to <= 16 ? (c.to - c.from) * 0.5 : (16 - c.from) * 0.5 + (c.to - 16) * 60.0 / 90.0, made_ = static_cast<double>(made->grid.rows.back().tick - made->take.loopTick) / 240.0;
+        check(std::abs(made_ - seconds) < 0.05, name + ": dlugosc obiegu " + std::to_string(made_));
+    }
+
+    check(song({{28, control(111, 0)}}).once && !song({{28, control(111, 0)}}).loop && !song({}).once, "petla z samej ciszy: utwor gra raz");
+
+    // Znacznik nieco przed taktem przesuwa sie na niego, a nuta trzymana przez poczatek petli zaczyna sie w nim od nowa.
+    Song s;
+    s.program(0, 16), s.program(1, 80);
+    s.note(0, 8 * 96, 0, 48), s.note(8 * 96, 7 * 96, 0, 50);
+    for (int i = 0; i < 16; i++) s.note(i * 96, 80, 1, 60 + i);
+    s.events.push_back({4 * 96 - 10, text("loopStart")}), s.events.push_back({16 * 96 - 10, text("loopEnd")});
+    const auto path = s.save("f");
+    FamiTrackerOptions o;
+    o.loop = true;
+    const auto held = FamiTrackerExport::make(MidiFile(path), o);
+    std::filesystem::remove(path);
+    const size_t row = held->grid.frames[held->grid.loopFrame].first;
+    check(std::abs(held->grid.rows[row].beat - 4.0) < 1e-6, "petla: poczatek na takcie");
+    const auto notes = notesAt(*held, row);
+    check(std::ranges::contains(notes, 48 - 24 + 12) && std::ranges::contains(notes, 64 - 24), "petla: trzymana nuta nie wraca"); // bas gra trojkat, zapisany oktawe wyzej
+    check(std::abs(held->grid.rows.back().beat - 16.0) < 1e-6, "petla: koniec na takcie");
+}
+
 void program(const std::wstring& exe) {
     const auto song = waltzAfterMarch().save("c");
     const auto folder = std::filesystem::temp_directory_path() / ("nesvrc6_out_" + std::to_string(_getpid()));
@@ -192,6 +264,7 @@ void program(const std::wstring& exe) {
 
 int wmain(int argc, wchar_t** argv) {
     modules();
+    loops();
     if (argc > 1) program(argv[1]);
     std::cout << (failures ? "NIEUDANE: " + std::to_string(failures) : "OK") << "\n";
     return failures ? 1 : 0;

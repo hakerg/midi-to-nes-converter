@@ -207,6 +207,18 @@ private:
         return note;
     }
 
+    std::wstring loopNote(const MidiFile& file) const {
+        if (!s.loop) return L"";
+        if (file.once) return L"; plays once, as marked in the file";
+        if (!file.loop) return L"; no loop markers in the file, starts again from the beginning";
+        const auto time = [](double seconds) {
+            wchar_t text[32];
+            swprintf(text, 32, L"%d:%04.1f", static_cast<int>(seconds) / 60, std::fmod(seconds, 60.0));
+            return std::wstring(text);
+        };
+        return L"; loop " + time(file.loop->fromSeconds) + L" - " + time(file.loop->toSeconds) + L", as marked in the file";
+    }
+
     std::wstring makeModule(const MidiFile& file, const std::filesystem::path& path) {
         FamiTrackerOptions o;
         o.grid = {s.hz, s.rowsPerBeat, s.barsPerPattern, s.exact};
@@ -220,23 +232,26 @@ private:
         if (s.rowsPerBeat && s.rowsPerBeat != i.rowsPerBeat) text += L" (longer rows than chosen, to fit in 128 patterns)";
         if (i.merged) text += L"; empty rows left out in " + std::to_wstring(i.merged) + L" patterns to fit in 128";
         if (i.lost) text += L"; " + std::to_wstring(i.lost) + L" of " + std::to_wstring(i.notes) + L" notes were too short for these rows";
+        text += loopNote(file);
         return text + otherPorts(i.skipped);
     }
 
     std::wstring makeCartridge(const MidiFile& file, const std::filesystem::path& path, bool nsf) {
-        const cartridge::Options o{ascii(title()), ascii(s.artist), ascii(s.copyright), s.loop, s.screen, s.pad};
+        const cartridge::Options o{ascii(title()), ascii(s.artist), ascii(s.copyright), s.loop && !file.once, s.screen, s.pad};
+        const MidiFile song = s.loop ? file.looped() : file;
         std::vector<double> rates;
         const auto rate = [&](int hz) { return nsf ? cartridge::nsfTickRate(hz) : cartridge::nesTickRate(hz); };
         for (const int hz : {s.hz, 240, 180, 120, 60})
             if (rates.empty() || rate(hz) < rates.back() - 0.1) rates.push_back(rate(hz));
         for (size_t i = 0;; i++) {
-            const Take take = play(file, rates[i]);
+            const Take take = play(song, rates[i]);
             try {
                 const cartridge::Builder b(take, o, nsf);
                 const auto data = nsf ? b.nsfFile() : b.nesFile();
                 save(path, data);
                 std::wstring text = number((data.size() + 1023) / 1024) + L" KB at " + std::to_wstring(std::lround(rates[i])) + L" Hz";
                 if (i) text += L" (the song is too long for " + std::to_wstring(s.hz) + L" Hz)";
+                text += loopNote(file);
                 return text + otherPorts(take.skipped);
             } catch (const cartridge::TooBig&) {
                 if (i + 1 == rates.size()) throw;

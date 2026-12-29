@@ -4,9 +4,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 // Czytnik Standard MIDI File: splaszcza sciezki do jednej listy z czasem w sekundach.
@@ -27,6 +30,12 @@ public:
     struct Meter { double beat = 0.0; int numerator = 4, denominator = 4; double bar() const { return 4.0 * numerator / denominator; } };
     std::vector<Tempo> tempos{{}};
     std::vector<Meter> meters{{}};
+
+    // Petla: od `from` do `to` (cwiercnuty), potem znowu od `from`.
+    struct Loop { double from = 0.0, to = 0.0, fromSeconds = 0.0, toSeconds = 0.0; };
+    std::optional<Loop> loop;   // wedlug znacznikow w pliku
+    bool once = false;          // petla obejmuje sama cisze na koncu: utwor ma zagrac raz (dzingle RPG Makera)
+    std::optional<Loop> repeat; // tylko w wyniku looped(): utwor konczy sie razem z petla
 
     std::set<int> ports; // porty, na ktorych graja nuty poza perkusja (kanal 10)
 
@@ -77,9 +86,120 @@ public:
         }
         duration = seconds;
         data.clear();
+        findLoop(ticksPerBeat, last);
+    }
+
+    double secondsAt(double beat) const {
+        const Tempo& t = tempoAt(beat);
+        return t.seconds + (beat - t.beat) * 60.0 / t.bpm;
+    }
+
+    // Utwor uciety na koncu petli. Gdy miedzy jej poczatkiem a kreska taktowa nic sie nie zaczyna, cala petla przesuwa sie na kreske:
+    // brzmi tak samo, a modul moze zaczac tam pattern.
+    MidiFile looped() const {
+        MidiFile out = *this;
+        if (!loop) return out;
+        double shift = 0.0;
+        const auto [before, after] = barLines(loop->from);
+        if (loop->from - before < 0.02 && !startsIn(before, loop->from)) shift = before - loop->from;
+        else if (!startsIn(loop->from, after)) shift = after - loop->from;
+        const double end = std::min(loop->to, loop->to + shift);
+        std::erase_if(out.meters, [&](const Meter& m) { return m.beat >= end - EPSILON && m.beat > 0.0; });
+        std::erase_if(out.tempos, [&](const Tempo& t) { return t.beat >= end - EPSILON && t.beat > 0.0; });
+        if (const double bpm = tempoAt(loop->from).bpm; shift > 0.0 && out.tempos.back().bpm != bpm) out.tempos.push_back({end, out.secondsAt(end), bpm}); // to juz przesuniety poczatek petli
+        Loop r{loop->from + shift, loop->to + shift};
+        r.fromSeconds = out.secondsAt(r.from), r.toSeconds = out.duration = out.secondsAt(r.to);
+        out.repeat = r;
+        std::erase_if(out.events, [&](const MidiFileEvent& e) { return e.beat >= end - EPSILON; });
+        std::map<std::tuple<int, int, int>, int> held;
+        for (const auto& e : out.events) {
+            const int kind = e.status & 0xF0;
+            if (kind != 0x80 && kind != 0x90) continue;
+            int& n = held[{e.port, e.status & 15, e.d1}];
+            n = kind == 0x90 && e.d2 ? n + 1 : std::max(0, n - 1);
+        }
+        for (const auto& [key, n] : held)
+            for (int i = 0; i < n; i++) {
+                MidiFileEvent off;
+                off.seconds = r.toSeconds, off.beat = r.to, off.status = static_cast<uint8_t>(0x80 | std::get<1>(key)), off.d1 = static_cast<uint8_t>(std::get<2>(key)), off.port = std::get<0>(key);
+                out.events.push_back(std::move(off));
+            }
+        return out;
     }
 
 private:
+    static constexpr double EPSILON = 1e-6; // cwiercnuty
+
+    const Tempo& tempoAt(double beat) const {
+        const auto t = std::ranges::upper_bound(tempos, beat, {}, &Tempo::beat);
+        return t == tempos.begin() ? *t : *std::prev(t);
+    }
+    bool startsIn(double a, double b) const {
+        return std::ranges::any_of(events, [&](const MidiFileEvent& e) { return (e.status & 0xF0) == 0x90 && e.d2 && e.beat >= a - EPSILON && e.beat < b - EPSILON; });
+    }
+    std::pair<double, double> barLines(double at) const { // ostatnia nie pozniej niz `at` i nastepna
+        size_t meter = 0;
+        for (double beat = 0.0;;) {
+            while (meter + 1 < meters.size() && meters[meter + 1].beat <= beat + EPSILON) meter++;
+            double next = beat + meters[meter].bar();
+            if (meter + 1 < meters.size()) next = std::min(next, meters[meter + 1].beat);
+            if (next > at + EPSILON) return {beat, next};
+            beat = next;
+        }
+    }
+
+    // --- petla ---
+    enum class Mark { Start, End, Again, C110, C111, C116, C117 }; // Again: samo "Loop"
+    struct Found { Mark mark; uint64_t tick; };
+    std::vector<Found> marks;
+    uint64_t trackEnd = 0;
+
+    void readText(uint64_t tick, size_t p, size_t n) {
+        std::string s;
+        for (size_t i = 0; i < n; i++)
+            if (const char c = static_cast<char>(data[p + i]); (c >= 'a' && c <= 'z') || c == '[' || c == ']') s += c;
+            else if (c >= 'A' && c <= 'Z') s += static_cast<char>(c - 'A' + 'a');
+        const auto ends = [&](std::initializer_list<const char*> list) { return std::ranges::any_of(list, [&](const char* x) { return s.ends_with(x); }); };
+        if (s == "[" || ends({"loopstart", "loopbegin", "startloop", "beginloop"})) marks.push_back({Mark::Start, tick});
+        else if (s == "]" || ends({"loopend", "endloop"})) marks.push_back({Mark::End, tick});
+        else if (s == "loop") marks.push_back({Mark::Again, tick});
+    }
+
+    // Znaczniki tekstowe, potem kontrolery: 116/117 (EMIDI, XMI), 110/111 (HMI), samo 111 (RPG Maker). Bez konca petla siega konca pliku.
+    void findLoop(double ticksPerBeat, uint64_t lastEvent) {
+        std::ranges::stable_sort(marks, {}, &Found::tick);
+        const uint64_t end = std::max(trackEnd, lastEvent);
+        const auto first = [&](Mark m, uint64_t after = 0) -> std::optional<uint64_t> {
+            for (const Found& f : marks)
+                if (f.mark == m && f.tick >= after) return f.tick;
+            return {};
+        };
+        const auto last = [&](Mark m) -> std::optional<uint64_t> {
+            for (size_t i = marks.size(); i-- > 0;)
+                if (marks[i].mark == m) return marks[i].tick;
+            return {};
+        };
+        uint64_t from = 0, to = 0;
+        if (const auto start = first(Mark::Start); start || first(Mark::End)) {
+            from = start.value_or(0);
+            to = first(Mark::End, from + 1).value_or(first(Mark::Again, from + 1).value_or(end));
+        } else if (const auto once = first(Mark::Again); once && first(Mark::Again, *once + 1)) { // "Loop" stoi przy kazdym powtorzeniu
+            from = *once, to = *first(Mark::Again, *once + 1);
+        } else if (const auto emidi = first(Mark::C116)) {
+            from = *emidi, to = last(Mark::C117).value_or(end);
+        } else if (const auto hmi = first(Mark::C110)) {
+            from = *hmi, to = last(Mark::C111).value_or(0);
+        } else if (const auto rpg = first(Mark::C111)) {
+            from = *rpg, to = end;
+        }
+        marks.clear();
+        Loop l{static_cast<double>(from) / ticksPerBeat, static_cast<double>(to) / ticksPerBeat};
+        once = from > 0 && to == end && !startsIn(l.from, l.to);
+        if (l.to < l.from + 1.0 || !startsIn(l.from, l.to)) return;
+        l.fromSeconds = secondsAt(l.from), l.toSeconds = secondsAt(l.to);
+        loop = l;
+    }
+
     struct Raw {
         uint64_t tick = 0;
         uint32_t tempo = 0;
@@ -123,11 +243,15 @@ private:
                     out.push_back({tick, static_cast<uint32_t>(data[p] << 16 | data[p + 1] << 8 | data[p + 2]), {}});
                 if (type == 0x58 && n >= 2 && p + 2 <= end && data[p] && data[p] <= 32 && data[p + 1] <= 5)
                     out.push_back({tick, 0, {}, data[p], 1 << data[p + 1]});
+                if ((type == 1 || type == 6 || type == 7) && n <= 64 && p + n <= end)
+                    readText(tick, p, n);
                 if (type == 0x21 && n >= 1 && p < end)
                     port = data[p];
                 p += n;
-                if (type == 0x2F)
+                if (type == 0x2F) {
+                    trackEnd = std::max(trackEnd, tick);
                     break;
+                }
             } else if (status == 0xF0 || status == 0xF7) {
                 const uint32_t n = vlq(p, end);
                 if (status == 0xF0 && p + n <= end) {
@@ -149,6 +273,11 @@ private:
                 r.event.d1 = data[p++];
                 if (two)
                     r.event.d2 = data[p++];
+                if ((status & 0xF0) == 0xB0) {
+                    const int c = r.event.d1;
+                    if (c == 110 || c == 111 || c == 117 || (c == 116 && r.event.d2 == 0)) // 116 z inna wartoscia: skonczona liczba powtorzen
+                        marks.push_back({c == 110 ? Mark::C110 : c == 111 ? Mark::C111 : c == 116 ? Mark::C116 : Mark::C117, tick});
+                }
                 if ((status & 0xF0) == 0x90 && (status & 0x0F) != 9 && r.event.d2)
                     ports.insert(port);
                 out.push_back(std::move(r));

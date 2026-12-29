@@ -14,6 +14,7 @@ struct GridOptions {
     int rowsPerBeat = 0;    // na cwiercnute, 0 = dobierz
     int barsPerPattern = 0; // 0 = dobierz
     bool exact = true;      // nuty obok rzedu zostaja na swoim miejscu (Gxx); false = kazda na najblizszym rzedzie
+    bool loop = false;      // utwor bedzie sie powtarzal
 };
 
 class RowGrid {
@@ -28,10 +29,11 @@ public:
     std::vector<Row> rows; // i jeden za koncem
     std::vector<Frame> frames;
     int hz, rowsPerBeat = 4, patternRows = 64, barRows = 16, beatRows = 4, speed = 6, tempo = 150;
+    size_t loopFrame = 0; // dokad wraca zapetlony utwor
     int merged = 0; // ile patternow ma polaczone puste rzedy
     MidiFile song;  // te same zdarzenia przesuniete na zegar FamiTrackera
 
-    RowGrid(const MidiFile& file, const GridOptions& o) : hz(o.hz), song(file), o(o), tempos(file.tempos) {
+    RowGrid(const MidiFile& file, const GridOptions& o) : hz(o.hz), song(file), o(o) {
         measure(file);
         layOutBars(file);
         rowsPerBeat = o.rowsPerBeat ? o.rowsPerBeat : chooseRows(file);
@@ -56,18 +58,14 @@ private:
     static constexpr double SNAP_END = 0.035; // s; koniec nuty slychac mniej
 
     GridOptions o;
-    std::vector<MidiFile::Tempo> tempos;
     std::vector<Bar> bars;
     double firstBeat = 0.0, lastBeat = 0.0;
 
     static bool isOn(const MidiFileEvent& e) { return (e.status & 0xF0) == 0x90 && e.d2; }
     static bool isOff(const MidiFileEvent& e) { return (e.status & 0xF0) == 0x80 || ((e.status & 0xF0) == 0x90 && !e.d2); }
 
-    double secondsAt(double beat) const {
-        auto t = std::ranges::upper_bound(tempos, beat, {}, &MidiFile::Tempo::beat);
-        if (t != tempos.begin()) --t;
-        return t->seconds + (beat - t->beat) * 60.0 / t->bpm;
-    }
+    double secondsAt(double beat) const { return song.secondsAt(beat); }
+    bool startsLoop(double beat) const { return song.repeat && std::abs(beat - song.repeat->from) < 1e-6; }
 
     void measure(const MidiFile& file) {
         bool any = false;
@@ -80,13 +78,19 @@ private:
 
     void layOutBars(const MidiFile& file) {
         size_t meter = 0;
-        for (double beat = 0.0; beat < lastBeat + 0.5;) {
+        const double from = song.repeat ? song.repeat->from : 1e18, stop = song.repeat ? song.repeat->to - 1e-6 : lastBeat + 0.5;
+        for (double beat = 0.0; beat < stop;) {
             while (meter + 1 < file.meters.size() && file.meters[meter + 1].beat <= beat + 1e-6) meter++;
             const auto& m = file.meters[meter];
-            double length = m.bar();
-            if (meter + 1 < file.meters.size()) length = std::min(length, file.meters[meter + 1].beat - beat); // urwany takt
-            if (beat + length > firstBeat + 1e-6) bars.push_back({beat, length, m.numerator, m.denominator}); // puste takty na poczatku pomijamy
-            beat += length;
+            double next = beat + m.bar();
+            if (meter + 1 < file.meters.size()) next = std::min(next, file.meters[meter + 1].beat); // urwany takt
+            for (double start = beat; start < std::min(next, stop) - 1e-6;) { // poczatek i koniec petli tez dziela takt
+                double end = start < from - 1e-6 ? std::min(next, from) : next;
+                if (song.repeat) end = std::min(end, song.repeat->to);
+                if (end > firstBeat + 1e-6 || start >= from - 1e-6) bars.push_back({start, end - start, m.numerator, m.denominator}); // puste takty na poczatku pomijamy
+                start = end;
+            }
+            beat = next;
         }
     }
 
@@ -154,7 +158,7 @@ private:
             if (count > 1 && count * rowsIn(usual) > ftm::MAX_ROWS) return false;
             std::vector<Group> groups;
             for (size_t i = 0; i < bars.size(); i++) {
-                const bool room = !groups.empty() && groups.back().bars < count && bars[groups.back().bar].beats == bars[i].beats
+                const bool room = !groups.empty() && groups.back().bars < count && !startsLoop(bars[i].beat) && bars[groups.back().bar].beats == bars[i].beats
                                   && (groups.back().bars + 1) * rowsIn(bars[i]) <= (o.barsPerPattern ? ftm::MAX_ROWS : std::max(count * rowsIn(usual), rowsIn(bars[i])));
                 if (room) groups.back().bars++;
                 else groups.push_back({i, 1, 1});
@@ -191,7 +195,7 @@ private:
     }
 
     bool canMerge(const Group& a, const Group& b, const std::vector<std::vector<bool>>& busy) const {
-        if (a.bars != b.bars || a.step != b.step || bars[a.bar].beats != bars[b.bar].beats) return false;
+        if (startsLoop(bars[b.bar].beat) || a.bars != b.bars || a.step != b.step || bars[a.bar].beats != bars[b.bar].beats) return false;
         const auto step = static_cast<size_t>(a.step * 2);
         if (rowsIn(bars[a.bar]) % step) return false;
         for (size_t i = a.bar; i < b.bar + b.bars; i++)
@@ -205,6 +209,7 @@ private:
         patternRows = 1;
         for (const Group& g : groups) {
             Frame f{rows.size(), 0};
+            if (startsLoop(bars[g.bar].beat)) loopFrame = frames.size();
             for (size_t i = g.bar; i < g.bar + g.bars; i++) {
                 const size_t n = rowsIn(bars[i]) / static_cast<size_t>(g.step);
                 for (size_t r = 0; r < n; r++) rows.push_back({bars[i].beat + bars[i].beats * static_cast<double>(r) / static_cast<double>(n), bars[i].beats / static_cast<double>(n)});
@@ -235,7 +240,8 @@ private:
 
     void runClock() {
         long tick = 0;
-        int accumulator = 0, s = 0, t = 0;
+        int accumulator = 0, s = 0, t = 0, loopSpeed = 0, loopTempo = 0;
+        Row& back = rows[frames[loopFrame].first];
         for (Row& r : rows) {
             const double bpm = 60.0 * r.beats / (secondsAt(r.beat + r.beats) - secondsAt(r.beat)), ratio = bpm / (24.0 * r.beats);
             const double now = s ? static_cast<double>(t) / s : 0.0;
@@ -248,6 +254,7 @@ private:
                 }
                 s = ns, t = nt;
             }
+            if (&r == &back) loopSpeed = s, loopTempo = t;
             r.tick = tick;
             const int down = t * 24 / s;
             do {
@@ -256,6 +263,8 @@ private:
                 tick++;
             } while (accumulator > 0);
         }
+        if (o.loop && s != loopSpeed) back.speed = loopSpeed; // po powrocie tempo ma byc takie jak za pierwszym razem
+        if (o.loop && t != loopTempo) back.tempo = loopTempo;
         rows.push_back({rows.back().beat + rows.back().beats, rows.back().beats, tick});
     }
 
@@ -311,5 +320,6 @@ private:
         for (size_t i = 0; i < n; i++) song.events[i].seconds = at[i] / hz;
         std::ranges::stable_sort(song.events, {}, &MidiFileEvent::seconds);
         song.duration = static_cast<double>(rows.back().tick) / hz;
+        if (song.repeat) song.repeat->fromSeconds = static_cast<double>(rows[frames[loopFrame].first].tick) / hz, song.repeat->toSeconds = song.duration;
     }
 };

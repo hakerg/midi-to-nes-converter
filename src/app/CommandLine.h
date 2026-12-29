@@ -63,7 +63,8 @@ Sound:
   --rate HZ              ticks per second, 60-400 (default 240)
   --no-vrc6              only the channels of the NES itself
   --no-detune            do not tune equal tones slightly apart
-  --loop                 ftm, nsf, nes: start again at the end
+  --loop                 ftm, nsf, nes: repeat between the loop markers of the MIDI file,
+                         or from the beginning if it has none
   --title, --artist, --copyright TEXT      (default title: the file name)
 
 wav, mp3, flac, ogg:

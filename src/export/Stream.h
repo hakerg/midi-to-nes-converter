@@ -5,7 +5,7 @@
 
 // ============================================================================
 // Strumien dla odtwarzacza 6502 (player/player.s): zmiany rejestrow takt po takcie, spakowane LZ z oknem 8 KB.
-// Kazdy rozdzial zaczyna sie od pelnego stanu i pustego okna, wiec mozna do niego przeskoczyc.
+// Kazdy rozdzial zaczyna sie od pelnego stanu i pustego okna, wiec mozna do niego przeskoczyc. Petla wraca na poczatek rozdzialu.
 // ============================================================================
 namespace stream {
 
@@ -87,12 +87,15 @@ public:
     std::vector<Sample> samples;
     std::vector<Chapter> chapters;
 
+    int loopChapter = 0;
+
     Encoder(const Take& take, int ticksPerSecond, int chapterSeconds) {
-        const size_t length = static_cast<size_t>(std::max(1, chapterSeconds)) * static_cast<size_t>(ticksPerSecond);
-        for (size_t from = 0; from < take.chip.size(); from += length) {
-            const size_t to = std::min(take.chip.size(), from + length);
-            const bool last = to == take.chip.size();
-            std::vector<uint8_t> raw = encode(std::span(take.chip).subspan(from, to - from), last);
+        const size_t length = static_cast<size_t>(std::max(1, chapterSeconds)) * static_cast<size_t>(ticksPerSecond), loop = static_cast<size_t>(take.loopTick);
+        for (size_t from = 0, to; from < take.chip.size(); from = to) {
+            to = std::min(take.chip.size(), (from / length + 1) * length);
+            if (loop > from) to = std::min(to, loop);
+            if (from == loop) loopChapter = static_cast<int>(chapters.size());
+            std::vector<uint8_t> raw = encode(std::span(take.chip).subspan(from, to - from));
             Chapter c{static_cast<int>(from / static_cast<size_t>(ticksPerSecond)), pack(raw)};
             if (unpack(c.packed) != raw) throw std::logic_error("the packed song does not match the original");
             chapters.push_back(std::move(c));
@@ -116,7 +119,7 @@ private:
         return static_cast<uint8_t>(samples.size() - 1);
     }
 
-    std::vector<uint8_t> encode(std::span<const ChipState> states, bool last) {
+    std::vector<uint8_t> encode(std::span<const ChipState> states) {
         std::vector<uint8_t> out;
         int idle = 0;
         const auto flush = [&] {
@@ -183,7 +186,7 @@ private:
             out.insert(out.end(), data.begin(), data.end());
         }
         flush();
-        if (last) out.push_back(0), out.push_back(0);
+        out.push_back(0), out.push_back(0);
         return out;
     }
 };

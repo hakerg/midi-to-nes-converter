@@ -8,7 +8,7 @@
 ; $E000-$EFFF  tablice, $F000-$FFFF ten kod
 ; ----------------------------------------------------------------------------
 ; Strumien: na kazdy takt bajt maski zmienionych kanalow i ich dane (`decode`). Maska 0: bajt n = n taktow bez zmian,
-; n = 0 konczy utwor. Kompresja: 0..127 = tyle+1 bajtow doslownie; 128+n = n+4 bajtow spod adresu w oknie (dwa bajty).
+; n = 0 konczy rozdzial. Kompresja: 0..127 = tyle+1 bajtow doslownie; 128+n = n+4 bajtow spod adresu w oknie (dwa bajty).
 ; ============================================================================
 .setcpu "6502"
 
@@ -18,6 +18,7 @@ CHAPTERS    = $E001        ; liczba rozdzialow
 RATE        = $E002        ; takty na sekunde (2 bajty)
 FIRST_LATCH = $E004        ; od NMI do pierwszego przerwania
 NOTE_BASE   = $E005        ; najnizszy klawisz na ekranie, liczony od C1
+LOOP        = $E006        ; rozdzial, do ktorego wraca petla
 SMP_BANK    = $E100        ; tablice probek po 128
 SMP_ADDR    = $E180
 SMP_LEN     = $E200
@@ -262,25 +263,6 @@ run:    inc clock
         sta seconds
         inc minutes
 timeDone:
-        lda chapter        ; minelismy poczatek nastepnego rozdzialu?
-        clc
-        adc #1
-        cmp CHAPTERS
-        bcs chapterDone
-        tax
-        lda minutes
-        cmp CH_MIN,x
-        bcc chapterDone
-        bne :+
-        lda seconds
-        cmp CH_SEC,x
-        bcc chapterDone
-:       stx chapter        ; kazdy rozdzial jest spakowany z pustym oknem
-        lda #0
-        sta dst
-        lda #RING
-        sta dst+1
-chapterDone:
         lda idle
         beq read
         dec idle
@@ -295,10 +277,20 @@ read:   jsr get
         dex
         stx idle
         rts
-finish: lda FLAGS
+finish: ldx chapter
+        inx
+        cpx CHAPTERS
+        bcs over
+        stx chapter        ; kazdy rozdzial jest spakowany z pustym oknem
+        lda #0
+        sta dst
+        lda #RING
+        sta dst+1
+        jmp read
+over:   lda FLAGS
         and #4
         beq stop
-        lda #0
+        lda LOOP
         jsr startChapter
         jmp read
 stop:   sta playing

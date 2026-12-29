@@ -93,7 +93,7 @@ public:
         const int total = std::max(1, static_cast<int>(take.chip.size()) / second);
         const size_t room = nsf ? 1024 * 1024 : 256 * 1024;
         size_t needed = 0;
-        for (length = nsf ? total + 1 : std::max(10, total / static_cast<int>(stream::MAX_CHAPTERS) + 1);; length *= 2) {
+        for (length = nsf ? total + 1 : std::max(10, total / static_cast<int>(stream::MAX_CHAPTERS - 1) + 1);; length *= 2) {
             const stream::Encoder song(take, second, length);
             layOut(song);
             needed = image.size() + detail::BANK;
@@ -156,6 +156,7 @@ private:
         fixed[at(0xE001)] = static_cast<uint8_t>(song.chapters.size());
         fixed[at(0xE002)] = static_cast<uint8_t>(second);
         fixed[at(0xE003)] = static_cast<uint8_t>(second >> 8);
+        fixed[at(0xE006)] = static_cast<uint8_t>(song.loopChapter);
         for (size_t i = 0; i < song.chapters.size(); i++) {
             const auto& c = song.chapters[i];
             fixed[at(0xE300) + i] = static_cast<uint8_t>(image.size() / 0x4000);

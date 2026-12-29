@@ -1,11 +1,12 @@
 // Gra pliki NSF i .nes w emulatorze NitroNES i porownuje rejestry ukladu z tymi, ktore wyliczyl silnik, takt po takcie.
-// Uzycie: cartridge_test [plik.mid] [takty na sekunde] [sekundy] [obraz.ppm]; bez argumentow sprawdza krotki utwor z pamieci.
+// Uzycie: cartridge_test [plik.mid] [takty na sekunde] [sekundy] [obraz.ppm]; bez argumentow sprawdza krotki utwor z pamieci, --loops petle.
 #include "../src/export/Cartridge.h"
 #include "test/NESHeadlessNSF.h"
 #include "test/NESHeadlessSystem.h"
 #include <cstdio>
 #include <iostream>
 #include <process.h>
+#include <type_traits>
 
 namespace {
 
@@ -158,7 +159,7 @@ std::filesystem::path save(const std::vector<uint8_t>& data, const char* extensi
     return path;
 }
 
-std::filesystem::path demo() { // akord, melodia, bas i perkusja przez 8 s
+std::filesystem::path demo(bool loop = false) { // akord, melodia, bas i perkusja przez 8 s; petla od 2,25 s do 5,5 s
     std::vector<uint8_t> t = {0, 0xC0, 73, 0, 0xC1, 0, 0, 0xC2, 33, 0, 0xC3, 81};
     const auto at = [&](int delta, std::initializer_list<int> message) {
         if (delta >= 128) t.push_back(static_cast<uint8_t>(0x80 | delta >> 7));
@@ -166,6 +167,8 @@ std::filesystem::path demo() { // akord, melodia, bas i perkusja przez 8 s
         for (const int b : message) t.push_back(static_cast<uint8_t>(b));
     };
     for (int i = 0; i < 32; i++) {
+        if (loop && i == 9) t.insert(t.end(), {0, 0xFF, 6, 9, 'l', 'o', 'o', 'p', 'S', 't', 'a', 'r', 't'});
+        if (loop && i == 22) t.insert(t.end(), {0, 0xFF, 6, 7, 'l', 'o', 'o', 'p', 'E', 'n', 'd'});
         const std::array<int, 4> chord = {48 + i % 4 * 5, 52 + i % 4 * 5, 55 + i % 4 * 5, 24 + i % 4 * 5};
         at(0, {0x90, 72 + i * 7 % 12, 100}), at(0, {0x93, 60 + i % 5, 80}), at(0, {0x92, chord[3], 100}), at(0, {0x99, i % 2 ? 38 : 36, 110}), at(0, {0x99, 42, 90});
         for (int k = 0; k < 3; k++) at(0, {0x91, chord[static_cast<size_t>(k)], 80});
@@ -178,9 +181,41 @@ std::filesystem::path demo() { // akord, melodia, bas i perkusja przez 8 s
     return save(f, ".mid");
 }
 
+// Trzy obiegi petli: po ostatnim takcie ma grac dokladnie to, co od jej poczatku.
+bool loops() {
+    const auto path = demo(true);
+    const MidiFile file = MidiFile(path).looped();
+    std::filesystem::remove(path);
+    if (!file.repeat || std::abs(file.repeat->fromSeconds - 2.25) > 1e-3 || std::abs(file.repeat->toSeconds - 5.5) > 1e-3) { std::cout << "zle znaczniki petli\n"; return false; }
+    constexpr double SECONDS = 14.0;
+    cartridge::Options options;
+    options.loop = true;
+    bool good = true;
+    const auto play = [&]<class Machine>(std::type_identity<Machine>, int hz, bool nsf) {
+        TakeOptions o;
+        o.tickRate = nsf ? cartridge::nsfTickRate(hz) : cartridge::nesTickRate(hz);
+        Take take(file, o);
+        const cartridge::Builder builder(take, options, nsf);
+        const auto song = save(nsf ? builder.nsfFile() : builder.nesFile(), nsf ? ".nsf" : ".nes");
+        auto machine = std::make_unique<Machine>(song.string());
+        machine->tickCycles(static_cast<uint64_t>((SECONDS + 0.5) * NesChip::CPU_CLOCK));
+        std::filesystem::remove(song);
+        const std::vector<ChipState> once(take.chip.begin() + take.loopTick, take.chip.end());
+        while (take.seconds() < SECONDS) take.chip.insert(take.chip.end(), once.begin(), once.end());
+        good &= compare(((nsf ? "petla NSF " : "petla NES ") + std::to_string(hz)).c_str(), machine->writes, take, SECONDS);
+    };
+    play(std::type_identity<Tape>{}, 60, true), play(std::type_identity<Tape>{}, 240, true), play(std::type_identity<Deck>{}, 240, false);
+    return good;
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv) try {
+    if (argc == 2 && std::wstring(argv[1]) == L"--loops") {
+        const bool good = loops();
+        std::cout << (good ? "OK\n" : "BLAD\n");
+        return good ? 0 : 1;
+    }
     const auto song = argc > 1 ? std::filesystem::path(argv[1]) : demo();
     const double seconds = argc > 3 ? std::stod(argv[3]) : 20.0;
     std::vector<int> rates = {60, 120, 240, 360};
