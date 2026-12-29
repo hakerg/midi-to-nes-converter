@@ -8,7 +8,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from mosqito.sq_metrics import loudness_zwtv
 from vst_host import VstHost, GS_RESET
-KEYS = (24, 36, 48, 60, 72, 84, 96, 108); DRUMS = range(27, 88); KITS = (0, 16, 24, 25, 48); NOISE = (113, 119, 122, 123, 124, 125, 126, 127); STEP, SR = 1.6, 48000
+KEYS = (24, 36, 48, 60, 72, 84, 96, 108); DRUMS = range(27, 88); KITS = (0, 16, 24, 25, 48, 40); NOISE = (113, 119, 122, 123, 124, 125, 126, 127); STEP, SR = 1.6, 48000
 
 def phon(x, spl):  # x: mono; spl = poziom SPL sygnalu o RMS 1
     x = np.asarray(x, float) * 2e-5 * 10 ** (spl / 20)
@@ -30,7 +30,7 @@ if __name__ == '__main__':
     a = sys.argv[1:]; spl = float(a[a.index('--spl') + 1]) if '--spl' in a else 95.
     host, dll, usage, out = a[:4]; delay = float(a[4]) if len(a) > 4 and a[4][0] != '-' else 0.
     U = json.load(open(usage)); jobs = {}
-    with ProcessPoolExecutor(8) as pool, VstHost(host, dll, SR, timeout=400) as h:
+    with ProcessPoolExecutor(8) as pool, VstHost(host, os.path.abspath(dll), SR, timeout=400) as h:
         todo = [*(NOISE if '--drums' in a else range(128)), *(128 + k for k in KITS)]
         for i, p in enumerate(todo):
             if i >= 4: [f.result() for f in jobs[todo[i - 4]]] # nagranie jest szybsze niz analiza, a czekajacy dzwiek zajmuje pamiec

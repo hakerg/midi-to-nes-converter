@@ -25,7 +25,7 @@ for p in range(128):
 # Glosnosc samych fal: potrzebna, gdy instrument gra na innej niz swoja. Wzorce to brzmienia podtrzymywane.
 waves = [N[p] - before[p] for p in (56, 16, 80, 81, 38)] if '56' in nes else old['WAVE_LOUDNESS']
 # Werbel zestawu Analog gra na szumie i DPCM naraz: pomiar obejmuje oba kanaly, a korekta szumu wyrownuje calosc.
-KITS = (0, 16, 24, 25, 48)
+KITS = (0, 16, 24, 25, 48, 40)
 drum = np.array(old['DRUM_GAIN'] if len(old.get('DRUM_GAIN', ())) == len(KITS) else np.zeros((len(KITS), 61)))
 if nes: drum += [np.array(ref[str(128 + k)]) + OFFSET - np.array(nes[str(128 + k)]) for k in KITS]
 loud = np.clip(S, np.median(S[:, 1:7], 1)[:, None] - 12, None)
@@ -42,7 +42,7 @@ with open(path, 'w', encoding='utf-8', newline='\n') as f:
         f.write('// %s\ninline constexpr std::array<LoudnessCurve, 128> %s = {{\n%s\n}};\n\n' % (note, name, '\n'.join(row(r) + ' // %d' % i for i, r in enumerate(rows))))
     f.write('// waznosc instrumentu, dB: glosnosc wobec przecietnego na tych samych wysokosciach\ninline constexpr std::array<float, 128> PROGRAM_IMPORTANCE = {{\n%s\n}};\n\n' % '\n'.join('    ' + ' '.join('%.1ff,' % x for x in weight[i:i + 16]) for i in range(0, 128, 16)))
     f.write('// glosnosc fal ukladu bez korekty, fony: pulse 1/8, 1/4, 1/2, pila, trojkat\ninline constexpr std::array<LoudnessCurve, 5> WAVE_LOUDNESS = {{\n%s\n}};\n\n' % '\n'.join(map(row, waves)))
-    f.write('// korekta dB uderzen na kanale szumu; wiersze jak drums::Kit, klawisze 27..87\ninline constexpr std::array<std::array<float, 61>, 5> DRUM_GAIN = {{\n%s\n}};\n' % '\n'.join(map(row, np.clip(drum, -20, 6))))
+    f.write('// korekta dB uderzen na kanale szumu; wiersze jak drums::Kit, klawisze 27..87\ninline constexpr std::array<std::array<float, 61>, 6> DRUM_GAIN = {{\n%s\n}};\n' % '\n'.join(map(row, np.clip(drum, -20, 6))))
 use = [p for p in range(120) if table[p][0] in ('Pulse', 'Saw')]
 e = np.median(-error[use][:, 2:6], 1)
 if '56' in nes: print('blad wobec SCVA przed korekta: mediana %.1f, odch. %.1f, max |%.1f| fona' % (np.median(e), e.std(), abs(e).max()))

@@ -1,4 +1,5 @@
 #pragma once
+#include "../midi/MidiState.h"
 #include "LoudnessTable.h"
 #include "ProgramTable.h"
 #include <algorithm>
@@ -36,6 +37,15 @@ inline const LoudnessCurve& curveOf(Wave wave, int duty) {
     return WAVE_LOUDNESS[wave == Wave::Triangle ? 4 : wave == Wave::Saw ? 3 : duty >= 6 ? 2 : duty >= 3 ? 1 : 0];
 }
 
+inline float decibels(float x) { return 20.0f * std::log10(x); }
+
+// Glosnosc wedlug MIDI, dB: 0 = wszystko na 127. Velocity, volume i expression dzialaja jak w Sound Canvas VA.
+inline float midiDb(int velocity, const MidiChannel& c, float masterVolume) {
+    return gm(velocity) + gm(c.volume) + gm(c.expression) + (masterVolume < 1.0f ? gm(static_cast<int>(masterVolume * 127.0f)) : 0.0f);
+}
+inline constexpr float MEASURED = -8.3f; // midiDb przy velocity i volume 100: wtedy powstaly pomiary
+inline constexpr float REFERENCE = 0.62f; // amplituda pulse, przy ktorej je zrobiono
+
 // Korekta dB, gdy instrument gra na fali `wave`, a na pulse z wypelnieniem `duty`.
 inline float gainDb(const Program& p, Wave wave, float key, int duty) {
     const float own = at(PROGRAM_GAIN[indexOf(p)], key);
@@ -48,7 +58,6 @@ inline float gainDb(const Program& p, Wave wave, float key, int duty) {
 
 // O ile fonow trojkat zagra glosniej, niz nuta ma brzmiec: zawsze gra na pelnej glosnosci. `midiDb`: 0 = wszystko na 127.
 inline float triangleExcess(const Program& p, float key, float midiDb) {
-    constexpr float MEASURED = -8.3f; // velocity i volume 100
     return at(WAVE_LOUDNESS[4], key) - at(PROGRAM_LOUDNESS[indexOf(p)], key) - (midiDb - MEASURED);
 }
 

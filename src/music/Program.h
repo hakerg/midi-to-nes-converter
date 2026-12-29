@@ -19,7 +19,7 @@ struct Program {
     bool sustains() const { return decay2 <= 8.0f && kneeDb > -9.0f; } // syntezatory opadaja o kilka dB, fortepian o kilkadziesiat
 
     // Narastanie amplitudy 0..1 po `t` sekundach.
-    float attack(float t) const { return attackMs <= 0.0f ? 1.0f : std::min(1.0f, t / (attackMs * 0.002f)); }
+    static float attack(float t, float ms) { return ms <= 0.0f ? 1.0f : std::min(1.0f, t / (ms * 0.002f)); }
 
     // Spadek w dB po `t` sekundach od ataku. Wysokie struny gasna szybciej.
     float envelopeDb(float t, int key) const {

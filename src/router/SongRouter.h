@@ -17,6 +17,9 @@ public:
     bool vrc6 = true;
     int planned = 0, guessed = 0; // ile nut z planu, ile spoza pliku
 
+    // Wzmocnienie utworu; poza znanym miejscem srednie, jakie wychodzi w utworach.
+    float gain() const { return std::pow(10.0f, (places.empty() ? 1.0f : places.back().plan->gain) / 20.0f); }
+
     void reset() {
         places.clear();
         planned = guessed = 0;

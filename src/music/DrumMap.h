@@ -1,11 +1,17 @@
 #pragma once
+#include "../midi/MidiState.h"
 #include "SampleData.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <optional>
 #include <span>
+
+namespace drums {
+enum class Kit { Standard, Hard, Electronic, Analog, Orchestra, Brush };
+}
 
 // Uderzenie grane na kanale szumu albo DPCM.
 // Dobor brzmien i ich kolejnosc waznosci pochodza z InstrumentBase.h konwertera; dopisane sa
@@ -22,6 +28,10 @@ struct DrumSound {
     bool tone = false;      // efekt o okreslonej wysokosci (tonePitch): gra na wolnym pulse zamiast na szumie
     int peakVolume = 15;
     float weight = 0.5f; // istotnosc rytmiczna 0..1
+    int program = -1;    // >= 0: efekt GM, takze wziety przez zestaw perkusyjny
+    drums::Kit kit = drums::Kit::Standard;
+    int key = 60;        // klawisz wedlug GS: po nim i po zestawie znajduje sie korekte glosnosci
+    int setupKey = 0;    // klawisz, ktory naprawde zagrano
 
     bool usesSample() const { return !sample.empty(); }
     bool held() const { return riseFrames > 0; }
@@ -49,12 +59,11 @@ inline DrumSound dpcm(std::span<const uint8_t> sample, int rate, float weight) {
     return {.sample = sample, .rate = rate, .weight = weight};
 }
 
-enum class Kit { Standard, Hard, Electronic, Analog, Orchestra };
-
 inline Kit kitOf(int program) {
     if (program == 16) return Kit::Hard;
     if (program == 24) return Kit::Electronic;
     if (program >= 25 && program <= 30) return Kit::Analog;
+    if (program == 40) return Kit::Brush;
     if (program == 48) return Kit::Orchestra;
     return Kit::Standard;
 }
@@ -85,12 +94,55 @@ inline DrumSound single(std::span<const uint8_t> sample, int key, float weight) 
     return dpcm(sample, rateForSemitones(static_cast<float>(key - 60) * 0.5f), weight);
 }
 
-inline std::optional<DrumSound> fromKit(int program, int key) {
-    using namespace samples;
-    if (program == 56 || program == 57) return {}; // zestawy efektow
-    const Kit kit = kitOf(program);
-    const bool loud = kit == Kit::Hard || kit == Kit::Electronic;
+inline std::optional<DrumSound> fromProgram(int program, int key);
+inline std::optional<DrumSound> fromKey(Kit kit, int key);
 
+// Klawisze 13..34 znacza w XG co innego niz w GS: tu odpowiedniki z GS, a 25..28 w zestawie Brush. Sprawdzone w Yamaha S-YXG2006LE.
+inline int keyFromXg(int key) {
+    static constexpr std::array<int8_t, 22> KEYS = {86, 87, 27, 28, 29, 30, 39, 33, 33, 34, 31, 31, 38, 40, 39, 40, 38, 85, 38, 31, 36, 40};
+    return key >= 13 && key <= 34 ? KEYS[static_cast<size_t>(key - 13)] : key;
+}
+// Zestaw efektow GS (program 57): te same dzwieki, co w programach od 120.
+inline std::optional<DrumSound> fromEffects(int key) {
+    switch (key) {
+    case 58: return fromProgram(126, 60); // oklaski
+    case 70: return fromProgram(125, 60); // helikopter
+    case 72: return fromProgram(127, 60); // strzal
+    case 78: return fromProgram(123, 60); // ptaki
+    case 79:
+    case 80:
+    case 82: return fromProgram(122, 60); // deszcz, wiatr, morze
+    default: return {};
+    }
+}
+
+inline std::optional<DrumSound> fromKit(const MidiChannel& c, int key) {
+    if (c.program == 56 && !c.xg) return fromEffects(key);
+    if (c.program == 57 || c.program == 56 || (c.xg && c.bankMsb == 126 && c.program < 2)) return {}; // zestawy efektow
+    Kit kit = kitOf(c.program);
+    const bool dance = kit == Kit::Electronic || kit == Kit::Analog;
+    if (dance && key == (c.xg ? 28 : 52) && (c.xg || c.program != 25)) return fromProgram(119, 60); // talerz od tylu
+    if (c.xg && key >= 25 && key <= 28) kit = Kit::Brush;
+    if (c.xg) key = keyFromXg(key);
+    if (kit == Kit::Orchestra && !c.xg) {
+        if (key >= 27 && key <= 30) key = std::array{42, 44, 46, 51}[static_cast<size_t>(key - 27)];
+        if (key == 88) return fromProgram(126, 60);
+    }
+    if (c.xg && kit == Kit::Orchestra && key >= 41) kit = Kit::Standard; // Symphony Kit XG ma zwykle tomy
+    auto sound = fromKey(kit, key);
+    if (sound) sound->kit = kit, sound->key = key;
+    return sound;
+}
+
+// Uderzenie w zestawie, klawisz wedlug GS.
+inline std::optional<DrumSound> fromKey(Kit kit, int key) {
+    using namespace samples;
+    const bool loud = kit == Kit::Hard || kit == Kit::Electronic;
+    if (kit == Kit::Brush) { // miotelki: krotkie szurniecie, plasniecie, dlugie pociagniecie
+        if (key == 38) return noise(8, 7, 0.7f, false, false, 11);
+        if (key == 39) return noise(7, 9, 0.8f, false, false, 13);
+        if (key == 40) return noise(9, 22, 0.6f, false, false, 7);
+    }
     if (kit == Kit::Orchestra) {
         if (key == 35 || key == 36) return pitched(TIMPANI_SET, 33, key, 1.0f);
         if (key >= 41 && key <= 53) return pitched(TIMPANI_SET, 33, key, 0.51f);
@@ -110,6 +162,7 @@ inline std::optional<DrumSound> fromKit(int program, int key) {
     case 31: return dpcm(STICK, 15, 0.105f);
     case 32:
     case 33: return noise(12, 3, 0.25f, true, false, 10);
+    case 34: return noise(14, 10, 0.25f, true, false, 10);
     case 35:
     case 36:
         return dpcm(kit == Kit::Hard         ? std::span<const uint8_t>(HARD_KICK)
@@ -154,11 +207,15 @@ inline std::optional<DrumSound> fromKit(int program, int key) {
     case 69:
     case 70:
     case 82: return noise(14, 3, 0.25f, false, false, 9);
+    case 71: return noise(14, 5, 0.3f, true, false, 10); // gwizdek: krotki LFSR daje tu ton 2,4 kHz
+    case 72: return noise(14, 22, 0.3f, true, false, 10);
     case 73: return noise(10, 4, 0.25f, true, false, 10);
     case 74: return noise(10, 9, 0.25f, true, false, 10);
     case 75: return dpcm(STICK, 15, 0.105f);
     case 76: return dpcm(STICK, 15, 0.12f);
     case 77: return dpcm(STICK, 14, 0.12f);
+    case 78: return noise(12, 5, 0.25f, true, false, 10); // cuica, 600 Hz
+    case 79: return noise(12, 12, 0.25f, true, false, 10);
     case 80: return noise(15, 5, 0.25f, true);
     case 81: return noise(15, 16, 0.3f, true);
     case 83: return noise(14, 8, 0.25f, true, false, 10);
@@ -195,7 +252,7 @@ inline std::optional<float> tonePitch(int program, float t, int key) {
 }
 
 // Programy melodyczne, ktore na NES brzmia jak perkusja.
-inline std::optional<DrumSound> fromProgram(int program, int key) {
+inline std::optional<DrumSound> programSound(int program, int key) {
     using namespace samples;
     switch (program) {
     case 47: return pitched(TIMPANI_SET, 33, key, 0.51f);
@@ -225,6 +282,43 @@ inline std::optional<DrumSound> fromProgram(int program, int key) {
         return held(10.3f - static_cast<float>(key - 60) / 7.5f, 1, static_cast<int>(57.0f * std::exp2(static_cast<float>(60 - key) / 28.0f)), 6);
     default: return {};
     }
+}
+
+inline std::optional<DrumSound> fromProgram(int program, int key) {
+    auto sound = programSound(program, key);
+    if (sound) sound->program = program, sound->key = key;
+    return sound;
+}
+
+// Efekty GM (od 119) maja w bankach GS odmiany. Morze, helikopter i strzal to takze deszcz, wiatr, odrzutowiec czy wybuch, wiec
+// szum do nich pasuje, ale telefon to tez drzwi i skrecze, a oklaski smiech. Banki od 64, np. 99 w Roland SD-90, to inne instrumenty.
+inline bool isEffect(const MidiChannel& c) {
+    const bool noisy = c.program == 119 || c.program == 122 || c.program == 125 || c.program == 127;
+    return c.bankMsb == 0 || c.bankMsb == 121 || (noisy && c.bankMsb < 64);
+}
+// Bank 64 w XG to same efekty; w Yamaha S-YXG2006LE szumi z nich tylko deszcz (32), pozostalych nie ma czym zagrac.
+inline bool isXgEffect(const MidiChannel& c) { return c.xg && c.bankMsb == 64; }
+
+// Dzwiek szumu, DPCM albo efekt, ktory kanal zagra zamiast zwyklej nuty.
+inline std::optional<DrumSound> soundOf(const MidiChannel& c, int key) {
+    if (c.drums) {
+        auto sound = fromKit(c, key);
+        if (sound) sound->setupKey = key;
+        return c.drumLevel[static_cast<size_t>(key)] == 0 ? std::nullopt : sound; // wyciszony takze na DPCM
+    }
+    if (isXgEffect(c)) return c.program == 32 ? fromProgram(122, key) : std::nullopt;
+    return c.program >= 119 && !isEffect(c) ? std::nullopt : fromProgram(c.program, key);
+}
+// Fabryczna glosnosc bebnow w Sound Canvas VA (NRPN 1Ah, zestaw Standard, klawisze 27..87). W XG kazdy ma 127.
+inline int factoryLevel(int key) {
+    static constexpr std::array<uint8_t, 61> LEVELS = {
+        79, 107, 87, 91, 115, 127, 103, 103, 127, 127, 127, 99, 117, 127, 116, 105, 116, 85, 116, 115, 116, 116, 127, 116, 112, 111, 99, 119, 90, 116, 111,
+        105, 105, 100, 94, 93, 84, 114, 127, 127, 91, 91, 90, 107, 79, 83, 107, 111, 110, 107, 107, 83, 87, 95, 95, 120, 119, 123, 123, 127, 127};
+    return key >= 27 && key <= 87 ? LEVELS[static_cast<size_t>(key - 27)] : 127;
+}
+inline bool sameHat(int a, int b) { // otwarty hi-hat zamyka sie pod kazdym innym
+    const auto hat = [](int k) { return k == 42 || k == 44 || k == 46; };
+    return hat(a) && hat(b);
 }
 
 } // namespace drums

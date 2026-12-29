@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -11,9 +12,12 @@ struct MidiChannel {
     uint8_t volume = 100;
     uint8_t expression = 127;
     uint8_t modulation = 0;
-    uint8_t rpnMsb = 127, rpnLsb = 127;
+    uint8_t rpnMsb = 127, rpnLsb = 127, nrpnMsb = 127, nrpnLsb = 127;
+    uint8_t attackTime = 64, releaseTime = 64; // CC73, CC72
+    std::array<int8_t, 128> drumLevel = noDrumLevels(); // glosnosc jednego bebna; -1 = fabryczna
     bool sustain = false;
     bool drums = false;
+    bool xg = false;     // system XG: inne klawisze perkusji i banki
     bool portamento = false;
     uint8_t portamentoTime = 0;
     int lastKey = -1;    // ostatnio zagrany klawisz: stad sunie nastepna nuta
@@ -22,6 +26,13 @@ struct MidiChannel {
     float bendRange = 2.0f;
     float fineTune = 0.0f;
     float coarseTune = 0.0f;
+
+    static constexpr std::array<int8_t, 128> noDrumLevels() { std::array<int8_t, 128> a{}; a.fill(-1); return a; }
+
+    // Ile razy dluzej narasta i zanika: w Sound Canvas VA (zmierzone) co 16 wartosci 4 razy, narastanie najwyzej okolo 2 s.
+    static float timeScale(uint8_t value) { return std::exp2(static_cast<float>(value - 64) / 8.0f); }
+    float attackMs(float ms) const { return attackTime == 64 ? ms : std::min(std::max(ms, 2000.0f), std::max(ms, 15.0f) * timeScale(attackTime)); }
+    float releaseRate(float rate) const { return rate / timeScale(releaseTime); }
 
     float pitchOffset() const { return static_cast<float>(bend) / 8192.0f * bendRange + fineTune + coarseTune; }
 
@@ -64,14 +75,13 @@ public:
         channels = {};
         channels[9].drums = true;
         masterVolume = 1.0f;
-        xg = false;
     }
 
     void setProgram(int ch, uint8_t program) {
         MidiChannel& c = channels[static_cast<size_t>(ch)];
         c.program = program;
         // W XG kanal perkusyjny wybiera sie bankiem, a bank zaczyna dzialac przy zmianie programu.
-        if (xg)
+        if (c.xg)
             c.drums = c.bankMsb == 127 || c.bankMsb == 126 || (ch == 9 && c.bankMsb == 0);
     }
 
@@ -91,10 +101,12 @@ public:
         case 64: c.sustain = value >= 64; break;
         case 65: c.portamento = value >= 64; break;
         case 84: c.glideFrom = value; break;
-        case 98:
-        case 99: c.rpnMsb = c.rpnLsb = 127; break; // NRPN: kolejne Data Entry nie dotyczy RPN
-        case 100: c.rpnLsb = value; break;
-        case 101: c.rpnMsb = value; break;
+        case 72: c.releaseTime = value; break;
+        case 73: c.attackTime = value; break;
+        case 98: c.nrpnLsb = value, c.rpnMsb = c.rpnLsb = 127; break; // kolejne Data Entry dotyczy tego, co wybrano ostatnio
+        case 99: c.nrpnMsb = value, c.rpnMsb = c.rpnLsb = 127; break;
+        case 100: c.rpnLsb = value, c.nrpnMsb = c.nrpnLsb = 127; break;
+        case 101: c.rpnMsb = value, c.nrpnMsb = c.nrpnLsb = 127; break;
         case 121: c.resetControllers(); break;
         default: break;
         }
@@ -107,32 +119,53 @@ public:
             masterVolume = static_cast<float>(d[6]) / 127.0f;
             return SysEx::MasterVolume;
         }
-        if (d.size() >= 9 && d[1] == 0x43 && (d[2] & 0xF0) == 0x10 && d[3] == 0x4C && d[4] == 0 && d[5] == 0 &&
-            (d[6] == 0x7E || d[6] == 0x7F))
-            return systemReset(true);
+        if (d.size() >= 9 && d[1] == 0x43 && (d[2] & 0xF0) == 0x10 && d[3] == 0x4C) { // XG: adres d[4..6], wartosc d[7]
+            if (d[4] == 0 && d[5] == 0 && (d[6] == 0x7E || d[6] == 0x7F))
+                return systemReset(true);
+            if (d[4] == 0 && d[5] == 0 && d[6] == 4) {
+                masterVolume = static_cast<float>(d[7] & 127) / 127.0f;
+                return SysEx::MasterVolume;
+            }
+            if (d[4] == 8 && d[5] < CHANNELS && d[6] == 7) { // PART MODE
+                channels[d[5]].drums = d[7] != 0;
+                channels[d[5]].bankMsb = d[7] != 0 ? 127 : 0;
+                return SysEx::DrumPartChanged;
+            }
+            if ((d[4] & 0xF0) == 0x30 && d[6] == 2) // DRUM SETUP: glosnosc
+                for (MidiChannel& c : channels)
+                    if (c.drums) c.drumLevel[d[5] & 127] = static_cast<int8_t>(d[7] & 127);
+        }
         if (d.size() >= 11 && d[1] == 0x41 && d[3] == 0x42 && d[4] == 0x12) {
             if ((d[5] == 0x40 || d[5] == 0x00) && d[6] == 0x00 && d[7] == 0x7F)
                 return systemReset(false);
+            if (d[5] == 0x40 && d[6] == 0x00 && d[7] == 0x04) {
+                masterVolume = static_cast<float>(d[8] & 127) / 127.0f;
+                return SysEx::MasterVolume;
+            }
             if (d[5] == 0x40 && (d[6] & 0xF0) == 0x10 && d[7] == 0x15) { // USE FOR RHYTHM PART
                 const int part = d[6] & 0x0F; // GS: blok 0 to kanal 10, 1..9 to 1..9, dalej 11..16
                 const int ch = part == 0 ? 9 : part <= 9 ? part - 1 : part;
                 channels[static_cast<size_t>(ch)].drums = d[8] != 0;
                 return SysEx::DrumPartChanged;
             }
+            if (d[5] == 0x41 && (d[6] & 0x0F) == 2) // DRUM SETUP: glosnosc
+                for (MidiChannel& c : channels)
+                    if (c.drums) c.drumLevel[d[7] & 127] = static_cast<int8_t>(d[8] & 127);
         }
         return SysEx::Ignored;
     }
 
 private:
-    bool xg = false;
-
     SysEx systemReset(bool isXg) {
         reset();
-        xg = isXg;
+        for (MidiChannel& c : channels) c.xg = isXg;
         return SysEx::SystemReset;
     }
 
     static void dataEntry(MidiChannel& c, uint8_t value) {
+        if (c.nrpnMsb == 0x1A) c.drumLevel[c.nrpnLsb & 127] = static_cast<int8_t>(value);
+        if (c.nrpnMsb == 1 && c.nrpnLsb == 0x63) c.attackTime = value;
+        if (c.nrpnMsb == 1 && c.nrpnLsb == 0x66) c.releaseTime = value;
         if (c.rpnMsb != 0)
             return;
         if (c.rpnLsb == 0)

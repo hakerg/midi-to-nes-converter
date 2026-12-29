@@ -54,6 +54,8 @@ struct ArrangeParams {
     float over = 5.0f;       // to samo dla pozostalych partii
     float saw = 0.5f;        // wolna pila przyjmuje: 1 = kazda partie pulse, 0.5 = tylko samodzielna linie, dla ktorej zabraklo pulse
     // Te same dzwieki na kilku kanalach
+    float bassTo = -3.0f;    // fony; o tyle glosniej niz w SCVA ma srednio grac trojkat
+    float balance = 1.0f;    // 1 = wzmocnienie utworu dopasowane do trojkata
     float detune = 10.0f;     // centy...
     float detuneHz = 1.0f;    // ...ale najwyzej tyle Hz...
     float detuneMin = 7.0f;   // ...i nie mniej niz tyle centow
@@ -76,7 +78,7 @@ struct ArrangeParams {
             Entry{"aUnison", &P::unison, 0, 60}, Entry{"aCrowd", &P::crowd, 0, 60}, Entry{"aQuiet", &P::quiet, 5, 60}, Entry{"aHand", &P::hand, 0, 24}, Entry{"aRing", &P::ring, 0, 1}, Entry{"aGap", &P::gap, 0.2f, 4},
             Entry{"aMiss", &P::miss, 0, 0.3f}, Entry{"aRun", &P::run, 0.5f, 12}, Entry{"aMove", &P::move, 0, 1}, Entry{"aChordMiss", &P::chordMiss, 0, 0.3f}, Entry{"aChordRun", &P::chordRun, 0.5f, 60},
             Entry{"aStretch", &P::stretch, 0, 1000}, Entry{"aEcho", &P::echo, 0, 100}, Entry{"aSame", &P::same, 0, 1}, Entry{"aFade", &P::fade, 4, 40}, Entry{"aBassKey", &P::bassKey, 45, 65}, Entry{"aBassLine", &P::bassLine, 1, 20}, Entry{"aBassAll", &P::bassAll, 0, 1}, Entry{"aBassOver", &P::bassOver, 0, 25}, Entry{"aOver", &P::over, 0, 15},
-            Entry{"aTriangle", &P::triangle, 0, 1}, Entry{"aSaw", &P::saw, 0, 1}, Entry{"aDetune", &P::detune, 0, 30}, Entry{"aDetuneHz", &P::detuneHz, 0.1f, 100}, Entry{"aArpKey", &P::arpKey, 0, 127}, Entry{"aEchoKey", &P::echoKey, 0, 127}, Entry{"aArpAlways", &P::arpAlways, 0, 1}, Entry{"aArpChords", &P::arpChords, 0, 1}, Entry{"aArpShare", &P::arpShare, 0, 1}, Entry{"aDetuneMin", &P::detuneMin, 0, 30}, Entry{"aDetuneOctave", &P::detuneOctave, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}};
+            Entry{"aTriangle", &P::triangle, 0, 1}, Entry{"aSaw", &P::saw, 0, 1}, Entry{"aBalance", &P::balance, 0, 1}, Entry{"aBassTo", &P::bassTo, -12, 12}, Entry{"aDetune", &P::detune, 0, 30}, Entry{"aDetuneHz", &P::detuneHz, 0.1f, 100}, Entry{"aArpKey", &P::arpKey, 0, 127}, Entry{"aEchoKey", &P::echoKey, 0, 127}, Entry{"aArpAlways", &P::arpAlways, 0, 1}, Entry{"aArpChords", &P::arpChords, 0, 1}, Entry{"aArpShare", &P::arpShare, 0, 1}, Entry{"aDetuneMin", &P::detuneMin, 0, 30}, Entry{"aDetuneOctave", &P::detuneOctave, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}};
         return table;
     }
 };
@@ -112,6 +114,7 @@ public:
         int arpOf = -1; // gra na przemian z ta nuta na jej kanale
     };
     std::vector<SongNote> notes; // rosnaco wedlug start
+    float gain = 0.0f; // dB; o ile glosniej graja wszystkie kanaly poza trojkatem i DPCM, ktore regulacji nie maja
 
     explicit Arrangement(const MidiFile& file, const ArrangeParams& params = defaultArrange, int port = -1) : p(params), slots(slotsFor(params)) {
         for (const MidiFileEvent& e : file.events) {
@@ -128,6 +131,7 @@ public:
         findRoles();
         makePhrases();
         const auto before = phrases;
+        balance();
         placePhrases();
         for (size_t i = 0; i < notes.size(); i++) weighArpeggio(i);
         if (!arpParts.empty()) { // od nowa: ich nizsze glosy nie potrzebuja kanalow
@@ -140,6 +144,7 @@ public:
         }
         letRing();
         assignVoices();
+        balance();
         for (size_t i = 0; i < notes.size(); i++) index[static_cast<size_t>(notes[i].channel * 128 + notes[i].key)].push_back(static_cast<int>(i));
     }
 
@@ -223,7 +228,6 @@ private:
             for (t = 0.1f; t < 20.0f && g.envelopeDb(t, key) > -p.fade;) t += 0.05f;
         return static_cast<double>(t);
     }
-    static float midiDb(int velocity, const MidiChannel& c) { return loudness::gm(velocity) + loudness::gm(c.volume) + loudness::gm(c.expression); }
 
     void findNeed(SongNote& n) const {
         const double end = std::min(n.end, n.natural);
@@ -245,7 +249,7 @@ private:
                 return true;
             });
             const Program& g = PROGRAM_TABLE[c.program];
-            if (kind == 0x80 || d2 == 0 || c.drums || !melodic(g) || drums::fromProgram(c.program, key)) return;
+            if (kind == 0x80 || d2 == 0 || c.drums || drums::isXgEffect(c) || !melodic(g) || drums::soundOf(c, key)) return;
             SongNote n;
             n.start = again >= 0 ? notes[static_cast<size_t>(again)].start : time;
             n.channel = ch;
@@ -255,7 +259,7 @@ private:
             n.part = ch * 128 + static_cast<int>(loudness::indexOf(g));
             n.pitch = static_cast<float>(key) + c.pitchOffset();
             n.natural = n.start + fadeTime(g, key);
-            const float db = midiDb(n.velocity, c);
+            const float db = loudness::midiDb(n.velocity, c, midi.masterVolume);
             n.level = db + loudness::importance(g);
             n.excess = loudness::triangleExcess(g, static_cast<float>(key), db);
             if (again >= 0) {
@@ -270,7 +274,7 @@ private:
             if (d1 == 7 || d1 == 11) // dzwiek, ktory narasta sterownikiem, jest tak wazny jak jego szczyt
                 for (const int i : pressed) {
                     SongNote& n = notes[static_cast<size_t>(i)];
-                    const float db = midiDb(n.velocity, c);
+                    const float db = loudness::midiDb(n.velocity, c, midi.masterVolume);
                     n.level = std::max(n.level, db + loudness::importance(*n.program));
                     n.excess = std::min(n.excess, loudness::triangleExcess(*n.program, static_cast<float>(n.key), db));
                 }
@@ -320,6 +324,34 @@ private:
             auto& b = busy[static_cast<size_t>(n.pool)];
             for (size_t t = std::max(cell(n.start) + 1, cell(n.need)), last = cell(n.rings); t < last && t < b.size() && b[t] < slots[static_cast<size_t>(n.pool)]; t++) b[t]++, n.need = static_cast<double>(t + 1) * STEP;
         }
+    }
+
+    // Jedno wzmocnienie na utwor. Trojkat gra zawsze tak samo glosno, wiec to reszta dopasowuje sie do niego: cicho zapisany
+    // utwor inaczej mialby huczacy bas. Najglosniejsze nuty zostaja miedzy polowa a pelnia skali. Przed rozdaniem kanalow
+    // liczy sie to, co moze zagrac trojkat, a potem to, co naprawde gra.
+    void balance() {
+        double time = 0.0, excess = 0.0;
+        std::vector<std::pair<float, double>> rest; // glosnosc wobec pelnej skali, czas
+        double all = 0.0;
+        for (const SongNote& n : notes) {
+            const double t = length(n);
+            const bool placed = n.voice >= 0 || n.arpOf >= 0;
+            const bool tri = placed ? n.voice == TRIANGLE : n.low && !n.top && n.pitch < p.bassKey;
+            if (tri) time += t, excess += t * n.excess;
+            else {
+                const Wave wave = placed ? (n.voice == SAW ? Wave::Saw : Wave::Pulse) : n.program->wave == Wave::Saw ? Wave::Saw : Wave::Pulse;
+                const float db = n.level - loudness::importance(*n.program) - loudness::MEASURED + loudness::decibels(loudness::REFERENCE) + loudness::gainDb(*n.program, wave, n.pitch, n.program->duty);
+                rest.emplace_back(wave == Wave::Saw ? db - 3.0f : db, t), all += t;
+            }
+        }
+        if (rest.empty()) return;
+        std::ranges::sort(rest, std::greater{});
+        double louder = 0.0;
+        size_t i = 0;
+        while (i + 1 < rest.size() && (louder += rest[i].second) < 0.02 * all) i++;
+        const float peak = rest[i].first;
+        const float wanted = time > 0.02 * all ? static_cast<float>(excess / time) - p.bassTo : -3.0f - peak;
+        gain = p.balance < 0.5f ? 0.0f : std::clamp(wanted, -6.0f - peak, 0.0f - peak);
     }
 
     // Miejsce kazdej nuty: skrajna w calym utworze, ktory glos swojej partii.
@@ -613,7 +645,7 @@ private:
     std::vector<Pool> poolsFor(const Phrase& f, bool copy) const {
         const Program& g = *notes[static_cast<size_t>(f.notes.front())].program;
         float excess = 0.0f, tolerance = 0.0f;
-        for (const int i : f.notes) excess += notes[static_cast<size_t>(i)].excess, tolerance += loudness::triangleTolerance(g, notes[static_cast<size_t>(i)].pitch);
+        for (const int i : f.notes) excess += notes[static_cast<size_t>(i)].excess - gain, tolerance += loudness::triangleTolerance(g, notes[static_cast<size_t>(i)].pitch);
         excess = (excess - tolerance) / static_cast<float>(f.notes.size());
         const bool tri = excess < (f.bass ? p.bassOver : p.over);
         std::vector<Pool> list;

@@ -28,7 +28,6 @@ struct DrumHit {
     double start = 0.0;
     float amplitude = 0.0f;
     float value = 0.0f;
-    int program = 0;
     float gain = 1.0f; // proporcja glosnosci z Sound Canvas VA
 
     bool keyDown = true;       // tylko dzwieki trwajace
@@ -162,18 +161,7 @@ private:
     static constexpr int EFFECT = -1; // Voice::noteId
     static constexpr float ACCENT = 1.0f;       // o ile glosniejszy jest sam poczatek nuty
     static constexpr float ACCENT_TIME = 0.06f; // s
-    static constexpr float REFERENCE = 0.62f; // amplituda nuty o velocity i volume 100, przy niej mierzono LoudnessTable.h
 
-    // Efekty GM (od 119) maja w bankach GS odmiany. Morze, helikopter i strzal to takze deszcz, wiatr, odrzutowiec czy wybuch, wiec
-    // szum do nich pasuje, ale telefon to tez drzwi i skrecze, a oklaski smiech. Banki od 64, np. 99 w Roland SD-90, to inne instrumenty.
-    static bool isEffect(const MidiChannel& c) {
-        const bool noisy = c.program == 119 || c.program == 122 || c.program == 125 || c.program == 127;
-        return c.bankMsb == 0 || c.bankMsb == 121 || (noisy && c.bankMsb < 64);
-    }
-    static std::optional<DrumSound> drumFor(const MidiChannel& c, int key) {
-        if (!c.drums && c.program >= 119 && !isEffect(c)) return {};
-        return c.drums ? drums::fromKit(c.program, key) : drums::fromProgram(c.program, key);
-    }
     static bool isMelodic(const Program& p) { return p.wave == Wave::Pulse || p.wave == Wave::Triangle || p.wave == Wave::Saw; }
 
     // Partia prowadzaca gra najwezszym pulse, przez co odcina sie od tla. Pozostale maja wypelnienie swojego instrumentu.
@@ -183,10 +171,10 @@ private:
 
     void noteOn(int ch, int key, int velocity) {
         MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
-        if (const auto sound = drumFor(c, key)) {
+        if (const auto sound = drums::soundOf(c, key)) {
             if (sound->held()) {
                 std::erase_if(held, [=](const DrumHit& s) { return s.channel == ch && s.key == key; });
-                held.push_back({.sound = sound, .channel = ch, .key = key, .velocity = velocity, .start = time, .program = c.program, .gain = noiseGain(c, key)});
+                held.push_back({.sound = sound, .channel = ch, .key = key, .velocity = velocity, .start = time, .gain = noiseGain(c, *sound)});
                 setAmplitude(held.back());
                 return;
             }
@@ -197,7 +185,7 @@ private:
             return;
         }
         const Program& program = PROGRAM_TABLE[c.program];
-        if (c.drums || !isMelodic(program))
+        if (c.drums || drums::isXgEffect(c) || !isMelodic(program))
             return;
         const float glide = c.glideStart(key);
         // Ta sama nuta podwojona w jednej chwili zastepuje poprzednia, zanim router ja zobaczy.
@@ -223,7 +211,8 @@ private:
 
     void noteOff(int ch, int key) {
         for (DrumHit& s : held)
-            if (s.channel == ch && s.key == key) s.keyDown = false;
+            if (s.channel == ch && s.key == key && (!midi.channels[static_cast<size_t>(ch)].drums || s.sound->decayFrames == drums::FOREVER))
+                s.keyDown = false; // w perkusji puszczenie klawisza konczy tylko dzwieki bez konca
         releaseHeld(ch);
         for (Note& n : notes)
             if (n.channel == ch && n.key == key && n.keyDown)
@@ -274,20 +263,15 @@ private:
     }
 
     static void setLevel(Note& n, const MidiChannel& c, float masterVolume) {
-        const float midi = midiLevel(n.velocity, c, masterVolume);
+        const float midi = loudness::midiDb(n.velocity, c, masterVolume);
         n.level = midi + loudness::importance(*n.program);
         n.excess = loudness::triangleExcess(*n.program, static_cast<float>(n.key), midi);
     }
     // Krzywa GM: kwadrat velocity, volume i expression, tak samo jak w Sound Canvas VA.
-    static float midiGain(int velocity, const MidiChannel& c, float masterVolume) {
+    float midiGain(int velocity, const MidiChannel& c, float masterVolume) const {
         const float x = static_cast<float>(velocity) / 100.0f * static_cast<float>(c.volume) / 100.0f * static_cast<float>(c.expression) / 127.0f * masterVolume;
-        return REFERENCE * x * x;
+        return loudness::REFERENCE * router.gain() * x * x;
     }
-    static float midiLevel(int velocity, const MidiChannel& c, float masterVolume) { // dB, 0 = wszystko na 127
-        return loudness::gm(velocity) + loudness::gm(c.volume) + loudness::gm(c.expression) +
-               (masterVolume < 1.0f ? loudness::gm(static_cast<int>(masterVolume * 127.0f)) : 0.0f);
-    }
-
     void updateNotes() {
         for (Note& n : notes) {
             const MidiChannel& c = midi.channels[static_cast<size_t>(n.channel)];
@@ -300,7 +284,7 @@ private:
                 n.pitch += 0.5f * static_cast<float>(c.modulation) / 127.0f * std::sin(6.2832f * 5.5f * age);
             n.envelope = n.program->envelopeDb(age, n.key);
             if (n.releaseTime >= 0.0 && time > n.releaseTime)
-                n.envelope -= n.program->releaseRate * static_cast<float>(time - n.releaseTime);
+                n.envelope -= midi.channels[static_cast<size_t>(n.channel)].releaseRate(n.program->releaseRate) * static_cast<float>(time - n.releaseTime);
         }
         const auto before = notes.size();
         std::erase_if(notes, [this](const Note& n) {
@@ -343,7 +327,7 @@ private:
             for (const size_t i : {size_t{VRC_PULSE2}, size_t{VRC_PULSE1}, size_t{PULSE2}, size_t{PULSE1}}) {
                 if (used[i] || (!router.vrc6 && i >= VRC_PULSE1)) continue;
                 used[i] = true;
-                const auto pitch = drums::tonePitch(s.program, static_cast<float>(time - s.start), s.key);
+                const auto pitch = drums::tonePitch(s.sound->program, static_cast<float>(time - s.start), s.key);
                 const float bend = midi.channels[static_cast<size_t>(s.channel)].pitchOffset();
                 voices[i] = {};
                 voices[i].noteId = EFFECT;
@@ -428,22 +412,23 @@ private:
         const Wave wave = n.voice == TRIANGLE ? Wave::Triangle : n.voice == SAW ? Wave::Saw : Wave::Pulse;
         const double held = n.releaseTime >= 0.0 ? std::min(time, n.releaseTime) : time; // puszczony klawisz przerywa narastanie
         const float accent = 1.0f + ACCENT * std::max(0.0f, 1.0f - n.age(time) / ACCENT_TIME);
-        const float amplitude = midiGain(n.velocity, c, midi.masterVolume) * n.program->attack(n.age(held) + DT) * accent *
+        const float amplitude = midiGain(n.velocity, c, midi.masterVolume) * Program::attack(n.age(held) + DT, c.attackMs(n.program->attackMs)) * accent *
                                 std::pow(10.0f, (envelope + loudness::gainDb(*n.program, wave, n.pitch, dutyOf(n))) / 20.0f);
         return std::min(amplitude, wave == Wave::Saw ? 1.4f : 1.0f); // pila ma zapas: 42 stopnie zamiast 30
     }
 
-    static float noiseGainDb(const MidiChannel& c, int key) {
-        if (!c.drums)
-            return loudness::at(PROGRAM_GAIN[c.program], static_cast<float>(key));
-        return key < 27 || key > 87 ? 0.0f : DRUM_GAIN[static_cast<size_t>(drums::kitOf(c.program))][static_cast<size_t>(key - 27)];
+    static float noiseGain(const MidiChannel& c, const DrumSound& s) {
+        float db = s.program >= 0 ? loudness::at(PROGRAM_GAIN[static_cast<size_t>(s.program)], static_cast<float>(s.key))
+                         : s.key < 27 || s.key > 87 ? 0.0f : DRUM_GAIN[static_cast<size_t>(s.kit)][static_cast<size_t>(s.key - 27)];
+        if (const int level = c.drumLevel[static_cast<size_t>(s.setupKey)]; level >= 0 && c.drums)
+            db += loudness::gm(level) - (c.xg ? 0.0f : loudness::gm(drums::factoryLevel(s.key)));
+        return std::pow(10.0f, db / 20.0f);
     }
 
     // Kanal szumu, jak nuty, przez caly czas slucha glosnosci kanalu MIDI. DPCM jej nie ma.
     void setAmplitude(DrumHit& s) const {
         s.amplitude = std::min(1.0f, midiGain(s.velocity, midi.channels[static_cast<size_t>(s.channel)], midi.masterVolume) * s.gain);
     }
-    static float noiseGain(const MidiChannel& c, int key) { return std::pow(10.0f, noiseGainDb(c, key) / 20.0f); }
 
     static float drumValue(const DrumSound& sound, float amplitude) { return sound.weight * (0.4f + 0.6f * std::min(1.0f, amplitude)); }
 
@@ -461,11 +446,11 @@ private:
             const bool sameHit = slot.channel == ch && slot.key == key && time - slot.start > 0.02;
             // Slychac poczatki uderzen, nie ich ogony: rownie wazny dzwiek zawsze przerywa trwajacy, chyba ze graja razem.
             const bool equal = time - slot.start > CHORD && sound.weight >= slot.sound->weight;
-            if (!sameHit && !equal && value < slot.value * std::max(0.0f, left) * (sound.usesSample() ? DRUM_STEAL : 1.0f))
+            if (!sameHit && !equal && !(slot.channel == ch && drums::sameHat(key, slot.key)) && value < slot.value * std::max(0.0f, left) * (sound.usesSample() ? DRUM_STEAL : 1.0f))
                 return false;
         }
         slot = {.sound = sound, .hitId = slot.hitId + 1, .channel = ch, .key = key, .velocity = velocity, .start = time,
-                .amplitude = std::min(1.0f, amplitude), .value = value, .gain = noiseGain(c, key)};
+                .amplitude = std::min(1.0f, amplitude), .value = value, .gain = noiseGain(c, sound)};
         if (!sound.usesSample()) setAmplitude(slot);
         return true;
     }
