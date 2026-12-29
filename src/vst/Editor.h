@@ -52,8 +52,8 @@ public:
 
 private:
     static constexpr const wchar_t* CLASS = L"NesVrc6Editor";
-    static constexpr int WIDTH = 460, HEIGHT = 472, MARGIN = 18;
-    static constexpr int FILE_Y = 52, BARS_Y = 146, BARS_H = 44, ROWS_Y = 236, ROW_H = 36, HINT_Y = 426;
+    static constexpr int WIDTH = 460, HEIGHT = 508, MARGIN = 18;
+    static constexpr int FILE_Y = 52, BARS_Y = 146, BARS_H = 44, ROWS_Y = 236, ROW_H = 36, HINT_Y = 462;
     static constexpr int TRACK_X = 150, TRACK_W = 220;
     enum Font { Title, Strong, Body, Small };
     static constexpr std::array<int, 4> FONT_SIZE = {20, 14, 13, 12};
@@ -66,6 +66,7 @@ private:
     };
     static constexpr std::array<Row, Settings::COUNT> ROWS = {{
         {Settings::Volume, L"Volume", L"Output level. The loudest songs reach about 75% of full scale at 50%."},
+        {Settings::Vrc6, L"VRC6 expansion", L"Two more pulses and a sawtooth. Off: only the channels of the NES itself,\nso fewer notes fit. Takes effect from the next song."},
         {Settings::Analyse, L"Analyse whole song", L"Read the MIDI file before playing and arrange all of it at once.\nNeeds foo_midi with the song path patch."},
         {Settings::Instant, L"No delay when analysed", L"An analysed song needs no look-ahead, so it can play without the delay."},
         {Settings::Delay, L"Delay", L"How far ahead notes are known when a song is not analysed.\nBelow 500 ms more melodies are cut; above it nothing improves."},
@@ -139,7 +140,7 @@ private:
         SetBkMode(dc, TRANSPARENT);
         fill(dc, 0, 0, WIDTH + 1, HEIGHT + 1, BACK);
         write(dc, L"NES VRC6", MARGIN, 12, 200, 30, Title, TEXT);
-        write(dc, L"2A03 + VRC6", WIDTH - MARGIN - 200, 12, 200, 30, Small, DIM, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        write(dc, settings.on(Settings::Vrc6) ? L"2A03 + VRC6" : L"2A03", WIDTH - MARGIN - 200, 12, 200, 30, Small, DIM, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
         const auto now = status::board().latest();
         const Message m = describe(now);
@@ -156,8 +157,9 @@ private:
             const int h = static_cast<int>(std::lround(busy * BARS_H));
             fill(dc, x, BARS_Y, bar, BARS_H, PANEL);
             fill(dc, x, BARS_Y + BARS_H - h, bar, h, ACCENT);
-            write(dc, CHANNEL_NAMES[i], x - 4, BARS_Y + BARS_H + 3, bar + 8, 16, Small, DIM, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            write(dc, now ? std::to_wstring(std::lround(busy * 100.0f)) + L"%" : L"-", x - 4, BARS_Y + BARS_H + 18, bar + 8, 16, Small, TEXT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            const bool absent = i >= 2 && i <= 4 && busy == 0.0f && !settings.on(Settings::Vrc6);
+            write(dc, CHANNEL_NAMES[i], x - 4, BARS_Y + BARS_H + 3, bar + 8, 16, Small, absent ? LINE : DIM, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            write(dc, now && !absent ? std::to_wstring(std::lround(busy * 100.0f)) + L"%" : L"-", x - 4, BARS_Y + BARS_H + 18, bar + 8, 16, Small, absent ? LINE : TEXT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
         for (size_t i = 0; i < ROWS.size(); i++) {

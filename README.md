@@ -19,6 +19,7 @@ The plugin has a window (in foobar2000: the *Configure* button next to the playe
 | Setting | Default | Meaning |
 |---|---|---|
 | Volume | 50% | |
+| VRC6 expansion | on | two more pulses and a sawtooth; off: only the channels of the NES itself (from the next song) |
 | Analyse whole song | on | arrange the whole song before playing ("Knowing the whole song"); needs the patched foo_midi |
 | No delay when analysed | on | an analysed song plays without the delay |
 | Delay | 500 ms | how far ahead notes are known when a song is not analysed, 0-1000 ms |
@@ -103,6 +104,8 @@ The plugin is not told where in the song it is, so `SongRouter` recognises the p
 **Quiet octaves.** A part often plays its melody with a quieter copy one or two octaves higher. The highest note used to count as the melody, so the copy stayed and the real, louder line was dropped as an inner chord voice (Pokemon SM, Battle! VS Red/Blue, 2:10). A note at least 3 dB quieter than a simultaneous note of its part one or two octaves below now ranks behind the part's real voices. Below C3 this holds at any loudness: in left-hand octaves the lower note is the bass and the upper one only colours it, so it ranks as an inner voice instead of the top one (the piano near the end of onestop.mid lost its chords to such octaves: between 180 and 190 s its lower voices now play 17 s of 20 instead of 1). Without low arpeggios 26.5% of the time of the song's lowest notes would be unplayed; with this rule it is 25.1%, as before. The AI score of both changes together is the same as before (+0.002 and -0.001 +-0.003 on two sets of 80 songs, -0.004 and -0.003 without the path).
 
 **Second voice of a solo.** The lower voices of a part get half of the bonus that its top voice gets for leading the song, so the harmony of a solo goes before background chords. The AI score does not change (0.000 +-0.0003).
+
+**Without VRC6** the same rules arrange the song for two pulses and the triangle (noise and DPCM are not affected). Saw instruments play on a pulse. On 120 songs 70% of the note time finds no channel (42% with VRC6) and leading parts lose 7% of their highest notes (0.1% with VRC6). On 50 songs of each set the AI score is 0.045 lower on one and equal on the other. Separate settings for two pulses were tried (shorter runs, a larger bonus for the lead, other instruments on the free triangle, no fixed roles); none was clearly better on both sets.
 
 **Without the path** (stock foo_midi, another host, live playing, a file that cannot be read) the plugin makes the same kind of plan at every chord, from the last 5 s and the 500 ms preview. Parts keep their roles from everything heard so far, a phrase that is playing goes first, and one that has been silent does not enter for a moment. If the last 64 notes already sounded once, the plugin also knows what comes next, up to 8 s ahead. This scores the same as the plan made from the file (difference 0.000 and -0.001 on two sets of 100 songs), but has more faults. It takes about 0.1% of the time of an ordinary song. Another host can pass the file by setting `FOO_MIDI_FILE` in its process before loading the plugin. Files that use several MIDI ports are always planned this way, because each port is played by a separate instance that hears only its own notes.
 

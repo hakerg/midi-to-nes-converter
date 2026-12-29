@@ -116,6 +116,43 @@ static bool cymbalSwells() {
     return ok && a.idle();
 }
 
+// Bez VRC6 graja tylko kanaly samego NES, takze po wylaczeniu go w trakcie, z planem i bez.
+static bool vrc6CanBeOff() {
+    const auto loud = [](const Arranger& a, int from, int to) {
+        bool any = false;
+        for (int v = from; v <= to; v++) any |= a.voices[static_cast<size_t>(v)].amplitude > 0.0f;
+        return any;
+    };
+    std::mt19937 random(5);
+    Arranger a;
+    const auto send = [&a](int status, int d1, int d2) {
+        a.announce(static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2), a.now() + a.lookahead * Arranger::DT);
+        a.midiMessage(static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2));
+    };
+    a.lookahead = 0;
+    bool ok = true;
+    for (const bool vrc6 : {true, false, true, false}) {
+        a.setSong(Arranger::Song(vrc6));
+        ok &= vrc6 || !loud(a, VRC_PULSE1, SAW);
+        for (int ch = 0; ch < 6; ch++) send(0xC0 | ch, std::array{80, 81, 48, 33, 0, 124}[static_cast<size_t>(ch)], 0); // tez pila i telefon
+        bool nes = false, extra = false;
+        for (int i = 0; i < 400; i++) {
+            const int ch = static_cast<int>(random() % 6), key = 30 + static_cast<int>(random() % 60);
+            send(0x90 | ch, key, 60 + static_cast<int>(random() % 60));
+            for (int k = 0; k < 20; k++) a.tick(), nes |= loud(a, PULSE1, PULSE2), extra |= loud(a, VRC_PULSE1, SAW);
+            send(0x80 | ch, key, 0);
+        }
+        ok &= nes && extra == vrc6;
+    }
+    std::vector<TestNote> notes;
+    for (int beat = 0; beat < 64; beat++)
+        for (int ch = 0; ch < 5; ch++) notes.push_back({ch, 40 + ch * 11 + beat * 5 % 7, 100, beat * 480 + ch * 7, 460});
+    ArrangeParams params;
+    params.vrc6 = 0.0f;
+    const Arrangement plan = arrange(notes, std::array<uint8_t, 5>{33, 48, 81, 80, 73}, params);
+    return ok && std::ranges::none_of(plan.notes, [](const auto& n) { return n.voice >= VRC_PULSE1 && n.voice <= SAW; }) && std::ranges::any_of(plan.notes, [](const auto& n) { return n.voice == PULSE2; });
+}
+
 // Niskie dzwieki nie graja arpeggia: w 1/60 s nie zdaza zrobic nawet dwoch drgan.
 static bool lowChordsStayWhole() {
     const auto arpeggios = [](int key) {
@@ -334,6 +371,10 @@ int main() {
     }
     if (!cymbalSwells()) {
         std::printf("reverse cymbal nie narasta do konca nuty\n");
+        failures++;
+    }
+    if (!vrc6CanBeOff()) {
+        std::printf("kanaly VRC6 graja mimo wylaczenia albo milcza mimo wlaczenia\n");
         failures++;
     }
     if (!lowChordsStayWhole()) {

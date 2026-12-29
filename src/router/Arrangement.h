@@ -19,6 +19,7 @@
 
 // Wspolne dla wszystkich utworow. Wybrane tak, by usterek bylo jak najmniej, a ocena AI nie spadla (README).
 struct ArrangeParams {
+    float vrc6 = 1.0f;       // 0 = tylko kanaly samego NES: dwa pulse i trojkat
     float plan = 1.0f;       // 0 = bez aranzacji, o kazdej nucie rozstrzyga ScoreRouter
     // Kolejnosc fraz, wszystko w dB
     float loud = 0.5f;       // ile z glosnosci frazy liczy sie do kolejnosci
@@ -78,7 +79,7 @@ struct ArrangeParams {
     static const auto& entries() {
         using P = ArrangeParams;
         static const std::array table = {
-            Entry{"plan", &P::plan, 0, 1}, Entry{"aLoud", &P::loud, 0.2f, 1.5f}, Entry{"aTop", &P::top, 0, 60}, Entry{"aLead", &P::lead, 0, 40},
+            Entry{"vrc6", &P::vrc6, 0, 1}, Entry{"plan", &P::plan, 0, 1}, Entry{"aLoud", &P::loud, 0.2f, 1.5f}, Entry{"aTop", &P::top, 0, 60}, Entry{"aLead", &P::lead, 0, 40},
             Entry{"aLow", &P::low, 0, 60}, Entry{"aNative", &P::native, 0, 20}, Entry{"aSecond", &P::second, 0, 50}, Entry{"aFurther", &P::further, 0, 30},
             Entry{"aNet", &P::net, -40, 60}, Entry{"aUnison", &P::unison, 0, 60}, Entry{"aCrowd", &P::crowd, 0, 60}, Entry{"aQuiet", &P::quiet, 5, 60}, Entry{"aHand", &P::hand, 0, 24}, Entry{"aGap", &P::gap, 0.2f, 4},
             Entry{"aMiss", &P::miss, 0, 0.3f}, Entry{"aRun", &P::run, 0.5f, 12}, Entry{"aMove", &P::move, 0, 1}, Entry{"aChordMiss", &P::chordMiss, 0, 0.3f}, Entry{"aChordRun", &P::chordRun, 0.5f, 60},
@@ -125,9 +126,9 @@ public:
     };
     std::vector<SongNote> notes; // rosnaco wedlug start
 
-    explicit Arrangement(const ArrangeParams& params = defaultArrange) : p(params), live(true) {} // na biezaco: hear() i replan()
+    explicit Arrangement(const ArrangeParams& params = defaultArrange) : p(params), slots(slotsFor(params)), live(true) {} // na biezaco: hear() i replan()
 
-    explicit Arrangement(const MidiFile& file, const ArrangeParams& params = defaultArrange) : p(params) {
+    explicit Arrangement(const MidiFile& file, const ArrangeParams& params = defaultArrange) : p(params), slots(slotsFor(params)) {
         for (const MidiFileEvent& e : file.events) {
             if (notes.size() >= TOO_MANY) { // "black MIDI": nie ma tu czego aranzowac
                 notes.clear();
@@ -281,7 +282,8 @@ public:
 
 private:
     enum Pool : int8_t { Pulse, Tri, Saw, POOLS };
-    static constexpr std::array<int, POOLS> SLOTS = {4, 1, 1};
+    using Slots = std::array<int, POOLS>; // ile kanalow ma kazda fala
+    static Slots slotsFor(const ArrangeParams& params) { return params.vrc6 >= 0.5f ? Slots{4, 1, 1} : Slots{2, 1, 0}; }
     static constexpr double STEP = 0.005, CHORD = 0.021, OVERLAP = 0.06;
     static constexpr size_t TOO_MANY = 100000;
     static constexpr int BOTTOM = 7; // glos lewej reki; pozostale licza sie od gory: 0, 1, 2...
@@ -301,6 +303,7 @@ private:
 
     static constexpr size_t CROWD = 1000; // tyle nut pamieta plan na biezaco
     ArrangeParams p;
+    Slots slots;
     MidiState midi;
     std::array<std::vector<int>, 16> down;
     std::array<float, 2048> fades{}; // instrument i wysokosc co 8 klawiszy
@@ -695,7 +698,7 @@ private:
     bool free(const SongNote& n, Pool pool, double end) const {
         const auto& b = busy[static_cast<size_t>(pool)];
         for (size_t t = cell(n.start), last = std::max(t + 1, cell(end)); t < last && t < b.size(); t++)
-            if (b[t] >= SLOTS[static_cast<size_t>(pool)]) return false;
+            if (b[t] >= slots[static_cast<size_t>(pool)]) return false;
         return true;
     }
     void take(SongNote& n, Pool pool, double end) {
@@ -765,8 +768,8 @@ private:
                 SongNote& n = notes[static_cast<size_t>(sounding[i - phrases.size()])];
                 if (n.pool < 0) continue; // arpeggio: kanal trzyma jego gorna nuta
                 auto& b = busy[static_cast<size_t>(n.pool)];
-                n.held = b[cell(now)] < SLOTS[static_cast<size_t>(n.pool)];
-                for (size_t t = cell(now); t < cell(n.need) && t < b.size() && b[t] < SLOTS[static_cast<size_t>(n.pool)]; t++) b[t]++;
+                n.held = b[cell(now)] < slots[static_cast<size_t>(n.pool)];
+                for (size_t t = cell(now); t < cell(n.need) && t < b.size() && b[t] < slots[static_cast<size_t>(n.pool)]; t++) b[t]++;
                 continue;
             }
             if (priority <= -900.0f || phrases[i].todo.empty()) continue;
@@ -801,9 +804,9 @@ private:
         std::vector<Pool> list;
         // Linia basu to osobna linia albo lewa reka, a nie srodkowy glos akordu, pod ktorym bas akurat milczy.
         if (tri && (g.wave == Wave::Triangle || (f.bass && (f.layer == 0 || f.layer == BOTTOM) && static_cast<float>(f.notes.size()) >= p.bassLine))) list.push_back(Tri);
-        if (g.wave == Wave::Saw) list.push_back(Saw);
+        if (g.wave == Wave::Saw && slots[Saw]) list.push_back(Saw);
         list.push_back(Pulse);
-        if (g.wave != Wave::Saw && p.saw >= (f.layer == 0 && !copy ? 0.5f : 1.0f)) list.push_back(Saw);
+        if (g.wave != Wave::Saw && slots[Saw] && p.saw >= (f.layer == 0 && !copy ? 0.5f : 1.0f)) list.push_back(Saw);
         if (tri && f.topShare < 0.5f && list.front() != Tri && p.triangle >= (f.layer == 0 ? 0.5f : 1.0f)) list.push_back(Tri);
         return list;
     }
@@ -1112,14 +1115,14 @@ private:
             if (n.pool == Saw) n.voice = SAW;
             if (n.pool != Pulse) continue;
             int best = -1;
-            for (int v = 0; v < 4; v++) {
+            for (int v = 0; v < slots[Pulse]; v++) {
                 const Slot& s = pulse[static_cast<size_t>(v)];
                 if (s.until > n.start + STEP || (n.pitch < 34.0f && v < 2 && best >= 2)) continue; // ponizej zasiegu 2A03
                 if (best < 0 || (s.part == n.part) > (pulse[static_cast<size_t>(best)].part == n.part) ||
                     ((s.part == n.part) == (pulse[static_cast<size_t>(best)].part == n.part) && s.until < pulse[static_cast<size_t>(best)].until)) best = v;
             }
             if (best < 0) // zaokraglenia: oddaje ten, ktory konczy najwczesniej
-                best = static_cast<int>(std::ranges::min_element(pulse, {}, &Slot::until) - pulse.begin());
+                best = static_cast<int>(std::ranges::min_element(pulse.begin(), pulse.begin() + slots[Pulse], {}, &Slot::until) - pulse.begin());
             pulse[static_cast<size_t>(best)] = {n.need, n.part};
             n.voice = static_cast<int8_t>(PULSE1 + best);
         }

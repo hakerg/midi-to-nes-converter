@@ -119,6 +119,27 @@ int wmain(int argc, wchar_t** argv) {
         Plugin a(dll);
         check(a.call(vst2::SET_CHUNK, 0, static_cast<intptr_t>(old.size()), old.data()) && a.e->getParameter(a.e, Settings::Detune) == on && a.e->getParameter(a.e, Settings::Volume) == volume, "dawny zapis ustawien");
     }
+    { // zapis sprzed przelacznika VRC6: zostaje wlaczony
+        std::vector<uint8_t> old(8 + 4 * Settings::Vrc6);
+        const uint32_t count = Settings::Vrc6;
+        std::memcpy(old.data(), "NVR7", 4);
+        std::memcpy(old.data() + 4, &count, 4);
+        Plugin a(dll);
+        check(a.call(vst2::SET_CHUNK, 0, static_cast<intptr_t>(old.size()), old.data()) && a.e->getParameter(a.e, Settings::Vrc6) == 1.0f, "VRC6 w dawnym zapisie");
+    }
+    { // piec instrumentow: bez VRC6 slychac tylko dwa pulse, wiec jest ciszej
+        float power[2] = {};
+        for (const int on : {0, 1}) {
+            Plugin a(dll);
+            a.e->setParameter(a.e, Settings::Analyse, 0.0f);
+            a.e->setParameter(a.e, Settings::Vrc6, static_cast<float>(on));
+            a.start();
+            for (uint8_t ch = 0; ch < 5; ch++) a.send(0xC0 | ch, ch == 4 ? 81 : 80, 0, 0), a.send(0x90 | ch, static_cast<uint8_t>(60 + ch * 5), 100, 0);
+            a.render(30000);
+            for (const float x : a.render(44100)) power[on] += x * x;
+        }
+        check(power[0] > 0.0f && power[1] > 1.5f * power[0], "przelacznik VRC6 nic nie zmienia");
+    }
     for (const uint8_t key : {45, 57, 69, 81}) { // Detune slychac na kazdej wysokosci: ten sam dzwiek na dwoch kanalach dudni
         float swing[2] = {};
         for (const int on : {0, 1}) {
@@ -193,6 +214,8 @@ int wmain(int argc, wchar_t** argv) {
             SendMessageW(w, WM_LBUTTONUP, 0, at(315, 254));
             check(a.e->getParameter(a.e, Settings::Volume) == 0.5f, "wartosc domyslna");
             SendMessageW(w, WM_LBUTTONDOWN, 0, at(420, 290));
+            check(a.e->getParameter(a.e, Settings::Vrc6) == 0.0f, "przelacznik VRC6");
+            SendMessageW(w, WM_LBUTTONDOWN, 0, at(420, 326));
             check(a.e->getParameter(a.e, Settings::Analyse) == 0.0f, "przelacznik analizy");
             SendMessageW(w, WM_KEYDOWN, VK_DOWN, 0);
             SendMessageW(w, WM_KEYDOWN, VK_DOWN, 0);

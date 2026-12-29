@@ -69,6 +69,7 @@ public:
     int lookahead = LOOKAHEAD_TICKS; // o tyle taktow zapowiedz wyprzedza wykonanie
     std::optional<float> detune;     // centy; puste = z ArrangeParams
     std::set<int> leads; // partie prowadzace (LeadParts.h), jesli caly utwor jest znany z gory
+    bool vrc6 = defaultArrange.vrc6 >= 0.5f; // ustawia setSong
 
     BasicArranger() { reset(); }
 
@@ -162,20 +163,32 @@ public:
 
     // Caly utwor znany z gory: partie prowadzace i aranzacja na kanaly NES.
     struct Song {
+        bool vrc6 = defaultArrange.vrc6 >= 0.5f; // false = tylko kanaly samego NES
         std::set<int> leads;
         std::shared_ptr<const Arrangement> arrangement;
-        Song() = default;
-        explicit Song(const MidiFile& file) {
+        explicit Song(bool vrc6 = defaultArrange.vrc6 >= 0.5f) : vrc6(vrc6) {}
+        explicit Song(const MidiFile& file, bool vrc6 = defaultArrange.vrc6 >= 0.5f) : vrc6(vrc6) {
             if (defaultArrange.plan < 0.0f) return; // jak bez sciezki
             leads = leadparts::find(file);
             // Kazdy port gra osobna instancja wtyczki, ktora slyszy tylko swoje nuty: wspolny uklad by do nich nie pasowal.
-            if (defaultArrange.plan >= 0.5f && file.ports.size() < 2) arrangement = std::make_shared<const Arrangement>(file);
+            if (defaultArrange.plan >= 0.5f && file.ports.size() < 2) {
+                ArrangeParams params = defaultArrange;
+                params.vrc6 = vrc6;
+                arrangement = std::make_shared<const Arrangement>(file, params);
+            }
         }
     };
     void setSong(const Song& song) {
         leads = song.leads;
-        if constexpr (requires { router.song; })
+        if constexpr (requires { router.song; router.vrc6; }) {
             router.song = song.arrangement;
+            if (router.vrc6 != song.vrc6) {
+                router.vrc6 = song.vrc6;
+                silence(); // nic nie moze zostac na kanalach, ktorych juz nie ma
+                router.reset();
+            }
+        }
+        vrc6 = song.vrc6;
     }
     void setSong(const MidiFile& file) { setSong(Song(file)); }
 
@@ -466,7 +479,7 @@ private:
         for (const DrumHit& s : held) { // ptaki i telefon graja tylko na wolnym pulse
             if (!s.sound->tone) continue;
             for (const size_t i : {size_t{VRC_PULSE2}, size_t{VRC_PULSE1}, size_t{PULSE2}, size_t{PULSE1}}) {
-                if (used[i]) continue;
+                if (used[i] || (!vrc6 && i >= VRC_PULSE1)) continue;
                 used[i] = true;
                 const auto pitch = drums::tonePitch(s.program, static_cast<float>(time - s.start), s.key);
                 const float bend = midi.channels[static_cast<size_t>(s.channel)].pitchOffset();

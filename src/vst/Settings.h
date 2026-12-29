@@ -12,7 +12,7 @@
 // Ustawienia wtyczki jako parametry VST 0..1. Host zapisuje je w calosci (chunk), wiec mozna dodawac nowe na koncu listy.
 class Settings {
 public:
-    enum Id { Volume, Delay, Analyse, Instant, Detune, COUNT };
+    enum Id { Volume, Delay, Analyse, Instant, Detune, Vrc6, COUNT };
 
     struct Info {
         const char* name;  // do 7 znakow, tyle pokazuja hosty
@@ -26,6 +26,7 @@ public:
         {"Analyse", "", 1.0f, 1.0f, true},
         {"Instant", "", 1.0f, 1.0f, true},
         {"Detune", "", 1.0f, 1.0f, true},
+        {"VRC6", "", 1.0f, 1.0f, true},
     }};
 
     Settings() {

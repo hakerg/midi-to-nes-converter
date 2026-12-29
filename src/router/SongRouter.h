@@ -15,10 +15,13 @@ public:
     RouterParams params;
     ScoreParams score = defaultScore;
     std::shared_ptr<const Arrangement> song;
+    bool vrc6 = defaultArrange.vrc6 >= 0.5f; // przed reset()
 
     void reset() {
         live.reset();
-        heard = Arrangement();
+        ArrangeParams plan = defaultArrange;
+        plan.vrc6 = vrc6;
+        heard = Arrangement(plan);
         places.clear();
         planned = 0;
         guessed = 0;

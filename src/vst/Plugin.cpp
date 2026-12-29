@@ -15,6 +15,7 @@
 struct Announced {
     Arranger::Song song;
     status::State state = status::State::NoPath;
+    uint32_t milliseconds = 0, notes = 0, placed = 0;
 };
 static const std::wstring& announcedPath() {
     static const std::wstring path = [] {
@@ -23,32 +24,36 @@ static const std::wstring& announcedPath() {
     }();
     return path;
 }
-static const Announced& analysedSong() {
-    static const Announced result = [] {
+static const Announced& analysedSong(bool vrc6) {
+    static const auto analyse = [](bool vrc6) {
         Announced a;
+        a.song.vrc6 = vrc6;
         if (announcedPath().empty())
             return a;
         status::Slot* slot = status::board().own();
         if (slot) slot->state = status::State::Analysing;
         const auto begin = std::chrono::steady_clock::now();
         try {
-            a.song = Arranger::Song(MidiFile(announcedPath()));
+            a.song = Arranger::Song(MidiFile(announcedPath()), vrc6);
             a.state = a.song.arrangement ? status::State::Arranged : status::State::SeveralPorts;
         } catch (...) {
-            a.song = {};
+            a.song = Arranger::Song(vrc6);
             a.state = status::State::Unreadable;
         }
-        if (slot) {
-            slot->milliseconds = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count());
-            if (a.song.arrangement) {
-                const auto& notes = a.song.arrangement->notes;
-                slot->notes = static_cast<uint32_t>(notes.size());
-                slot->placed = static_cast<uint32_t>(std::ranges::count_if(notes, [](const auto& n) { return n.voice >= 0; }));
-            }
+        a.milliseconds = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count());
+        if (a.song.arrangement) {
+            const auto& notes = a.song.arrangement->notes;
+            a.notes = static_cast<uint32_t>(notes.size());
+            a.placed = static_cast<uint32_t>(std::ranges::count_if(notes, [](const auto& n) { return n.voice >= 0; }));
         }
         return a;
-    }();
-    return result;
+    };
+    if (vrc6) {
+        static const Announced full = analyse(true);
+        return full;
+    }
+    static const Announced plain = analyse(false);
+    return plain;
 }
 
 // Host foo_midi (vsthost64.exe) tworzy trzy instancje, po jednej na port MIDI, podaje bloki po 4096
@@ -124,10 +129,16 @@ private:
     // Dopiero przed graniem, bo host najpierw tworzy wtyczke, a potem przywraca jej ustawienia.
     void prepare() {
         const bool analyse = settings.on(Settings::Analyse);
-        static const Arranger::Song unknown;
-        synth.arranger.setSong(analyse ? analysedSong().song : unknown);
-        arranged = analyse && analysedSong().song.arrangement;
-        state = analyse ? analysedSong().state : status::State::Off;
+        const bool vrc6 = settings.on(Settings::Vrc6);
+        const Announced* found = analyse ? &analysedSong(vrc6) : nullptr;
+        synth.arranger.setSong(found ? found->song : Arranger::Song(vrc6));
+        arranged = found && found->song.arrangement;
+        state = found ? found->state : status::State::Off;
+        if (status::Slot* slot = found ? status::board().own() : nullptr) {
+            slot->milliseconds = found->milliseconds;
+            slot->notes = found->notes;
+            slot->placed = found->placed;
+        }
         prepared = true;
         busy = {};
         reported = 0;
@@ -214,7 +225,7 @@ private:
         case GET_PARAM_NAME: return Settings::valid(index) ? text(ptr, Settings::INFO[static_cast<size_t>(index)].name, 8) : 0;
         case GET_PARAM_LABEL: return Settings::valid(index) ? text(ptr, Settings::INFO[static_cast<size_t>(index)].unit, 8) : 0;
         case GET_PARAM_DISPLAY: return Settings::valid(index) ? text(ptr, settings.text(index).c_str(), 8) : 0;
-        case CAN_BE_AUTOMATED: return Settings::valid(index) && index != Settings::Analyse; // dziala od nastepnego utworu
+        case CAN_BE_AUTOMATED: return Settings::valid(index) && index != Settings::Analyse && index != Settings::Vrc6; // dzialaja od nastepnego utworu
         case GET_TAIL_SIZE: return 1; // brak ogona
         case CAN_DO: {
             const char* what = static_cast<const char*>(ptr);
