@@ -4,17 +4,16 @@
 #include "chip/NesChip.h"
 #include <array>
 #include <cmath>
-#include <deque>
 #include <vector>
 
 // Laczy Arranger z ukladem dzwiekowym: przelicza wysokosci na okresy, a amplitudy na rejestry.
-template <class ArrangerType> class BasicSynth {
+class Synth {
 public:
-    ArrangerType arranger;
+    Arranger arranger;
     float gain = 0.7f;
 
     void init(double rate) {
-        framesPerTick = rate / ArrangerType::TICK_RATE;
+        framesPerTick = rate / Arranger::TICK_RATE;
         chip.init(rate, static_cast<int>(framesPerTick) + 2);
         dcBlocker.init(rate);
         reset();
@@ -25,29 +24,14 @@ public:
         chip.reset();
         dcBlocker.reset();
         periods.fill(0);
-        roundingError.fill(0.0);
         lastSample = 0;
         untilTick = 0.0;
-        queue.clear();
-        tickIndex = 0;
     }
 
     int period(size_t voice) const { return periods[voice]; }
 
-    // Opoznienie wyjscia wzgledem zdarzen, potrzebne na podglad. Zmiana w trakcie grania dotyczy nastepnych zdarzen.
-    double latencySeconds() const { return arranger.lookahead / static_cast<double>(ArrangerType::TICK_RATE); }
-    void setLatency(double seconds) { arranger.lookahead = std::max(0, static_cast<int>(std::lround(seconds * ArrangerType::TICK_RATE))); }
-
-    void midiMessage(uint8_t status, uint8_t d1, uint8_t d2) {
-        const long long due = dueTick();
-        arranger.announce(status, d1, d2, arranger.now() + static_cast<double>(due - tickIndex) / ArrangerType::TICK_RATE);
-        queue.push_back({due, {status, d1, d2}, {}});
-    }
-
-    void sysEx(std::span<const uint8_t> data) {
-        arranger.announce(data);
-        queue.push_back({dueTick(), {}, {data.begin(), data.end()}});
-    }
+    void midiMessage(uint8_t status, uint8_t d1, uint8_t d2) { arranger.midiMessage(status, d1, d2); }
+    void sysEx(std::span<const uint8_t> data) { arranger.sysEx(data); }
 
     // Gra `frames` probek mono. Przed kazdym taktem wola `events(probka)`, by przyjac (midiMessage,
     // sysEx) zdarzenia, ktore do tej chwili nadeszly.
@@ -56,9 +40,7 @@ public:
         while (done < frames) {
             if (untilTick < 1.0) {
                 events(done);
-                deliverDue();
                 arranger.tick();
-                tickIndex++;
                 writeRegisters();
                 untilTick += framesPerTick;
             }
@@ -74,27 +56,6 @@ private:
     static constexpr double PULSE_CLOCK = NesChip::CPU_CLOCK / 16.0;
     static constexpr double TRIANGLE_CLOCK = NesChip::CPU_CLOCK / 32.0;
     static constexpr double SAW_CLOCK = NesChip::CPU_CLOCK / 14.0;
-
-    struct Queued {
-        long long tick;
-        std::array<uint8_t, 3> data;
-        std::vector<uint8_t> sysex;
-    };
-
-    long long dueTick() const { // po skroceniu opoznienia zdarzenia nie moga sie wyprzedzic
-        const long long due = tickIndex + arranger.lookahead;
-        return queue.empty() ? due : std::max(due, queue.back().tick);
-    }
-
-    void deliverDue() {
-        for (; !queue.empty() && queue.front().tick <= tickIndex; queue.pop_front()) {
-            const Queued& e = queue.front();
-            if (e.sysex.empty())
-                arranger.midiMessage(e.data[0], e.data[1], e.data[2]);
-            else
-                arranger.sysEx(e.sysex);
-        }
-    }
 
     static double periodFor(double clock, float pitch, int maxPeriod) {
         double p = clock / (440.0 * std::exp2((static_cast<double>(pitch) - 69.0) / 12.0)) - 1.0;
@@ -114,12 +75,7 @@ private:
                 continue;
             const double clock = i == SAW ? SAW_CLOCK : i == TRIANGLE ? TRIANGLE_CLOCK : PULSE_CLOCK;
             const int longest = i == PULSE1 || i == PULSE2 || i == TRIANGLE ? 0x7FF : 0xFFF;
-            const double period = periodFor(clock, v.pitch + v.detune / 100.0f, longest);
-            // Wysoko jeden krok rejestru to nawet kilkadziesiat centow. Odstrojony dzwiek trafia miedzy kroki, bo szybko
-            // przelacza dwa sasiednie: blad zaokraglenia przechodzi na nastepny takt.
-            if (v.detune == 0.0f) roundingError[i] = 0.0;
-            periods[i] = std::clamp(static_cast<int>(std::lround(period + roundingError[i])), 0, longest);
-            if (v.detune != 0.0f) roundingError[i] = std::clamp(roundingError[i] + period - periods[i], -1.0, 1.0);
+            periods[i] = std::min(longest, static_cast<int>(std::lround(periodFor(clock, v.pitch + v.detune / 100.0f, longest))));
         }
 
         for (int i = 0; i < 2; i++) {
@@ -161,12 +117,7 @@ private:
 
     NesChip chip;
     DcBlocker dcBlocker;
-    std::deque<Queued> queue;
-    long long tickIndex = 0;
     std::array<int, MELODIC_VOICES> periods{};
-    std::array<double, MELODIC_VOICES> roundingError{};
     int lastSample = 0;
     double framesPerTick = 0.0, untilTick = 0.0;
 };
-
-using Synth = BasicSynth<Arranger>;

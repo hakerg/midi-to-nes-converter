@@ -1,16 +1,13 @@
 #pragma once
-#include "midi/LeadParts.h"
 #include "midi/MidiState.h"
 #include "music/DrumMap.h"
 #include "music/Loudness.h"
-#include "router/ChannelAnalyzer.h"
-#include "router/NoteRouter.h"
 #include "router/SongRouter.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 #include <optional>
-#include <set>
 #include <vector>
 
 // Co ma w danej chwili zagrac kanal NES.
@@ -48,98 +45,31 @@ struct DrumHit {
 };
 
 // ============================================================================
-// Zamienia strumien MIDI na stan kanalow NES. Nie wytwarza dzwieku, dzieki czemu ten sam kod
-// dziala w pluginie i w narzedziach strojacych, ktore odtwarzaja korpus bez syntezy.
-// Nuty akordu rzadko przychodza w tej samej chwili, wiec kazde zdarzenie jest najpierw zapowiadane
-// (announce), a `lookahead` taktow pozniej wykonywane (midiMessage). Dzieki temu juz pierwsza nuta akordu
-// jest oceniana na tle calego akordu, a router wie, co zaraz wejdzie i ktore nuty sa krotkie.
-// Opoznienie jest stale, wiec rytm sie nie zmienia.
+// Zamienia strumien MIDI na stan kanalow NES. Nie wytwarza dzwieku.
 // 240 Hz zamiast 60: przydzial jest rownie dobry, a atak spoznia sie najwyzej o 4 ms, nie o 17.
 // ============================================================================
-template <class Router> class BasicArranger {
+class Arranger {
 public:
     static constexpr int TICK_RATE = 240;
     static constexpr float DT = 1.0f / TICK_RATE;
-    static constexpr int LOOKAHEAD_TICKS = Router::LOOKAHEAD_TICKS; // domyslne opoznienie
     static constexpr double CHORD = 5.0 / TICK_RATE; // 21 ms: tyle rozjezdzaja sie akordy, dalej sa juz osobne szybkie nuty
 
-    Router router;
-    ChannelAnalyzer analyzer;
+    SongRouter router;
     MidiState midi;
-    int lookahead = LOOKAHEAD_TICKS; // o tyle taktow zapowiedz wyprzedza wykonanie
     std::optional<float> detune;     // centy; puste = z ArrangeParams
-    std::set<int> leads; // partie prowadzace (LeadParts.h), jesli caly utwor jest znany z gory
-    bool vrc6 = defaultArrange.vrc6 >= 0.5f; // ustawia setSong
 
-    BasicArranger() { reset(); }
+    Arranger() { reset(); }
 
     void reset() {
         midi.reset();
-        ahead.reset();
-        upcoming.clear();
-        announced.clear();
-        upcomingDrums.clear();
-        analyzer.reset();
         router.reset();
         notes.clear();
         voices = {};
         noiseHit = {};
         sampleHit = {};
         held.clear();
-        for (int ch = 0; ch < 16; ch++)
-            analyzer.setProgram(ch, 0);
         time = 0.0;
         dirty = false;
-    }
-
-    // Zapowiada zdarzenie, ktore zostanie wykonane w chwili `start` (w czasie now()).
-    void announce(uint8_t status, uint8_t d1, uint8_t d2, double start) {
-        const int ch = status & 0x0F;
-        const MidiChannel& c = ahead.channels[static_cast<size_t>(ch)];
-        d1 &= 0x7F;
-        d2 &= 0x7F;
-        if constexpr (requires { router.hear(status, d1, d2, start); }) router.hear(status, d1, d2, start);
-        switch (status & 0xF0) {
-        case 0x80: announceOff(ch, d1, start); break;
-        case 0x90:
-            if (!d2)
-                announceOff(ch, d1, start);
-            else if (const auto sound = drumFor(c, d1)) {
-                if (!sound->held()) upcomingDrums.push_back({sound->usesSample(), ch, d1, start, drumValue(*sound, midiGain(d2, c, ahead.masterVolume))});
-            }
-            else if (const Program& program = PROGRAM_TABLE[c.program]; !c.drums && isMelodic(program)) {
-                Note n{.channel = ch, .key = d1, .velocity = d2, .program = &program, .start = start};
-                n.pitch = static_cast<float>(d1) + c.pitchOffset();
-                setLevel(n, c, ahead.masterVolume);
-                upcoming.push_back(n);
-                std::erase_if(announced, [&](const Note& o) { return o.channel == ch && o.key == d1; });
-                announced.push_back(n);
-                analyzer.noteOn(n, announced);
-            }
-            break;
-        case 0xB0:
-            ahead.controlChange(ch, d1, d2);
-            if (d1 == 1)
-                analyzer.expressive(ch, start);
-            else if (d1 == 120 || d1 >= 123)
-                std::erase_if(announced, [ch](const Note& n) { return n.channel == ch; });
-            break;
-        case 0xC0:
-            ahead.setProgram(ch, d1);
-            analyzer.setProgram(ch, d1);
-            analyzer.programChanged(ch);
-            break;
-        case 0xE0:
-            ahead.channels[static_cast<size_t>(ch)].bend = (d2 << 7 | d1) - 8192;
-            analyzer.expressive(ch, start);
-            break;
-        default: break;
-        }
-    }
-    void announce(std::span<const uint8_t> sysex) {
-        if constexpr (requires { router.hear(sysex, time); }) router.hear(sysex, time + lookahead * DT);
-        if (ahead.sysEx(sysex) == MidiState::SysEx::SystemReset)
-            announced.clear();
     }
 
     void midiMessage(uint8_t status, uint8_t d1, uint8_t d2) {
@@ -161,34 +91,24 @@ public:
             silence();
     }
 
-    // Caly utwor znany z gory: partie prowadzace i aranzacja na kanaly NES.
+    // Utwor ulozony na kanaly NES, osobno dla kazdego portu MIDI.
     struct Song {
-        bool vrc6 = defaultArrange.vrc6 >= 0.5f; // false = tylko kanaly samego NES
-        std::set<int> leads;
-        std::shared_ptr<const Arrangement> arrangement;
+        bool vrc6 = true; // false = tylko kanaly samego NES
+        std::shared_ptr<const SongRouter::Song> plans;
         explicit Song(bool vrc6 = defaultArrange.vrc6 >= 0.5f) : vrc6(vrc6) {}
         explicit Song(const MidiFile& file, bool vrc6 = defaultArrange.vrc6 >= 0.5f) : vrc6(vrc6) {
-            if (defaultArrange.plan < 0.0f) return; // jak bez sciezki
-            leads = leadparts::find(file);
-            // Kazdy port gra osobna instancja wtyczki, ktora slyszy tylko swoje nuty: wspolny uklad by do nich nie pasowal.
-            if (defaultArrange.plan >= 0.5f && file.ports.size() < 2) {
-                ArrangeParams params = defaultArrange;
-                params.vrc6 = vrc6;
-                arrangement = std::make_shared<const Arrangement>(file, params);
-            }
+            ArrangeParams params = defaultArrange;
+            params.vrc6 = vrc6;
+            SongRouter::Song list;
+            for (const int port : file.ports.empty() ? std::set<int>{0} : file.ports) list.emplace_back(file, params, port);
+            plans = std::make_shared<const SongRouter::Song>(std::move(list));
         }
     };
     void setSong(const Song& song) {
-        leads = song.leads;
-        if constexpr (requires { router.song; router.vrc6; }) {
-            router.song = song.arrangement;
-            if (router.vrc6 != song.vrc6) {
-                router.vrc6 = song.vrc6;
-                silence(); // nic nie moze zostac na kanalach, ktorych juz nie ma
-                router.reset();
-            }
-        }
-        vrc6 = song.vrc6;
+        if (router.vrc6 != song.vrc6) silence(); // nic nie moze zostac na kanalach, ktorych juz nie ma
+        router.song = song.plans;
+        router.vrc6 = song.vrc6;
+        router.reset();
     }
     void setSong(const MidiFile& file) { setSong(Song(file)); }
 
@@ -203,19 +123,12 @@ public:
 
     // Jeden takt silnika: rozstrzyga nagromadzone zdarzenia i przelicza kanaly.
     void tick() {
-        std::erase_if(upcoming, [this](const Note& n) { return n.start < time + 0.5 * DT; });
-        std::erase_if(upcomingDrums, [this](const UpcomingDrum& d) { return d.start < time + 0.5 * DT; });
         updateNotes();
         for (Note& n : notes)
             n.amplitude = amplitudeOf(n);
-        if (++sinceAnalysis >= ANALYSIS_TICKS) {
-            analyzer.update(announced, time + lookahead * DT, DT * ANALYSIS_TICKS);
-            sinceAnalysis = 0;
-        }
-        if (dirty || ++sinceRoute >= REROUTE_TICKS) {
-            route();
+        if (dirty) {
+            router.route(notes, time);
             dirty = false;
-            sinceRoute = 0;
         }
         updateVoices();
         updateDrum(noiseHit);
@@ -228,7 +141,6 @@ public:
 
     bool idle() const { return notes.empty() && !noiseHit.sound && !sampleHit.sound && held.empty(); }
     double now() const { return time; }
-    const std::vector<Note>& activeNotes() const { return notes; }
 
     std::array<Voice, MELODIC_VOICES> voices;
     DrumHit noiseHit, sampleHit;
@@ -243,22 +155,14 @@ public:
     }
 
 private:
-    static constexpr int REROUTE_TICKS = 12; // 50 ms: zanikanie zmienia waznosc nut takze bez zdarzen
-    static constexpr int ANALYSIS_TICKS = 8;
     static constexpr double HIT_ONSET = 0.05; // s; poczatek uderzenia slychac zawsze
     static constexpr float MIN_NOTE = 0.03f; // krotsze nuty nie daja wrazenia wysokosci
+    static constexpr float DRUM_STEAL = 1.5f; // DPCM: ile nowe uderzenie musi byc warte wzgledem reszty starego
     static constexpr float SILENT_DB = -28.0f;
     static constexpr int EFFECT = -1; // Voice::noteId
     static constexpr float ACCENT = 1.0f;       // o ile glosniejszy jest sam poczatek nuty
     static constexpr float ACCENT_TIME = 0.06f; // s
     static constexpr float REFERENCE = 0.62f; // amplituda nuty o velocity i volume 100, przy niej mierzono LoudnessTable.h
-
-    struct UpcomingDrum {
-        bool sample;
-        int channel, key;
-        double start;
-        float value;
-    };
 
     // Efekty GM (od 119) maja w bankach GS odmiany. Morze, helikopter i strzal to takze deszcz, wiatr, odrzutowiec czy wybuch, wiec
     // szum do nich pasuje, ale telefon to tez drzwi i skrecze, a oklaski smiech. Banki od 64, np. 99 w Roland SD-90, to inne instrumenty.
@@ -274,46 +178,7 @@ private:
 
     // Partia prowadzaca gra najwezszym pulse, przez co odcina sie od tla. Pozostale maja wypelnienie swojego instrumentu.
     int dutyOf(const Note& n) const {
-        if (n.duty >= 0) return n.duty;
-        return n.program->wave == Wave::Pulse && leads.contains(leadparts::partOf(n.channel, *n.program)) ? 1 : n.program->duty;
-    }
-
-    void markKeyUp(int ch, int key, double start) {
-        for (auto* list : {&upcoming, &notes})
-            for (Note& n : *list)
-                if (n.channel == ch && n.key == key && n.keyDown && n.start < start && n.keyUpAt > 1e8) n.keyUpAt = start;
-    }
-    void announceOff(int ch, int key, double start) {
-        const auto same = [ch, key](const Note& n) { return n.channel == ch && n.key == key; };
-        std::erase_if(announced, same);
-        markKeyUp(ch, key, start);
-        if (ahead.channels[static_cast<size_t>(ch)].sustain)
-            return;
-        bool waiting = false;
-        for (Note& n : upcoming)
-            if (same(n)) {
-                n.endsAt = std::min(n.endsAt, start);
-                waiting = true;
-            }
-        if (!waiting)
-            for (Note& n : notes)
-                if (same(n))
-                    n.endsAt = std::min(n.endsAt, start);
-    }
-
-    void route() {
-        for (Note& n : notes)
-            n.ending = n.endsAt <= time + CHORD;
-        preview.chord.clear();
-        preview.later.clear();
-        preview.horizon = time + lookahead * DT;
-        for (Note& n : upcoming) {
-            const MidiChannel& c = ahead.channels[static_cast<size_t>(n.channel)];
-            setLevel(n, c, ahead.masterVolume);
-            n.pitch = static_cast<float>(n.key) + c.pitchOffset();
-            (n.start <= time + CHORD ? preview.chord : preview.later).push_back(n);
-        }
-        router.route(notes, preview, analyzer, time);
+        return n.program->wave == Wave::Pulse && n.lead ? 1 : n.program->duty;
     }
 
     void noteOn(int ch, int key, int velocity) {
@@ -327,7 +192,7 @@ private:
             }
             const bool played = hit(*sound, ch, key, velocity);
             if (c.drums && (!played || drums::alwaysHasBody(c.program)))
-                if (const auto body = drums::snareBody(c.program, key); body && !sampleContested(key))
+                if (const auto body = drums::snareBody(c.program, key); body && !sampleContested())
                     hit(*body, ch, key, velocity);
             return;
         }
@@ -346,9 +211,6 @@ private:
         n.pitch = static_cast<float>(key) + c.pitchOffset();
         n.glide = glide;
         setLevel(n, c, midi.masterVolume);
-        for (const Note& u : upcoming)
-            if (u.channel == ch && u.key == key && std::abs(u.start - time) < DT)
-                n.endsAt = u.endsAt, n.keyUpAt = u.keyUpAt;
         notes.push_back(n);
         dirty = true;
     }
@@ -479,7 +341,7 @@ private:
         for (const DrumHit& s : held) { // ptaki i telefon graja tylko na wolnym pulse
             if (!s.sound->tone) continue;
             for (const size_t i : {size_t{VRC_PULSE2}, size_t{VRC_PULSE1}, size_t{PULSE2}, size_t{PULSE1}}) {
-                if (used[i] || (!vrc6 && i >= VRC_PULSE1)) continue;
+                if (used[i] || (!router.vrc6 && i >= VRC_PULSE1)) continue;
                 used[i] = true;
                 const auto pitch = drums::tonePitch(s.program, static_cast<float>(time - s.start), s.key);
                 const float bend = midi.channels[static_cast<size_t>(s.channel)].pitchOffset();
@@ -585,10 +447,7 @@ private:
 
     static float drumValue(const DrumSound& sound, float amplitude) { return sound.weight * (0.4f + 0.6f * std::min(1.0f, amplitude)); }
 
-    bool sampleContested(int key) const {
-        for (const UpcomingDrum& next : upcomingDrums)
-            if (next.sample && next.key != key && next.start <= time + CHORD)
-                return true;
+    bool sampleContested() const {
         return sampleHit.sound && static_cast<float>(time - sampleHit.start) < 0.75f * sampleHit.sound->seconds();
     }
 
@@ -597,15 +456,12 @@ private:
         DrumHit& slot = sound.usesSample() ? sampleHit : noiseHit;
         const MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
         const float amplitude = midiGain(velocity, c, midi.masterVolume), value = drumValue(sound, amplitude);
-        for (const UpcomingDrum& next : upcomingDrums) // zaraz przerwie je mocniejsze uderzenie
-            if (next.start <= time + CHORD && next.sample == sound.usesSample() && next.key != key && next.value > value)
-                return false;
         if (slot.sound) {
             const float left = 1.0f - static_cast<float>(time - slot.start) / slot.sound->seconds();
             const bool sameHit = slot.channel == ch && slot.key == key && time - slot.start > 0.02;
             // Slychac poczatki uderzen, nie ich ogony: rownie wazny dzwiek zawsze przerywa trwajacy, chyba ze graja razem.
             const bool equal = time - slot.start > CHORD && sound.weight >= slot.sound->weight;
-            if (!sameHit && !equal && value < slot.value * std::max(0.0f, left) * (sound.usesSample() ? router.params.drumSteal : 1.0f))
+            if (!sameHit && !equal && value < slot.value * std::max(0.0f, left) * (sound.usesSample() ? DRUM_STEAL : 1.0f))
                 return false;
         }
         slot = {.sound = sound, .hitId = slot.hitId + 1, .channel = ch, .key = key, .velocity = velocity, .start = time,
@@ -620,17 +476,8 @@ private:
     }
 
     std::vector<Note> notes;
-    MidiState ahead; // stan MIDI po zapowiedzianych zdarzeniach
-    std::vector<Note> upcoming;  // zapowiedziane, jeszcze nie zagrane
-    std::vector<Note> announced; // klawisze wcisniete wedlug zapowiedzi: na nich uczy sie analyzer
-    Preview preview;
-    std::vector<UpcomingDrum> upcomingDrums;
     std::vector<DrumHit> held; // dzwieki kanalu szumu, ktore trwaja do puszczenia klawisza
     double time = 0.0;
     int lastId = 0;
-    int sinceRoute = 0;
-    int sinceAnalysis = 0;
     bool dirty = false;
 };
-
-using Arranger = BasicArranger<SongRouter>;

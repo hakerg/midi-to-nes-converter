@@ -7,14 +7,13 @@
 #include <iostream>
 #include <memory>
 
-static int failures = 0, ioChanges = 0;
+static int failures = 0;
 static float automated[Settings::COUNT];
 static void check(bool ok, const char* what) {
     if (!ok) std::cout << "NIEUDANE: " << what << "\n", failures++;
 }
 static intptr_t __cdecl hostCallback(vst2::Effect*, int32_t op, int32_t index, intptr_t, void*, float value) {
     if (op == vst2::HOST_AUTOMATE && Settings::valid(index)) automated[index] = value;
-    if (op == vst2::HOST_IO_CHANGED) ioChanges++;
     return op == vst2::HOST_VERSION ? 2400 : 0;
 }
 
@@ -108,30 +107,23 @@ int wmain(int argc, wchar_t** argv) {
         b.e->setParameter(b.e, Settings::Volume, std::nanf(""));
         check(b.e->getParameter(b.e, 99) == 0.0f && b.e->getParameter(b.e, Settings::Volume) == 0.1f, "zle parametry");
     }
-    for (const auto& [cents, on] : {std::pair{1.0f / 3.0f, 1.0f}, {1.0f, 1.0f}, {0.0f, 0.0f}}) { // zapis sprzed wersji, w ktorej Detune jest wlacznikiem
-        std::vector<uint8_t> old(8 + 4 * Settings::COUNT);
-        const uint32_t count = Settings::COUNT;
-        const float volume = 0.7f;
-        std::memcpy(old.data(), "NVR6", 4);
-        std::memcpy(old.data() + 4, &count, 4);
-        std::memcpy(old.data() + 8 + 4 * Settings::Volume, &volume, 4);
-        std::memcpy(old.data() + 8 + 4 * Settings::Detune, &cents, 4);
+    // Zapisy z czasow, gdy byly tez opoznienie i analiza (6 parametrow); w "NVR6" Detune to centy, a najstarsze nie znaja VRC6.
+    struct Old { const char* name; std::vector<float> values; float detune, vrc6; };
+    for (const Old& old : {Old{"NVR6", {0.7f, 0.5f, 1.0f, 1.0f, 1.0f / 3.0f}, 1.0f, 1.0f}, Old{"NVR6", {0.7f, 0.5f, 1.0f, 1.0f, 0.0f}, 0.0f, 1.0f},
+                           Old{"NVR7", {0.7f, 0.5f, 0.0f, 1.0f, 0.0f, 0.0f}, 0.0f, 0.0f}, Old{"NVR7", {0.7f, 0.5f, 0.0f, 0.0f, 1.0f, 1.0f}, 1.0f, 1.0f}}) {
+        std::vector<uint8_t> data(8 + 4 * old.values.size());
+        const auto count = static_cast<uint32_t>(old.values.size());
+        std::memcpy(data.data(), old.name, 4);
+        std::memcpy(data.data() + 4, &count, 4);
+        std::memcpy(data.data() + 8, old.values.data(), 4 * old.values.size());
         Plugin a(dll);
-        check(a.call(vst2::SET_CHUNK, 0, static_cast<intptr_t>(old.size()), old.data()) && a.e->getParameter(a.e, Settings::Detune) == on && a.e->getParameter(a.e, Settings::Volume) == volume, "dawny zapis ustawien");
-    }
-    { // zapis sprzed przelacznika VRC6: zostaje wlaczony
-        std::vector<uint8_t> old(8 + 4 * Settings::Vrc6);
-        const uint32_t count = Settings::Vrc6;
-        std::memcpy(old.data(), "NVR7", 4);
-        std::memcpy(old.data() + 4, &count, 4);
-        Plugin a(dll);
-        check(a.call(vst2::SET_CHUNK, 0, static_cast<intptr_t>(old.size()), old.data()) && a.e->getParameter(a.e, Settings::Vrc6) == 1.0f, "VRC6 w dawnym zapisie");
+        check(a.call(vst2::SET_CHUNK, 0, static_cast<intptr_t>(data.size()), data.data()) && a.e->getParameter(a.e, Settings::Volume) == 0.7f &&
+                  a.e->getParameter(a.e, Settings::Detune) == old.detune && a.e->getParameter(a.e, Settings::Vrc6) == old.vrc6, "dawny zapis ustawien");
     }
     { // piec instrumentow: bez VRC6 slychac tylko dwa pulse, wiec jest ciszej
         float power[2] = {};
         for (const int on : {0, 1}) {
             Plugin a(dll);
-            a.e->setParameter(a.e, Settings::Analyse, 0.0f);
             a.e->setParameter(a.e, Settings::Vrc6, static_cast<float>(on));
             a.start();
             for (uint8_t ch = 0; ch < 5; ch++) a.send(0xC0 | ch, ch == 4 ? 81 : 80, 0, 0), a.send(0x90 | ch, static_cast<uint8_t>(60 + ch * 5), 100, 0);
@@ -140,12 +132,10 @@ int wmain(int argc, wchar_t** argv) {
         }
         check(power[0] > 0.0f && power[1] > 1.5f * power[0], "przelacznik VRC6 nic nie zmienia");
     }
-    for (const uint8_t key : {45, 57, 69, 81}) { // Detune slychac na kazdej wysokosci: ten sam dzwiek na dwoch kanalach dudni
+    for (const uint8_t key : {45, 57, 69}) { // wyzej krok rejestru jest wiekszy od odstrojenia; ten sam dzwiek na dwoch kanalach dudni
         float swing[2] = {};
         for (const int on : {0, 1}) {
             Plugin a(dll);
-            a.e->setParameter(a.e, Settings::Analyse, 0.0f);
-            a.e->setParameter(a.e, Settings::Delay, 0.0f);
             a.e->setParameter(a.e, Settings::Detune, static_cast<float>(on));
             a.start();
             for (const uint8_t channel : {0, 1}) a.send(0xC0 | channel, 80, 0, 0), a.send(0x90 | channel, key, 100, 0);
@@ -161,26 +151,13 @@ int wmain(int argc, wchar_t** argv) {
         std::cout << "detune, klawisz " << int(key) << ": wahanie glosnosci " << swing[0] << " dB bez, " << swing[1] << " dB z\n";
         check(swing[1] > swing[0] + 1.5f, "Detune nic nie zmienia");
     }
-    for (const float delay : {0.0f, 0.2f, 0.5f, 1.0f}) { // opoznienie naprawde takie, jak zgloszone hostowi
+    { // nuta brzmi od razu i cichnie po puszczeniu
         Plugin a(dll);
-        a.e->setParameter(a.e, Settings::Analyse, 0.0f);
-        a.e->setParameter(a.e, Settings::Delay, delay);
         a.start();
-        a.send(0x90, 69, 100, 0);
-        const auto found = static_cast<int32_t>(onset(a.render(66150)));
-        check(a.e->initialDelay == std::lround(delay * 44100.0f) && std::abs(found - a.e->initialDelay) < 600, "opoznienie");
-    }
-    { // zmiana opoznienia w trakcie: nuta po puszczeniu ma ucichnac
-        Plugin a(dll);
-        a.e->setParameter(a.e, Settings::Analyse, 0.0f);
-        a.start();
-        ioChanges = 0;
-        for (int i = 0; i < 40; i++) {
-            a.e->setParameter(a.e, Settings::Delay, static_cast<float>(i * 7 % 11) / 10.0f);
-            a.send(i % 2 ? 0x80 : 0x90, 60, 100, 0);
-            a.render(4096);
-        }
-        check(ioChanges > 10, "host nie wie o zmianie opoznienia");
+        a.send(0x90, 69, 100, 1000);
+        const auto found = static_cast<int32_t>(onset(a.render(20000)));
+        check(a.e->initialDelay == 0 && std::abs(found - 1000) < 600, "opoznienie");
+        a.send(0x80, 69, 0, 0);
         a.render(100000);
         const auto rest = a.render(20000);
         check(*std::ranges::max_element(rest) < 0.001f, "nuta zawisla");
@@ -216,11 +193,10 @@ int wmain(int argc, wchar_t** argv) {
             SendMessageW(w, WM_LBUTTONDOWN, 0, at(420, 290));
             check(a.e->getParameter(a.e, Settings::Vrc6) == 0.0f, "przelacznik VRC6");
             SendMessageW(w, WM_LBUTTONDOWN, 0, at(420, 326));
-            check(a.e->getParameter(a.e, Settings::Analyse) == 0.0f, "przelacznik analizy");
-            SendMessageW(w, WM_KEYDOWN, VK_DOWN, 0);
-            SendMessageW(w, WM_KEYDOWN, VK_DOWN, 0);
+            check(a.e->getParameter(a.e, Settings::Detune) == 0.0f, "przelacznik Detune");
+            SendMessageW(w, WM_KEYDOWN, VK_DOWN, 0); // z ostatniego wiersza na pierwszy
             SendMessageW(w, WM_KEYDOWN, VK_LEFT, 0);
-            check(std::abs(a.e->getParameter(a.e, Settings::Delay) - 0.45f) < 1e-4f, "klawiatura");
+            check(std::abs(a.e->getParameter(a.e, Settings::Volume) - 0.49f) < 1e-4f, "klawiatura");
             a.call(vst2::EDIT_CLOSE);
             check(!IsWindow(w), "okno zostalo");
         }

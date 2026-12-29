@@ -52,8 +52,8 @@ public:
 
 private:
     static constexpr const wchar_t* CLASS = L"NesVrc6Editor";
-    static constexpr int WIDTH = 460, HEIGHT = 508, MARGIN = 18;
-    static constexpr int FILE_Y = 52, BARS_Y = 146, BARS_H = 44, ROWS_Y = 236, ROW_H = 36, HINT_Y = 462;
+    static constexpr int WIDTH = 460, HEIGHT = 400, MARGIN = 18;
+    static constexpr int FILE_Y = 52, BARS_Y = 146, BARS_H = 44, ROWS_Y = 236, ROW_H = 36, HINT_Y = 354;
     static constexpr int TRACK_X = 150, TRACK_W = 220;
     enum Font { Title, Strong, Body, Small };
     static constexpr std::array<int, 4> FONT_SIZE = {20, 14, 13, 12};
@@ -67,9 +67,6 @@ private:
     static constexpr std::array<Row, Settings::COUNT> ROWS = {{
         {Settings::Volume, L"Volume", L"Output level. The loudest songs reach about 75% of full scale at 50%."},
         {Settings::Vrc6, L"VRC6 expansion", L"Two more pulses and a sawtooth. Off: only the channels of the NES itself,\nso fewer notes fit. Takes effect from the next song."},
-        {Settings::Analyse, L"Analyse whole song", L"Read the MIDI file before playing and arrange all of it at once.\nNeeds foo_midi with the song path patch."},
-        {Settings::Instant, L"No delay when analysed", L"An analysed song needs no look-ahead, so it can play without the delay."},
-        {Settings::Delay, L"Delay", L"How far ahead notes are known when a song is not analysed.\nBelow 500 ms more melodies are cut; above it nothing improves."},
         {Settings::Detune, L"Detune equal tones", L"When several channels play the same tone, each is tuned slightly apart.\nWithout it they can cancel each other out and sound thin."},
     }};
     static constexpr std::array<const wchar_t*, status::CHANNELS> CHANNEL_NAMES = {L"Pulse 1", L"Pulse 2", L"VRC 1", L"VRC 2", L"Saw", L"Triangle", L"Noise", L"DPCM"};
@@ -117,20 +114,17 @@ private:
         using status::State;
         if (!now) return {DIM, L"Nothing is playing", L"Play a song to see here how it was arranged."};
         const auto count = [](uint32_t v) { return std::to_wstring(v); };
-        const std::wstring late = now->delay ? L", " + count(now->delay) + L" ms late" : L", without delay";
-        const std::wstring live = L"Arranged while playing" + late;
+        const std::wstring plain = L"Playing without an arrangement: notes take any free channel";
         switch (now->state) {
         case State::Analysing: return {WARN, L"Analysing the song...", L""};
         case State::Arranged: {
             const uint32_t heard = now->planned + now->guessed;
             std::wstring detail = count(now->placed) + L" of " + count(now->notes) + L" notes found a channel";
             if (heard && now->guessed * 50 > heard) detail += L"; " + count(now->guessed * 100 / heard) + L"% do not match the file";
-            return {GOOD, L"Analysed in " + (now->milliseconds ? count(now->milliseconds) + L" ms" : L"under 1 ms") + late, detail};
+            return {GOOD, L"Analysed in " + (now->milliseconds ? count(now->milliseconds) + L" ms" : L"under 1 ms"), detail};
         }
-        case State::Off: return {DIM, live, L"Song analysis is turned off."};
-        case State::NoPath: return {WARN, live, L"The player did not say which file it plays, so it cannot be analysed."};
-        case State::SeveralPorts: return {WARN, live, L"Songs that use several MIDI ports cannot be analysed as a whole."};
-        case State::Unreadable: return {WARN, live, L"The file is not a plain MIDI file, so it cannot be analysed."};
+        case State::NoPath: return {WARN, plain, L"The player did not say which file it plays. Is foo_midi patched?"};
+        case State::Unreadable: return {WARN, plain, L"The file is not a plain MIDI file."};
         case State::Idle: break;
         }
         return {DIM, L"", L""};
@@ -207,17 +201,15 @@ private:
         change(ROWS[row].id, std::clamp(value, 0.0f, 1.0f));
         refresh();
     }
-    void nudge(size_t row, int steps) { // co 1%, 50 ms
+    void nudge(size_t row, int steps) { // co 1%
         const auto& i = info(row);
-        const float unit = ROWS[row].id == Settings::Delay ? 50.0f : 1.0f;
         if (i.toggle) put(row, steps > 0 ? 1.0f : 0.0f);
-        else put(row, (std::round(settings.amount(ROWS[row].id) / unit) + static_cast<float>(steps)) * unit / i.scale);
+        else put(row, (std::round(settings.amount(ROWS[row].id)) + static_cast<float>(steps)) / i.scale);
     }
     void drag(int x) {
         const auto& i = info(selected);
         const float at = std::clamp(static_cast<float>(x - px(TRACK_X)) / static_cast<float>(px(TRACK_W)), 0.0f, 1.0f);
-        const float unit = ROWS[selected].id == Settings::Delay ? 10.0f : 1.0f;
-        put(selected, std::round(at * i.scale / unit) * unit / i.scale);
+        put(selected, std::round(at * i.scale) / i.scale);
     }
 
     LRESULT handle(UINT message, WPARAM w, LPARAM l) {

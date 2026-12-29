@@ -6,6 +6,7 @@
 #include <fstream>
 #include <memory>
 #include <random>
+#include <set>
 #include <span>
 
 struct TestNote { int channel, key, velocity, at, length; }; // czas w tikach, 480 = pol sekundy
@@ -73,8 +74,6 @@ static bool everythingFollowsVolume() {
         for (const auto& [channel, program, key] : {std::array{0, 80, 60}, std::array{0, 126, 60}, std::array{9, 0, 49}, std::array{9, 0, 38}}) {
             Arranger loud, soft;
             for (Arranger* a : {&loud, &soft}) {
-                a->announce(static_cast<uint8_t>(0xC0 | channel), static_cast<uint8_t>(program), 0, 0.0);
-                a->announce(static_cast<uint8_t>(0x90 | channel), static_cast<uint8_t>(key), 100, 0.0);
                 a->midiMessage(static_cast<uint8_t>(0xC0 | channel), static_cast<uint8_t>(program), 0);
                 a->midiMessage(static_cast<uint8_t>(0x90 | channel), static_cast<uint8_t>(key), 100);
                 for (int i = 0; i < 24; i++) a->tick();
@@ -126,10 +125,8 @@ static bool vrc6CanBeOff() {
     std::mt19937 random(5);
     Arranger a;
     const auto send = [&a](int status, int d1, int d2) {
-        a.announce(static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2), a.now() + a.lookahead * Arranger::DT);
         a.midiMessage(static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2));
     };
-    a.lookahead = 0;
     bool ok = true;
     for (const bool vrc6 : {true, false, true, false}) {
         a.setSong(Arranger::Song(vrc6));
@@ -248,11 +245,10 @@ static bool arpeggioIsSteady() {
 static bool glides() {
     Arranger a;
     const auto send = [&a](int status, int d1, int d2) {
-        a.announce(static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2), a.now());
         a.midiMessage(static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2));
     };
     const auto run = [&a](double seconds) { for (const double end = a.now() + seconds; a.now() < end;) a.tick(); };
-    const auto pitch = [&a] { for (const Voice& v : a.voices) if (v.noteId > 0 && v.amplitude > 0.0f) return v.pitch; return 0.0f; };
+    const auto pitch = [&a] { return std::ranges::max_element(a.voices, {}, &Voice::noteId)->pitch; }; // ostatnia nuta
     const auto next = [&](int from, int to) { send(0x80, from, 0), send(0x90, to, 100); };
     const auto near = [](float x, float y) { return std::abs(x - y) < 0.6f; };
     send(0xC0, 80, 0);
@@ -278,32 +274,20 @@ static bool glides() {
     return ok && near(pitch(), 74.0f);
 }
 
-// Dwa razy ten sam wysoki ton: drugi jest odstrojony o 7 centow, choc jeden krok rejestru to tam 13-33 centy.
-static bool detunesFinely() {
+// Trzymany ton nie zmienia okresu rejestru, takze odstrojony i bardzo wysoki: przelaczanie sasiednich slychac jako chrupanie.
+static bool tonesAreSteady() {
     bool ok = true;
-    for (const int key : {84, 91, 96}) {
+    for (const int key : {60, 84, 96, 105}) {
         Synth s;
         s.init(24000);
-        s.midiMessage(0xC0, 80, 0);
-        s.midiMessage(0xC1, 80, 0);
-        s.midiMessage(0x90, static_cast<uint8_t>(key), 100);
-        s.midiMessage(0x91, static_cast<uint8_t>(key), 100);
+        for (const int ch : {0, 1}) s.midiMessage(static_cast<uint8_t>(0xC0 | ch), 80, 0), s.midiMessage(static_cast<uint8_t>(0x90 | ch), static_cast<uint8_t>(key), 100);
         std::vector<float> out(100);
-        std::array<double, 6> sum{};
-        int detuned = 0;
-        for (int tick = 0; tick < 480; tick++) {
+        std::array<std::set<int>, MELODIC_VOICES> periods;
+        for (int tick = 0; tick < 240; tick++) {
             s.render(out.data(), 100, [](int) {});
-            if (tick >= 240)
-                for (size_t v = 0; v < sum.size(); v++) sum[v] += s.period(v) + 1;
+            for (size_t v = 0; v < periods.size(); v++) periods[v].insert(s.period(v));
         }
-        for (size_t v = 0; v < sum.size(); v++)
-            if (const Voice& voice = s.arranger.voices[v]; voice.noteId > 0 && voice.detune != 0.0f) {
-                const double clock = NesChip::CPU_CLOCK / (v == SAW ? 14.0 : v == TRIANGLE ? 32.0 : 16.0);
-                const double cents = 1200.0 * std::log2(clock / (sum[v] / 240.0) / (440.0 * std::exp2((key - 69) / 12.0)));
-                ok &= std::abs(std::abs(cents) - 7.0) < 1.0;
-                detuned++;
-            }
-        ok &= detuned == 1;
+        ok &= std::ranges::all_of(periods, [](const auto& p) { return p.size() <= 2; }); // 0 przed pierwsza nuta
     }
     return ok;
 }
@@ -312,7 +296,6 @@ static bool detunesFinely() {
 static bool loudestIsInTune() {
     Arranger a;
     const auto send = [&a](int status, int d1, int d2) {
-        a.announce(static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2), a.now());
         a.midiMessage(static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2));
     };
     const auto run = [&a](double seconds) { for (const double end = a.now() + seconds; a.now() < end;) a.tick(); };
@@ -337,10 +320,6 @@ static bool effectsUseFreePulse() {
     for (const int program : {123, 124}) {
         const auto effects = [](const Arranger& a) { return std::ranges::count_if(a.voices, [](const Voice& v) { return v.noteId < 0 && v.amplitude > 0.0f; }); };
         const auto play = [program](Arranger& a, int bank, int notes) {
-            for (int ch = 1; ch <= notes; ch++) {
-                a.announce(static_cast<uint8_t>(0xC0 | ch), 80, 0, 0.0);
-                a.announce(static_cast<uint8_t>(0x90 | ch), static_cast<uint8_t>(56 + 7 * ch), 110, 0.0);
-            }
             for (int ch = 1; ch <= notes; ch++) {
                 a.midiMessage(static_cast<uint8_t>(0xC0 | ch), 80, 0);
                 a.midiMessage(static_cast<uint8_t>(0x90 | ch), static_cast<uint8_t>(56 + 7 * ch), 110);
@@ -438,8 +417,8 @@ int main() {
         std::printf("najglosniejszy z rownych tonow jest odstrojony\n");
         failures++;
     }
-    if (!detunesFinely()) {
-        std::printf("wysokie tony sa odstrojone inaczej niz o 7 centow\n");
+    if (!tonesAreSteady()) {
+        std::printf("trzymany ton zmienia wysokosc\n");
         failures++;
     }
     if (!glides()) {

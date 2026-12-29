@@ -12,7 +12,7 @@
 // Ustawienia wtyczki jako parametry VST 0..1. Host zapisuje je w calosci (chunk), wiec mozna dodawac nowe na koncu listy.
 class Settings {
 public:
-    enum Id { Volume, Delay, Analyse, Instant, Detune, Vrc6, COUNT };
+    enum Id { Volume, Detune, Vrc6, COUNT };
 
     struct Info {
         const char* name;  // do 7 znakow, tyle pokazuja hosty
@@ -22,9 +22,6 @@ public:
     };
     static constexpr std::array<Info, COUNT> INFO = {{
         {"Volume", "%", 0.5f, 100.0f, false},
-        {"Delay", "ms", 0.5f, 1000.0f, false},
-        {"Analyse", "", 1.0f, 1.0f, true},
-        {"Instant", "", 1.0f, 1.0f, true},
         {"Detune", "", 1.0f, 1.0f, true},
         {"VRC6", "", 1.0f, 1.0f, true},
     }};
@@ -46,11 +43,12 @@ public:
         return std::to_string(std::lround(amount(id)));
     }
 
-    // "NVR7", liczba parametrow, parametry (little endian). W "NVR6" Detune byl liczba centow (0..30), a nie wlacznikiem.
+    // "NVR8", liczba parametrow, parametry (little endian). Dawniejsze zapisy mialy tez opoznienie i analize utworu, a w "NVR6"
+    // Detune byl liczba centow (0..30), a nie wlacznikiem.
     const std::vector<uint8_t>& save() {
         chunk.resize(8 + 4 * COUNT);
         const uint32_t count = COUNT;
-        std::memcpy(chunk.data(), "NVR7", 4);
+        std::memcpy(chunk.data(), "NVR8", 4);
         std::memcpy(chunk.data() + 4, &count, 4);
         for (size_t i = 0; i < COUNT; i++) {
             const float v = values[i];
@@ -62,14 +60,16 @@ public:
         const auto* bytes = static_cast<const uint8_t*>(data);
         uint32_t count = 0;
         if (!bytes || size < 8) return false;
-        const bool old = std::memcmp(bytes, "NVR6", 4) == 0;
-        if (!old && std::memcmp(bytes, "NVR7", 4) != 0) return false;
+        const auto is = [bytes](const char* name) { return std::memcmp(bytes, name, 4) == 0; };
+        if (!is("NVR6") && !is("NVR7") && !is("NVR8")) return false;
+        static constexpr std::array<int32_t, 6> OLD = {Volume, -1, -1, -1, Detune, Vrc6};
         std::memcpy(&count, bytes + 4, 4);
-        for (size_t i = 0; i < std::min<size_t>({count, COUNT, (size - 8) / 4}); i++) {
+        for (size_t i = 0; i < std::min<size_t>({count, is("NVR8") ? size_t{COUNT} : OLD.size(), (size - 8) / 4}); i++) {
             float v;
             std::memcpy(&v, bytes + 8 + 4 * i, 4);
-            if (old && i == Detune) v = v * 30.0f >= 0.5f ? 1.0f : 0.0f;
-            set(static_cast<int32_t>(i), v);
+            const int32_t id = is("NVR8") ? static_cast<int32_t>(i) : OLD[i];
+            if (is("NVR6") && id == Detune) v = v * 30.0f >= 0.5f ? 1.0f : 0.0f;
+            if (valid(id)) set(id, v);
         }
         return true;
     }

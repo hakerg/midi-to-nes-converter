@@ -12,6 +12,7 @@
 struct MidiFileEvent {
     double seconds = 0.0;
     uint8_t status = 0, d1 = 0, d2 = 0;
+    int port = -1;              // -1 = wszystkie
     std::vector<uint8_t> sysex; // z bajtem F0
 };
 
@@ -118,6 +119,7 @@ private:
                 running = status;
                 Raw r{tick, 0, {}};
                 r.event.status = status;
+                r.event.port = port;
                 const bool two = (status & 0xE0) != 0xC0;
                 if (p + (two ? 2 : 1) > end)
                     break;

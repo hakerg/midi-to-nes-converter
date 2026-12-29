@@ -2,10 +2,23 @@
 #include "LoudnessTable.h"
 #include "ProgramTable.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 // Proporcje glosnosci miedzy instrumentami i wysokosciami takie jak w Sound Canvas VA, zmierzone w sonach.
 namespace loudness {
+
+// Krzywa GM: 40*log10(v/127)
+inline float gm(int value) {
+    static const auto table = [] {
+        std::array<float, 128> t{};
+        t[0] = -90.0f;
+        for (int i = 1; i < 128; i++)
+            t[static_cast<size_t>(i)] = 40.0f * std::log10(static_cast<float>(i) / 127.0f);
+        return t;
+    }();
+    return table[static_cast<size_t>(value & 127)];
+}
 
 inline float at(const LoudnessCurve& curve, float key) {
     const float x = std::clamp((key - 24.0f) / 12.0f, 0.0f, 7.0f);

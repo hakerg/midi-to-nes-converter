@@ -1,7 +1,6 @@
 // Renderuje MIDI do WAV tym samym kodem, ktorego uzywa plugin.
-// Uzycie: render <plik.mid> <wynik.wav> [sekundy] [czestotliwosc] [perceptual|oldest|converter] [params.txt|-] [opoznienie w s]
+// Uzycie: render <plik.mid> <wynik.wav> [sekundy] [czestotliwosc] [-] [params.txt]
 #include "../src/Synth.h"
-#include "common/BaselineRouters.h"
 #include "../src/midi/MidiFile.h"
 #include "common/ParamsFile.h"
 #include <chrono>
@@ -18,9 +17,9 @@ static void writeWav(const std::filesystem::path& path, const std::vector<float>
     f.write(reinterpret_cast<const char*>(x.data()), bytes);
 }
 
-template <class SynthType> static int run(int argc, wchar_t** argv) {
+static int run(int argc, wchar_t** argv) {
     if (argc < 3) {
-        std::cerr << "render <plik.mid> <wynik.wav> [sekundy] [czestotliwosc] [perceptual|oldest|converter]\n";
+        std::cerr << "render <plik.mid> <wynik.wav> [sekundy] [czestotliwosc] [-] [params.txt]\n";
         return 1;
     }
     const MidiFile file(argv[1]);
@@ -28,14 +27,9 @@ template <class SynthType> static int run(int argc, wchar_t** argv) {
     const int rate = argc > 4 ? std::stoi(argv[4]) : 44100;
     const double seconds = std::min(limit, file.duration + 1.0);
     std::vector<float> out(static_cast<size_t>(seconds * rate));
-    auto synth = std::make_unique<SynthType>();
-    if (argc > 7) synth->setLatency(std::stod(argv[7]));
-    if (argc > 6 && std::wstring(argv[6]) != L"-") {
-        synth->arranger.router.params = loadParams(argv[6]);
-        if constexpr (requires { synth->arranger.router.score; }) synth->arranger.router.score = defaultScore;
-    }
-    if (defaultArrange.plan >= 0.0f) // ujemny: jak wtyczka, ktora nie zna sciezki utworu
-        synth->arranger.setSong(file);
+    auto synth = std::make_unique<Synth>();
+    if (argc > 6) loadParams(argv[6]);
+    synth->arranger.setSong(file);
     synth->init(rate);
     size_t next = 0;
     const auto begin = std::chrono::steady_clock::now();
@@ -54,12 +48,7 @@ template <class SynthType> static int run(int argc, wchar_t** argv) {
 }
 
 int wmain(int argc, wchar_t** argv) try {
-    const std::wstring router = argc > 5 ? argv[5] : L"perceptual";
-    if (router == L"oldest")
-        return run<BasicSynth<BasicArranger<baseline::StealOldest>>>(argc, argv);
-    if (router == L"converter")
-        return run<BasicSynth<BasicArranger<baseline::ConverterRules>>>(argc, argv);
-    return run<Synth>(argc, argv);
+    return run(argc, argv);
 } catch (const std::exception& e) {
     std::cerr << e.what() << "\n";
     return 1;

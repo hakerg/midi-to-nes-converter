@@ -2,8 +2,7 @@
 protokole potokowym co foobar2000 i porownuje dzwiek z narzedziem `render`.
 Uzycie: host_test.py <vsthost64.exe> <NesVrc6.dll> <render.exe> <plik.mid> [sekundy] [wynik.wav]
 Zapisane ustawienia wracaja do hosta przed graniem, a okno wtyczki musi byc zgloszone.
-HOST_TEST_SHOW=<obraz.bmp>: po zagraniu otwiera okno w DRUGIM procesie hosta, jak robi to foo_midi, i zapisuje jego obraz.
-Zmienna HOST_TEST_NO_PATH=1: host nie podaje sciezki utworu, jak zwykle foo_midi albo inny program."""
+HOST_TEST_SHOW=<obraz.bmp>: po zagraniu otwiera okno w DRUGIM procesie hosta, jak robi to foo_midi, i zapisuje jego obraz."""
 import os, struct, subprocess, sys, tempfile, time
 import mido, numpy as np
 from scipy.io import wavfile
@@ -12,8 +11,7 @@ host, dll, render, midi = sys.argv[1:5]; limit = float(sys.argv[5]) if len(sys.a
 dll, render = os.path.abspath(dll), os.path.abspath(render); SR, BLOCK = 44100, 4096
 units = np.frombuffer(dll.encode('utf-16-le'), '<u2').astype(np.uint64)
 check = int(sum(int(c) * 820109 & 0xFFFF for c in units) & 0xFFFFFFFF)   # (WCHAR)(c * 820109), suma w uint32
-env = {**os.environ, 'FOO_MIDI_FILE': os.path.abspath(midi)}; blind = bool(os.environ.get('HOST_TEST_NO_PATH'))
-if blind: env.pop('FOO_MIDI_FILE')
+env = {**os.environ, 'FOO_MIDI_FILE': os.path.abspath(midi)}
 p = subprocess.Popen('"%s" "%s" %x' % (host, dll, check), stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
 def u32(): 
     b = p.stdout.read(4)
@@ -44,7 +42,7 @@ ok(); n = [u32() for _ in range(6)]; name, vendor, product = (p.stdout.read(k).d
 print('plugin: %r, producent %r, wersja %d, id %08x, wyjsc %d' % (name, vendor, n[3], n[4], n[5]))
 assert n[5] == 2 and name
 send(3); ok(); assert u32() == 1, 'brak okna'
-send(1); ok(); settings = p.stdout.read(u32()); assert settings[4] == 1 and settings[9:13] == b'NVR7', settings
+send(1); ok(); settings = p.stdout.read(u32()); assert settings[4] == 1 and settings[9:13] == b'NVR8', settings
 send(2, len(settings), raw=settings); ok()
 send(5, 4, SR); ok()
 ev, t = [], 0.0
@@ -65,13 +63,8 @@ if os.environ.get('HOST_TEST_SHOW'): show(os.environ['HOST_TEST_SHOW'])
 send(0); code = p.wait(10)
 x = np.concatenate(out); assert len(x) == total and np.isfinite(x).all() and (x[:, 0] == x[:, 1]).all()
 w = os.path.join(tempfile.gettempdir(), 'host_test_%d.wav' % os.getpid())
-q = w + '.txt'; open(q, 'w').write('plan %d\n' % (-1 if blind else 1))
-# Utwor ulozony z gory wtyczka gra bez opoznienia, pozostale (bez sciezki, kilka portow) z domyslnym 500 ms.
-for delay in ['0.5'] if blind else ['0', '0.5']:
-    subprocess.run([render, midi, w, str(total / SR), str(SR), 'perceptual', q, delay], check=True, stdout=subprocess.DEVNULL); r = wavfile.read(w)[1]
-    k = min(len(r), total); err = float(np.abs(r[:k] - x[:k, 0]).max()); c = float(np.corrcoef(r[:k], x[:k, 0])[0, 1])
-    if c > .98: break
-os.remove(w); os.remove(q); print('opoznienie %s s' % delay)
+subprocess.run([render, midi, w, str(total / SR), str(SR)], check=True, stdout=subprocess.DEVNULL); r = wavfile.read(w)[1]; os.remove(w)
+k = min(len(r), total); err = float(np.abs(r[:k] - x[:k, 0]).max()); c = float(np.corrcoef(r[:k], x[:k, 0])[0, 1])
 print('zagrane %.1f s, szczyt %.2f, najwolniejszy blok %.2f ms, korelacja z render %.6f, max roznica %.4f, kod wyjscia %s' % (total / SR, np.abs(x).max(), slow * 1000, c, err, code))
 if len(sys.argv) > 6: wavfile.write(sys.argv[6], SR, x)
 assert np.abs(x).max() > .05 and c > .98, 'dzwiek z hosta rozni sie od render'

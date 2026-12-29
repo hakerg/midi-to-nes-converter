@@ -19,7 +19,7 @@
 // ============================================================================
 namespace status {
 
-enum class State : uint32_t { Idle, Analysing, Arranged, Off, NoPath, SeveralPorts, Unreadable };
+enum class State : uint32_t { Idle, Analysing, Arranged, NoPath, Unreadable };
 
 inline constexpr size_t CHANNELS = 8; // jak MELODIC_VOICES, dalej szum i DPCM
 
@@ -27,7 +27,7 @@ struct Slot {
     std::atomic<uint32_t> process;
     std::atomic<State> state;
     std::atomic<uint64_t> beat; // GetTickCount64 ostatniego bloku dzwieku
-    std::atomic<uint32_t> milliseconds, notes, placed, delay, planned, guessed;
+    std::atomic<uint32_t> milliseconds, notes, placed, planned, guessed;
     std::array<std::atomic<float>, CHANNELS> busy; // czesc czasu, przez ktora kanal gral
     wchar_t file[160];
 };
@@ -36,7 +36,7 @@ static_assert(std::atomic<uint64_t>::is_always_lock_free && std::atomic<float>::
 struct Snapshot {
     State state = State::Idle;
     bool own = false; // gra ten proces, wiec zmiany ustawien slychac od razu
-    uint32_t milliseconds = 0, notes = 0, placed = 0, delay = 0, planned = 0, guessed = 0;
+    uint32_t milliseconds = 0, notes = 0, placed = 0, planned = 0, guessed = 0;
     std::array<float, CHANNELS> busy{};
     std::array<wchar_t, 160> file{};
 };
@@ -44,7 +44,7 @@ struct Snapshot {
 class Board {
 public:
     Board() {
-        mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Slot) * SLOTS, L"Local\\NesVrc6Status1");
+        mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Slot) * SLOTS, L"Local\\NesVrc6Status2");
         if (mapping) slots = static_cast<Slot*>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Slot) * SLOTS));
     }
     ~Board() {
@@ -78,7 +78,7 @@ public:
             if (const Slot& s = slots[i]; s.process != 0 && s.state != State::Idle && alive(s.process) && (!best || s.beat > best->beat)) best = &s;
         if (!best) return {};
         Snapshot x{.state = best->state, .own = best->process == GetCurrentProcessId(), .milliseconds = best->milliseconds, .notes = best->notes, .placed = best->placed,
-                   .delay = best->delay, .planned = best->planned, .guessed = best->guessed};
+                   .planned = best->planned, .guessed = best->guessed};
         for (size_t i = 0; i < CHANNELS; i++) x.busy[i] = best->busy[i];
         std::wmemcpy(x.file.data(), best->file, x.file.size() - 1);
         return x;
