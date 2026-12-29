@@ -203,6 +203,29 @@ static bool detunesFinely() {
     return ok;
 }
 
+// Z rownych tonow najglosniejszy stroi dokladnie, takze gdy wejdzie jako ostatni.
+static bool loudestIsInTune() {
+    Arranger a;
+    const auto send = [&a](int status, int d1, int d2) {
+        a.announce(static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2), a.now());
+        a.midiMessage(static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2));
+    };
+    const auto run = [&a](double seconds) { for (const double end = a.now() + seconds; a.now() < end;) a.tick(); };
+    const auto detune = [&a](int channel) { for (const Voice& v : a.voices) if (v.noteId > 0 && v.channel == channel) return v.detune; return 99.0f; };
+    for (int ch = 0; ch < 3; ch++) send(0xC0 | ch, 80, 0);
+    send(0x90, 72, 60);
+    run(0.3);
+    bool ok = detune(0) == 0.0f;
+    send(0x91, 72, 90);
+    run(0.3);
+    ok &= detune(1) == 0.0f && std::abs(detune(0)) > 6.0f;
+    send(0x92, 84, 120);
+    run(0.02);
+    ok &= std::abs(detune(1)) > 0.0f && std::abs(detune(1)) < 3.0f; // plynnie
+    run(0.3);
+    return ok && detune(2) == 0.0f && std::abs(detune(1)) > 6.0f && std::abs(detune(0)) > 6.0f && detune(0) != detune(1);
+}
+
 // Ptaki i telefon graja na wolnym pulse, nie na szumie, i nie wchodza na nuty. Obcy bank to nie efekt.
 static bool effectsUseFreePulse() {
     bool ok = true;
@@ -284,6 +307,10 @@ int main() {
     }
     if (!arpeggioIsSteady()) {
         std::printf("arpeggio przelacza sie albo akord wchodzi na trojkat\n");
+        failures++;
+    }
+    if (!loudestIsInTune()) {
+        std::printf("najglosniejszy z rownych tonow jest odstrojony\n");
         failures++;
     }
     if (!detunesFinely()) {

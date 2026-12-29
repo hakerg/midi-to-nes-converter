@@ -18,7 +18,6 @@ struct Voice {
     int noteId = 0;
     int channel = -1;
     float pitch = 0.0f;   // MIDI
-    float glide = 0.0f;   // ta czesc `pitch` to portamento, ktore zaraz zniknie
     float amplitude = 0;  // 0..1, 0 = cisza
     int duty = 3;         // skala VRC6
     int muteTicks = 0;    // krotka przerwa rozdzielajaca powtorzone dzwieki
@@ -439,7 +438,8 @@ private:
     }
 
     void updateVoices() {
-        std::array<bool, MELODIC_VOICES> used{}, fresh{};
+        updateDetune();
+        std::array<bool, MELODIC_VOICES> used{};
         for (const Note& n : notes) {
             if (n.voice < 0 || !arpeggioTurn(n))
                 continue;
@@ -450,12 +450,10 @@ private:
                 v.muteTicks = v.amplitude > 0.0f && n.glide == 0.0f && std::abs(v.pitch - n.pitch) < 0.5f ? 2 : 0;
                 v.noteId = n.id;
                 v.channel = n.channel;
-                v.detune = 0.0f;
-                fresh[static_cast<size_t>(n.voice)] = !n.arpeggio;
             }
             v.duty = dutyOf(n);
-            v.glide = n.glide;
             v.pitch = n.pitch + n.glide;
+            v.detune = n.detune;
             v.amplitude = v.muteTicks > 0 ? 0.0f : amplitude;
             v.muteTicks = std::max(0, v.muteTicks - 1);
         }
@@ -465,11 +463,6 @@ private:
                 voices[i].amplitude = 0.0f;
             }
         }
-        for (const size_t i : {size_t{TRIANGLE}, size_t{PULSE1}, size_t{PULSE2}, size_t{VRC_PULSE1}, size_t{VRC_PULSE2}, size_t{SAW}})
-            if (fresh[i]) {
-                setDetune(i, used, fresh);
-                fresh[i] = false;
-            }
         for (const DrumHit& s : held) { // ptaki i telefon graja tylko na wolnym pulse
             if (!s.sound->tone) continue;
             for (const size_t i : {size_t{VRC_PULSE2}, size_t{VRC_PULSE1}, size_t{PULSE2}, size_t{PULSE1}}) {
@@ -479,7 +472,6 @@ private:
                 const float bend = midi.channels[static_cast<size_t>(s.channel)].pitchOffset();
                 voices[i] = {};
                 voices[i].noteId = EFFECT;
-                voices[i].glide = 0.0f;
                 voices[i].channel = s.channel;
                 voices[i].pitch = pitch.value_or(100.0f) + bend;
                 voices[i].amplitude = pitch ? s.level(time) : 0.0f;
@@ -488,27 +480,54 @@ private:
         }
     }
 
-    // Ten sam dzwiek na kilku kanalach, takze w roznych oktawach: kazdy nastepny jest lekko odstrojony, wiec sie nie zlewaja
-    // ani nie znosza. Odstrojenie nie zmienia sie do konca nuty. Wysoko te same centy dudnia coraz szybciej, stad granica w Hz.
+    // Ten sam dzwiek na kilku kanalach, takze w roznych oktawach: najglosniejszy stroi dokladnie, a kazdy cichszy jest coraz
+    // bardziej odstrojony, wiec sie nie zlewaja ani nie znosza. Kolejnosc ustala sie od nowa, gdy jakas nuta wchodzi albo
+    // znika; brzmiaca przestraja sie plynnie. Wysoko te same centy dudnia coraz szybciej, stad granica w Hz.
     // Kroki rejestru sa tam wieksze niz odstrojenie, wiec Synth przelacza dwa sasiednie.
-    void setDetune(size_t voice, const std::array<bool, MELODIC_VOICES>& used, const std::array<bool, MELODIC_VOICES>& waiting) {
-        const float hz = 440.0f * std::exp2f((voices[voice].pitch - voices[voice].glide - 69.0f) / 12.0f);
+    static constexpr float KEEP_TUNED = 2.0f; // dB przewagi, by rownie glosne dzwieki nie zamienialy sie co chwile
+    static constexpr float RETUNE = 50.0f;    // centy na sekunde
+    std::vector<int> tuned; // nuty, dla ktorych ustalono odstrojenie
+    bool isTuned(const Note& n) const { return std::ranges::find(tuned, n.id) != tuned.end(); }
+    static float loudnessNow(const Note& n) { // dB; trojkat gra zawsze na pelnej glosnosci
+        return n.voice == TRIANGLE ? n.level + std::max(0.0f, n.excess) : n.level + n.envelope;
+    }
+
+    void updateDetune() {
+        std::vector<int> playing;
+        for (const Note& n : notes)
+            if (n.voice >= 0) playing.push_back(n.id);
+        if (playing != tuned) {
+            std::vector<std::pair<float, Note*>> order;
+            for (Note& n : notes)
+                if (n.voice >= 0) order.emplace_back(-loudnessNow(n) - (isTuned(n) && n.detuneTo == 0.0f ? KEEP_TUNED : 0.0f), &n);
+            std::ranges::stable_sort(order, {}, &std::pair<float, Note*>::first);
+            for (size_t i = 0; i < order.size(); i++) chooseDetune(order, i);
+            tuned = std::move(playing);
+        }
+        for (Note& n : notes) n.detune += std::clamp(n.detuneTo - n.detune, -RETUNE * DT, RETUNE * DT);
+    }
+
+    void chooseDetune(const std::vector<std::pair<float, Note*>>& order, size_t place) const {
+        Note& n = *order[place].second;
+        const float hz = 440.0f * std::exp2f((n.pitch - 69.0f) / 12.0f);
         const float most = detune.value_or(defaultArrange.detune);
         const float unit = std::min(most, std::max(defaultArrange.detuneMin, 1200.0f * std::log2f(1.0f + defaultArrange.detuneHz / hz)));
-        if (unit <= 0.0f) return;
+        n.detuneTo = 0.0f;
         for (const int step : {0, 1, -1, 2, -2}) {
             const float cents = static_cast<float>(step) * unit;
             bool taken = false;
-            for (size_t o = 0; o < used.size(); o++) {
-                if (o == voice || !used[o] || waiting[o]) continue;
-                const float apart = std::abs(voices[o].pitch - voices[o].glide - voices[voice].pitch + voices[voice].glide); // cel, nie chwilowa wysokosc
+            for (size_t o = 0; o < place; o++) { // glosniejsze juz wybraly
+                const Note& m = *order[o].second;
+                if (m.voice == n.voice) continue; // arpeggio
+                const float apart = std::abs(m.pitch - n.pitch);
                 const bool same = apart < 0.3f || (defaultArrange.detuneOctave >= 0.5f && std::abs(std::remainder(apart, 12.0f)) < 0.3f);
-                taken |= same && std::abs(voices[o].detune - cents) < 0.3f * std::max(0.5f, unit); // w innej oktawie granica daje inne centy
+                taken |= same && std::abs(m.detuneTo - cents) < 0.3f * std::max(0.5f, unit); // w innej oktawie granica daje inne centy
             }
             if (taken) continue;
-            voices[voice].detune = cents;
-            return;
+            n.detuneTo = cents;
+            break;
         }
+        if (!isTuned(n)) n.detune = n.detuneTo; // nowa nuta od razu stroi, jak trzeba
     }
 
     // Nuty arpeggia dziela kanal: kazda gra przez jedna klatke NES (1/60 s).
