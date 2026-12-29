@@ -1,4 +1,4 @@
-"""Generuje src/music/ProgramTable.h i src/music/SampleData.h.
+"""Generuje src/music/ProgramTable.h.
 Fala pochodzi z InstrumentBase.h (MidiToFamiTrackerConverter), wypelnienie z tabeli DUTY, obwiednie z calibrate_programs.py.
 Uzycie: gen_tables.py <katalog konwertera> <programs.json> <katalog src/music>"""
 import json, re, sys
@@ -63,17 +63,3 @@ with open(out + '/ProgramTable.h', 'w', encoding='utf-8', newline='\n') as f:
         if wv == 'Triangle' and at >= SLOW: wv = 'Pulse' # trojkat nie ma glosnosci, wiec nie narasta
         f.write('    {Wave::%s, %d, %.1ff, %.1ff, %.1ff, %.1ff, %.1ff}, // %d\n' % (wv, du, at, r1, kn, r2, rel, i))
     f.write('}};\n')
-sb = open(conv + '/SampleBase.h', encoding='utf-8').read()
-sb = '\n'.join(l for l in sb.splitlines() if not l.strip().startswith('//'))
-arr = [(m[1], [int(x, 16) for x in re.findall(r'0x([0-9A-Fa-f]{2})', m[2])]) for m in re.finditer(r'addDpcmSample\(L"([^"]+)",\s*\{([^}]*)\}', sb)]
-name = lambda s: re.sub(r'\W', '_', s.replace('#', 's')).upper()
-with open(out + '/SampleData.h', 'w', encoding='utf-8', newline='\n') as f:
-    f.write('#pragma once\n// Plik generowany: tools/py/gen_tables.py. Probki DPCM z MidiToFamiTrackerConverter/SampleBase.h.\n#include <cstdint>\n#include <span>\n\nnamespace samples {\n')
-    for n, d in arr:
-        f.write('inline constexpr uint8_t %s[%d] = {\n' % (name(n), len(d)))
-        for i in range(0, len(d), 32): f.write('    ' + ','.join(map(str, d[i:i + 32])) + ',\n')
-        f.write('};\n')
-    for pre, v in (('TIMPANI', [n for n, _ in arr if n.startswith('Timpani')]), ('HIT', [n for n, _ in arr if n.startswith('Hit')])):
-        f.write('inline constexpr std::span<const uint8_t> %s_SET[] = {%s};\n' % (pre, ', '.join(map(name, v))))
-    f.write('} // namespace samples\n')
-print([(n, len(d)) for n, d in arr])

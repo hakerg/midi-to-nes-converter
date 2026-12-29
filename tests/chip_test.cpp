@@ -1,7 +1,7 @@
 // Porownuje uproszczony uklad z oryginalem: te same ustawienia trafiaja do NesChip i do prawdziwych
 // klas APU/VRC6Audio z NitroNES taktowanych cykl po cyklu. Buduje sie, gdy obok lezy repo NitroNES.
 #include "../src/chip/NesChip.h"
-#include "../src/music/SampleData.h"
+#include "../src/music/Samples.h"
 #include "core/APU.h"
 #include "core/NESBus.h"
 #include "core/audio_extensions/VRC6Audio.h"
@@ -99,9 +99,7 @@ int main() {
     compare("pila VRC6", reference([&](APU&, VRC6Audio& v) { v.writeReg(0xB000, 30); v.writeReg(0xB001, 0x21); v.writeReg(0xB002, 0x81); }),
             ours([&](NesChip& c) { c.setSaw(30, 0x121); }), 0.03);
     // Probka DPCM: dluga, zeby wypelniala okno pomiaru
-    std::vector<uint8_t> loop;
-    while (loop.size() < 4000) loop.insert(loop.end(), std::begin(samples::TOM), std::end(samples::TOM));
-    loop.resize(4081);
+    const auto loop = dpcm::encode({{&samples::TIMPANI, 0, 0, 0}});
     compare("dpcm", reference([&](APU& a, VRC6Audio&) { w(a, {{0x4010, 8}, {0x4012, 0}, {0x4013, 0xFF}, {0x4015, 0x1F}}); }, loop),
             ours([&](NesChip& c) { c.playSample(loop, 8); }), 0.05);
     std::printf(failures ? "NIEUDANE: %d\n" : "wszystko zgodne\n", failures);

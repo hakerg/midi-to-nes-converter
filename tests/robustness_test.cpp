@@ -71,7 +71,7 @@ static bool arpeggioFollowsChords() {
 static bool everythingFollowsVolume() {
     bool ok = true;
     for (const int controller : {7, 11})
-        for (const auto& [channel, program, key] : {std::array{0, 80, 60}, std::array{0, 126, 60}, std::array{9, 0, 49}, std::array{9, 0, 38}}) {
+        for (const auto [channel, program, key] : {std::array{0, 80, 60}, std::array{0, 126, 60}, std::array{9, 0, 49}, std::array{9, 0, 38}}) {
             Arranger loud, soft;
             for (Arranger* a : {&loud, &soft}) {
                 a->midiMessage(static_cast<uint8_t>(0xC0 | channel), static_cast<uint8_t>(program), 0);
@@ -107,7 +107,7 @@ static bool followsGsAndXg() {
 
     Arranger soft, normal, mute;
     for (auto [a, value] : {std::pair{&soft, 40}, std::pair{&mute, 0}})
-        for (const auto [number, v] : {std::pair{99, 0x1A}, std::pair{98, 38}, std::pair{6, value}}) a->midiMessage(0xB9, static_cast<uint8_t>(number), static_cast<uint8_t>(v));
+        for (const auto& [number, v] : {std::pair{99, 0x1A}, std::pair{98, 38}, std::pair{6, value}}) a->midiMessage(0xB9, static_cast<uint8_t>(number), static_cast<uint8_t>(v));
     for (Arranger* a : {&soft, &normal, &mute}) hit(*a, 9, 38);
     ok &= level(normal) > 0.0f && level(soft) > 0.0f && level(soft) < 0.5f * level(normal) && level(mute) == 0.0f;
 
@@ -127,6 +127,44 @@ static bool followsGsAndXg() {
     }
     const auto sum = [](const Arranger& a) { float x = 0.0f; for (const Voice& v : a.voices) x += v.amplitude; return x; };
     return ok && sum(wet) > 1.5f * sum(dry);
+}
+
+// DPCM miksuje uderzenia, ma glosnosc i strojenie, a kazdy zestaw ma swoje brzmienia.
+static bool samplesMix() {
+    const auto hit = [](Arranger& a, int key, int velocity) { a.midiMessage(0x99, static_cast<uint8_t>(key), static_cast<uint8_t>(velocity)); };
+    const auto size = [](const Arranger& a) { return a.sampleMix().size(); };
+    Arranger a;
+    hit(a, 36, 100), hit(a, 45, 100), a.tick();
+    bool ok = size(a) == 2; // razem
+    for (int i = 0; i < 5; i++) a.tick();
+    hit(a, 62, 100), a.tick();
+    ok &= size(a) == 3; // konga i ogony obu
+    hit(a, 62, 100), a.tick();
+    ok &= size(a) == 3; // ten sam beben zastepuje siebie
+    for (int i = 0; i < 480; i++) a.tick();
+    ok &= size(a) == 0 && !a.sampleHit.sound;
+
+    Arranger loud, soft, low;
+    for (const auto& [number, v] : {std::pair{99, 0x18}, std::pair{98, 45}, std::pair{6, 44}}) low.midiMessage(0xB9, static_cast<uint8_t>(number), static_cast<uint8_t>(v));
+    hit(loud, 45, 100), hit(soft, 45, 50), hit(low, 45, 100);
+    for (Arranger* x : {&loud, &soft, &low}) x->tick();
+    const dpcm::Layer l = loud.sampleMix()[0], s = soft.sampleMix()[0], w = low.sampleMix()[0];
+    ok &= s.decibels < l.decibels - 8 && w.cents == l.cents - 900;
+    const auto bytes = dpcm::encode({l});
+    ok &= bytes.size() % 16 == 1 && bytes.size() <= dpcm::MOST_BYTES && bytes.data() == dpcm::encode({l}).data() && bytes.data() != dpcm::encode({s}).data();
+
+    Arranger faint, silent;
+    silent.midiMessage(0xB9, 7, 0);
+    for (Arranger* x : {&faint, &silent}) x->midiMessage(0xC9, 25, 0), hit(*x, 36, 50), x->tick();
+    ok &= faint.sampleMix().size() == 1 && faint.sampleMix()[0].decibels == dpcm::QUIETEST && size(silent) == 0;
+
+    std::set<const RawSound*> kicks;
+    for (const int program : {0, 8, 9, 11, 16, 24, 25, 30, 48}) {
+        Arranger k;
+        k.midiMessage(0xC9, static_cast<uint8_t>(program), 0), hit(k, 36, 100), k.tick();
+        kicks.insert(k.sampleHit.sound ? k.sampleHit.sound->sample : nullptr);
+    }
+    return ok && kicks.size() >= 7 && !kicks.contains(nullptr);
 }
 
 // Reverse Cymbal narasta do puszczenia klawisza, najwyzej 1,35 s, a werbel w tym czasie zawsze slychac.
@@ -428,6 +466,10 @@ int main() {
     }
     if (!cymbalSwells()) {
         std::printf("reverse cymbal nie narasta do konca nuty\n");
+        failures++;
+    }
+    if (!samplesMix()) {
+        std::printf("perkusja na DPCM: BLAD\n");
         failures++;
     }
     if (!vrc6CanBeOff()) {

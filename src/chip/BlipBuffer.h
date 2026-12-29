@@ -36,7 +36,7 @@ public:
         }
         const auto tail = accum.begin() + frames;
         std::copy(tail, tail + KERNEL_SIZE + 2, accum.begin());
-        std::fill(accum.begin() + KERNEL_SIZE + 2, accum.begin() + KERNEL_SIZE + 2 + frames, 0.0f);
+        std::fill_n(accum.begin() + KERNEL_SIZE + 2, std::max(frames, 0), 0.0f);
     }
 
     int capacity() const { return static_cast<int>(accum.size()) - 2 * (KERNEL_SIZE + 2); }

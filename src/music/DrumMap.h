@@ -1,24 +1,26 @@
 #pragma once
 #include "../midi/MidiState.h"
-#include "SampleData.h"
+#include "Samples.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <optional>
-#include <span>
+#include <utility>
 
 namespace drums {
-enum class Kit { Standard, Hard, Electronic, Analog, Orchestra, Brush };
+enum class Kit { Standard, Room, HipHop, Techno, Power, Electronic, Analog, Dance, Jazz, Brush, Orchestra };
+inline constexpr size_t KITS = 11;
 }
 
 // Uderzenie grane na kanale szumu albo DPCM.
 // Dobor brzmien i ich kolejnosc waznosci pochodza z InstrumentBase.h konwertera; dopisane sa
 // instrumenty, ktorych tam brakowalo, a ktore w kolekcji MIDI wystepuja czesto (konga, marakasy...).
 struct DrumSound {
-    std::span<const uint8_t> sample; // puste = kanal szumu
-    int rate = 15;                   // indeks predkosci DPCM
+    const RawSound* sample = nullptr; // puste = kanal szumu
+    float semitones = 0.0f;           // przestrojenie nagrania
+    float trim = 0.0f;                // dB; druga warstwa uderzenia wzgledem pierwszej
     int noisePeriod = 0;             // indeks okresu szumu, 0 = najwyzszy
     bool shortMode = false;
     bool pitchDrop = false; // opadajacy atak jak w mocnych werblach i crashach
@@ -33,16 +35,14 @@ struct DrumSound {
     int key = 60;        // klawisz wedlug GS: po nim i po zestawie znajduje sie korekte glosnosci
     int setupKey = 0;    // klawisz, ktory naprawde zagrano
 
-    bool usesSample() const { return !sample.empty(); }
+    bool usesSample() const { return sample != nullptr; }
     bool held() const { return riseFrames > 0; }
     float envelope(int frame) const { // 0..1, kanal szumu
         if (frame < riseFrames) return static_cast<float>(frame) / static_cast<float>(riseFrames);
         return decayFrames > 0 ? std::max(0.0f, 1.0f - static_cast<float>(frame - riseFrames) / static_cast<float>(decayFrames)) : 0.0f;
     }
     float seconds() const {
-        static constexpr int periods[16] = {428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54};
-        return usesSample() ? static_cast<float>(sample.size() * 8) * static_cast<float>(periods[rate]) / 1789773.0f
-                            : static_cast<float>(riseFrames + decayFrames) / 60.0f;
+        return usesSample() ? std::min(sample->seconds(semitones), 0.98f) : static_cast<float>(riseFrames + decayFrames) / 60.0f;
     }
 };
 
@@ -50,48 +50,73 @@ namespace drums {
 
 inline constexpr int FOREVER = 1 << 24;
 inline DrumSound held(float period, int rise, int decay, int release, bool shortMode = false) {
-    return {.sample = {}, .noisePeriod = std::clamp(static_cast<int>(std::lround(period)), 2, 15), .shortMode = shortMode, .decayFrames = decay, .riseFrames = rise, .releaseFrames = release};
+    return {.noisePeriod = std::clamp(static_cast<int>(std::lround(period)), 2, 15), .shortMode = shortMode, .decayFrames = decay, .riseFrames = rise, .releaseFrames = release};
 }
 inline DrumSound noise(int note, int frames, float weight, bool shortMode = false, bool drop = false, int peak = 15) {
-    return {.sample = {}, .noisePeriod = 15 - note, .shortMode = shortMode, .pitchDrop = drop, .decayFrames = frames, .peakVolume = peak, .weight = weight};
+    return {.noisePeriod = 15 - note, .shortMode = shortMode, .pitchDrop = drop, .decayFrames = frames, .peakVolume = peak, .weight = weight};
 }
-inline DrumSound dpcm(std::span<const uint8_t> sample, int rate, float weight) {
-    return {.sample = sample, .rate = rate, .weight = weight};
-}
-
-inline Kit kitOf(int program) {
-    if (program == 16) return Kit::Hard;
-    if (program == 24) return Kit::Electronic;
-    if (program >= 25 && program <= 30) return Kit::Analog;
-    if (program == 40) return Kit::Brush;
-    if (program == 48) return Kit::Orchestra;
-    return Kit::Standard;
+inline DrumSound dpcm(const RawSound& sample, float semitones, float weight) {
+    return {.sample = &sample, .semitones = semitones, .weight = weight};
 }
 
-// Nastraja probke do wysokosci klawisza wylacznie przez zwalnianie, bo indeks 15 to maksimum DPCM.
-inline int rateForSemitones(float semitones) {
-    static constexpr float periods[16] = {428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54};
-    int best = 15;
-    float bestError = 1e9f;
-    for (int r = 0; r < 16; r++) {
-        const float error = std::abs(12.0f * std::log2f(54.0f / periods[r]) - semitones);
-        if (error < bestError) {
-            bestError = error;
-            best = r;
-        }
+// Programy zestawow wedlug GS (Sound Canvas VA) i XG.
+inline Kit kitOf(int program, bool xg) {
+    switch (program) {
+    case 8: return Kit::Room;
+    case 9: return Kit::HipHop;
+    case 10:
+    case 11: return Kit::Techno;
+    case 16: return Kit::Power;
+    case 24: return Kit::Electronic;
+    case 25: return Kit::Analog;
+    case 26: return xg ? Kit::Analog : Kit::Techno;
+    case 27: return xg ? Kit::Techno : Kit::Analog; // Dance Kit, CR-78
+    case 28: return xg ? Kit::HipHop : Kit::Analog; // Hip Hop Kit, TR-606
+    case 29: return xg ? Kit::Techno : Kit::Dance;  // Jungle Kit, TR-707
+    case 30: return Kit::Dance;                     // TR-909
+    case 32:
+    case 33: return Kit::Jazz;
+    case 40: return Kit::Brush;
+    case 48: return Kit::Orchestra;
+    default: return Kit::Standard;
     }
-    return best;
 }
-inline DrumSound pitched(std::span<const std::span<const uint8_t>> set, int firstKey, int key, float weight) {
-    const int last = firstKey + static_cast<int>(set.size()) - 1;
-    // Poza zakresem probek zmieniamy oktawe: zwalnianie DPCM (16 predkosci) falszowaloby nawet o 2,5 poltonu.
-    while (key > last) key -= 12;
-    while (key < firstKey) key += 12;
-    return dpcm(set[static_cast<size_t>(key - firstKey)], 15, weight);
+
+// Czym roznia sie zestawy. Dzwieki dobrane na setkach utworow: GroovaScore uwaza te w jednej kolumnie za prawie rownie dobre.
+struct KitSounds {
+    const RawSound &lowKick, &kick;     // klawisze 35 i 36
+    const RawSound& snareTone;          // DPCM pod szumem werbla
+    float snareTune;                    // poltony
+    int snareNote, snareFrames, snare2Frames; // szum werbla 38 i 40
+    const RawSound& tom; // na klawiszu 47
+    const RawSound &clap, &cowbell;
+};
+inline const KitSounds& soundsOf(Kit kit) {
+    using namespace samples;
+    static constexpr std::array<KitSounds, KITS> SOUNDS = {{
+        {KICK_LOW, KICK, SNARE_TONE, 0.0f, 5, 12, 10, TOM, CLAP, COWBELL},                         // Standard
+        {KICK_LOW, KICK_ROOM, SNARE_ROOM, 0.0f, 5, 13, 11, TOM_ROOM, CLAP, COWBELL},               // Room
+        {KICK_LOW, KICK_808, SNARE_HIPHOP, 0.0f, 5, 11, 10, TOM, CLAP, COWBELL},                   // HipHop
+        {KICK_ELECTRONIC, KICK_909, SNARE_TONE, 2.0f, 5, 11, 9, TOM_606, CLAP, COWBELL_808},       // Techno
+        {KICK, KICK_HARD, SNARE_TONE, -2.0f, 5, 13, 11, TOM, CLAP, COWBELL},                       // Power
+        {KICK, KICK_ELECTRONIC, SNARE_ELECTRONIC, 0.0f, 5, 12, 11, TOM_ELECTRONIC, CLAP, COWBELL}, // Electronic
+        {KICK_LOW, KICK_808, SNARE_808, 0.0f, 6, 9, 9, TOM_808, CLAP_808, COWBELL_808},            // Analog
+        {KICK_ELECTRONIC, KICK_909, SNARE_DANCE, 0.0f, 6, 12, 10, TOM_606, CLAP, COWBELL_808},     // Dance
+        {KICK_LOW, KICK, SNARE_TONE, 1.0f, 5, 10, 9, TOM, CLAP, COWBELL},                          // Jazz
+        {KICK_LOW, KICK, SNARE_TONE, 0.0f, 5, 10, 9, TOM, CLAP, COWBELL},                          // Brush
+        {KICK_808, KICK_LOW, SNARE_TONE, 0.0f, 5, 9, 9, TOM, CLAP, COWBELL},                       // Orchestra
+    }};
+    return SOUNDS[static_cast<size_t>(kit)];
 }
-inline DrumSound single(std::span<const uint8_t> sample, int key, float weight) {
-    while (key > 60) key -= 12;
-    return dpcm(sample, rateForSemitones(static_cast<float>(key - 60) * 0.5f), weight);
+
+// Nagranie o okreslonej wysokosci: brzmi w tonacji klawisza, z dokladnoscia do oktawy.
+inline DrumSound pitched(const RawSound& sample, int recordedKey, int lowest, int highest, int key, float weight) {
+    while (key > highest) key -= 12;
+    while (key < lowest) key += 12;
+    return dpcm(sample, static_cast<float>(key - recordedKey), weight);
+}
+inline DrumSound single(const RawSound& sample, int key, float weight) {
+    return dpcm(sample, std::clamp(static_cast<float>(key - 60) * 0.5f, -24.0f, 12.0f), weight);
 }
 
 inline std::optional<DrumSound> fromProgram(int program, int key);
@@ -119,13 +144,17 @@ inline std::optional<DrumSound> fromEffects(int key) {
 inline std::optional<DrumSound> fromKit(const MidiChannel& c, int key) {
     if (c.program == 56 && !c.xg) return fromEffects(key);
     if (c.program == 57 || c.program == 56 || (c.xg && c.bankMsb == 126 && c.program < 2)) return {}; // zestawy efektow
-    Kit kit = kitOf(c.program);
-    const bool dance = kit == Kit::Electronic || kit == Kit::Analog;
+    Kit kit = kitOf(c.program, c.xg);
+    const bool dance = c.program >= 24 && c.program <= 30;
     if (dance && key == (c.xg ? 28 : 52) && (c.xg || c.program != 25)) return fromProgram(119, 60); // talerz od tylu
     if (c.xg && key >= 25 && key <= 28) kit = Kit::Brush;
     if (c.xg) key = keyFromXg(key);
     if (kit == Kit::Orchestra && !c.xg) {
-        if (key >= 27 && key <= 30) key = std::array{42, 44, 46, 51}[static_cast<size_t>(key - 27)];
+        if (key >= 27 && key <= 30) { // hi-hat i ride; ich zwykle klawisze zajmuja kotly
+            auto sound = fromKey(Kit::Standard, std::array{42, 44, 46, 51}[static_cast<size_t>(key - 27)]);
+            sound->kit = kit, sound->key = key;
+            return sound;
+        }
         if (key == 88) return fromProgram(126, 60);
     }
     if (c.xg && kit == Kit::Orchestra && key >= 41) kit = Kit::Standard; // Symphony Kit XG ma zwykle tomy
@@ -135,54 +164,46 @@ inline std::optional<DrumSound> fromKit(const MidiChannel& c, int key) {
 }
 
 // Uderzenie w zestawie, klawisz wedlug GS.
+// Szum gra to, co ma byc jasne: hi-hat, marakasy, tamburyn. Reszta idzie na DPCM, ktory miksuje dowolnie wiele uderzen, wiec
+// nic ich nie zaglusza i one tez nie zabieraja szumu hi-hatowi. Werbel i talerze z wybrzmieniem graja na obu, zobacz bodyOf.
 inline std::optional<DrumSound> fromKey(Kit kit, int key) {
     using namespace samples;
-    const bool loud = kit == Kit::Hard || kit == Kit::Electronic;
+    const KitSounds& k = soundsOf(kit);
     if (kit == Kit::Brush) { // miotelki: krotkie szurniecie, plasniecie, dlugie pociagniecie
         if (key == 38) return noise(8, 7, 0.7f, false, false, 11);
         if (key == 39) return noise(7, 9, 0.8f, false, false, 13);
         if (key == 40) return noise(9, 22, 0.6f, false, false, 7);
     }
     if (kit == Kit::Orchestra) {
-        if (key == 35 || key == 36) return pitched(TIMPANI_SET, 33, key, 1.0f);
-        if (key >= 41 && key <= 53) return pitched(TIMPANI_SET, 33, key, 0.51f);
-        if (key == 38 || key == 40) return noise(9, 9, 0.9f);
-        if (key == 39) return dpcm(STICK, 15, 0.12f);
+        if (key >= 41 && key <= 53) return pitched(TIMPANI, 41, 33, 57, key, 0.51f);
+        if (key == 38 || key == 40) return noise(6, 9, 0.9f);
+        if (key == 39) key = 85;
         if (key == 59) return noise(9, 32, 1.0f, false, true);
     }
-    const auto tom = [&](int step) {
-        if (kit == Kit::Hard) return noise(2 + step, 16, 0.75f);
-        return dpcm(kit == Kit::Electronic ? std::span<const uint8_t>(SYNTH_DRUM) : std::span<const uint8_t>(TOM), 10 + step, 0.45f);
-    };
+    const auto tom = [&](float semitones) { return dpcm(k.tom, semitones, 0.45f); };
     switch (key) {
     case 27: return noise(11, 5, 0.25f, true, false, 10);
     case 28: return noise(11, 3, 0.35f);
     case 29:
     case 30: return noise(9, 4, 0.25f);
-    case 31: return dpcm(STICK, 15, 0.105f);
+    case 31: return dpcm(STICK, 0.0f, 0.105f);
     case 32:
     case 33: return noise(12, 3, 0.25f, true, false, 10);
-    case 34: return noise(14, 10, 0.25f, true, false, 10);
-    case 35:
-    case 36:
-        return dpcm(kit == Kit::Hard         ? std::span<const uint8_t>(HARD_KICK)
-                    : kit == Kit::Electronic ? std::span<const uint8_t>(TECHNO_KICK)
-                    : kit == Kit::Analog     ? std::span<const uint8_t>(ANALOG_KICK)
-                                             : std::span<const uint8_t>(KICK), 15, 1.0f);
-    case 37: return dpcm(STICK, 15, 0.135f);
-    case 38:
-    case 40:
-        if (kit == Kit::Analog) return noise(7, 12, 0.95f, false, false, 13); // reszte dodaje snareBody
-        return loud ? noise(7, 16, 0.95f, false, true) : noise(5, 16, 0.95f);
-    case 39: return noise(7, 9, 0.8f, true);
-    case 41: return tom(0);
-    case 43: return tom(1);
-    case 45: return tom(2);
-    case 47: return tom(3);
-    case 48: return tom(4);
-    case 50: return tom(5);
+    case 34: return noise(14, 10, 0.25f, true, false, 14);
+    case 35: return dpcm(k.lowKick, 0.0f, 1.0f);
+    case 36: return dpcm(k.kick, 0.0f, 1.0f);
+    case 37: return dpcm(SIDE_STICK, 0.0f, 0.135f);
+    case 38: return noise(k.snareNote, k.snareFrames, 0.95f);
+    case 40: return noise(k.snareNote, k.snare2Frames, 0.95f);
+    case 39: return dpcm(k.clap, 0.0f, 0.8f);
+    case 41: return tom(-7.0f);
+    case 43: return tom(-5.0f);
+    case 45: return tom(-3.0f);
+    case 47: return tom(0.0f);
+    case 48: return tom(2.0f);
+    case 50: return tom(5.0f);
     case 42:
-    case 44: return noise(13, 5, 0.4f);
+    case 44: return noise(12, 5, 0.4f);
     // Talerze sa celowo krotsze niz w Sound Canvas VA: dluzsze zagluszaja reszte perkusji, a GroovaScore wyraznie ich nie lubi.
     case 46: return noise(13, 16, 0.55f);
     case 49: return noise(9, 32, 1.0f, false, true);
@@ -193,48 +214,74 @@ inline std::optional<DrumSound> fromKey(Kit kit, int key) {
     case 53:
     case 59: return noise(13, 9, 0.45f);
     case 54: return noise(14, 5, 0.3f, true);
-    case 56: return dpcm(STICK, 15, 0.135f);
+    case 56: return dpcm(k.cowbell, 0.0f, 0.135f);
     case 58: return noise(12, 16, 0.25f, true, false, 10);
-    case 60: return dpcm(TOM, 15, 0.135f);
-    case 61: return dpcm(TOM, 14, 0.135f);
-    case 62: return dpcm(TOM, 15, 0.12f);
-    case 63: return dpcm(TOM, 14, 0.135f);
-    case 64: return dpcm(TOM, 13, 0.135f);
-    case 65: return dpcm(TIMBALE, 15, 0.18f);
-    case 66: return dpcm(TIMBALE, 14, 0.18f);
+    case 60: return dpcm(BONGO, 0.0f, 0.135f);
+    case 61: return dpcm(BONGO, -3.0f, 0.135f);
+    case 62: return dpcm(CONGA, 8.0f, 0.12f);
+    case 63: return dpcm(CONGA, 0.0f, 0.135f);
+    case 64: return dpcm(CONGA, -6.0f, 0.135f);
+    case 65: return dpcm(TIMBALE_HIGH, 0.0f, 0.18f);
+    case 66: return dpcm(TIMBALE_LOW, 0.0f, 0.18f);
     case 67: return noise(12, 5, 0.35f, true);
     case 68: return noise(11, 5, 0.35f, true);
     case 69:
     case 70:
     case 82: return noise(14, 3, 0.25f, false, false, 9);
     case 71: return noise(14, 5, 0.3f, true, false, 10); // gwizdek: krotki LFSR daje tu ton 2,4 kHz
-    case 72: return noise(14, 22, 0.3f, true, false, 10);
-    case 73: return noise(10, 4, 0.25f, true, false, 10);
-    case 74: return noise(10, 9, 0.25f, true, false, 10);
-    case 75: return dpcm(STICK, 15, 0.105f);
-    case 76: return dpcm(STICK, 15, 0.12f);
-    case 77: return dpcm(STICK, 14, 0.12f);
+    case 72: return noise(14, 22, 0.3f, true, false, 14);
+    case 73: return dpcm(GUIRO_SHORT, 0.0f, 0.1f);
+    case 74: return dpcm(GUIRO_LONG, 0.0f, 0.1f);
+    case 75: return dpcm(CLAVES, 0.0f, 0.105f);
+    case 76: return dpcm(WOOD_BLOCK, 0.0f, 0.12f);
+    case 77: return dpcm(WOOD_BLOCK, -5.0f, 0.12f);
     case 78: return noise(12, 5, 0.25f, true, false, 10); // cuica, 600 Hz
     case 79: return noise(12, 12, 0.25f, true, false, 10);
     case 80: return noise(15, 5, 0.25f, true);
     case 81: return noise(15, 16, 0.3f, true);
-    case 83: return noise(14, 8, 0.25f, true, false, 10);
-    case 84: return noise(15, 16, 0.2f, true, false, 8);
-    case 85: return dpcm(STICK, 15, 0.09f);
-    case 86: return dpcm(TOM, 9, 0.15f);
-    case 87: return dpcm(TOM, 7, 0.15f);
+    case 83: return noise(14, 8, 0.25f, true);
+    case 84: return noise(15, 16, 0.2f, true);
+    case 85: return noise(14, 2, 0.09f); // kastaniety, za ciche na DPCM
+    case 86: return dpcm(TOM, -4.0f, 0.15f);
+    case 87: return dpcm(TOM, -9.0f, 0.15f);
     default: return {};
     }
 }
 
-// Druga warstwa werbla, na DPCM. Sam szum wystarcza za werbel, a DPCM czesto zajmuje stopa, wiec probka
-// gra tylko na wolnym kanale: zawsze w zestawach Analog, w innych wtedy, gdy szum zajal crash.
-inline std::optional<DrumSound> snareBody(int program, int key) {
-    if ((key != 38 && key != 40) || kitOf(program) == Kit::Orchestra)
-        return {};
-    return dpcm(samples::ANALOG_SNARE, 15, 0.4f);
+// Przestrojenie jednego bebna (NRPN 18h, w XG takze SysEx). Szum ma 16 okresow, wiec bierze najblizszy.
+inline void tune(DrumSound& sound, float semitones) {
+    if (sound.usesSample()) {
+        sound.semitones += semitones;
+        return;
+    }
+    static constexpr std::array PERIODS{4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068};
+    const float wanted = std::log2(static_cast<float>(PERIODS[static_cast<size_t>(sound.noisePeriod)])) - semitones / 12.0f;
+    const auto far = [&](int period) { return std::abs(std::log2(static_cast<float>(period)) - wanted); };
+    sound.noisePeriod = static_cast<int>(std::ranges::min_element(PERIODS, {}, far) - PERIODS.begin());
 }
-inline bool alwaysHasBody(int program) { return kitOf(program) == Kit::Analog; }
+
+// Druga warstwa uderzenia, na DPCM: sam szum nie ma tonu bebna ani brzeku talerza.
+inline std::optional<DrumSound> bodyOf(const MidiChannel& c, const DrumSound& main) {
+    using namespace samples;
+    if (main.program >= 0 || main.usesSample()) return {};
+    const auto layer = [&](const RawSound& sample, float decibels, float semitones = 0.0f) {
+        DrumSound body = dpcm(sample, semitones, 0.4f);
+        body.trim = decibels, body.kit = main.kit, body.key = main.key, body.setupKey = main.setupKey;
+        tune(body, c.drumSemitones(main.setupKey));
+        return body;
+    };
+    const bool orchestra = main.kit == Kit::Orchestra;
+    switch (main.key) {
+    case 38:
+    case 40: return orchestra || main.kit == Kit::Brush ? std::nullopt : std::optional(layer(soundsOf(main.kit).snareTone, -5.0f, soundsOf(main.kit).snareTune));
+    case 49:
+    case 57:
+    case 59: return main.key != 59 || orchestra ? std::optional(layer(CRASH, -3.5f)) : std::nullopt;
+    case 52: return layer(CHINA, -3.5f);
+    case 55: return layer(SPLASH, -3.5f);
+    default: return {};
+    }
+}
 
 // Swiergot ptakow (program 123) wedlug nagrania z Sound Canvas VA: gwizd, seria coraz nizszych cwierkniec i wysoki ton.
 // Dzwonek telefonu (124) to dwa tony naraz, tu grane na przemian co klatke. Wysokosc MIDI w `t` sekundzie; brak = przerwa.
@@ -255,13 +302,13 @@ inline std::optional<float> tonePitch(int program, float t, int key) {
 inline std::optional<DrumSound> programSound(int program, int key) {
     using namespace samples;
     switch (program) {
-    case 47: return pitched(TIMPANI_SET, 33, key, 0.51f);
-    case 55: return pitched(HIT_SET, 60, key, 0.95f);
+    case 47: return pitched(TIMPANI, 41, 33, 57, key, 0.51f);
+    case 55: return pitched(ORCHESTRA_HIT, 65, 60, 72, key, 0.95f);
     case 113: return noise(12, 5, 0.35f, true);
     case 115: return single(STICK, key, 0.12f);
     case 116: return single(TAIKO, key, 0.51f);
     case 117: return single(TOM, key, 0.42f);
-    case 118: return single(SYNTH_DRUM, key, 0.42f);
+    case 118: return single(TOM_SYNTH, key, 0.42f);
     // Efekty trwajace, zmierzone w Sound Canvas VA: narastanie, wybrzmienie, puszczenie. Wyzszy klawisz jest zwykle jasniejszy.
     case 119: return held(9.0f - static_cast<float>(key - 36) / 10.0f, 81, 0, 0);                                 // talerz od tylu
     // Zgrzyt strun (120) i oddech (121) sa w Sound Canvas VA cichsze niz najnizszy stopien glosnosci NES, wiec milcza.
@@ -303,7 +350,9 @@ inline bool isXgEffect(const MidiChannel& c) { return c.xg && c.bankMsb == 64; }
 inline std::optional<DrumSound> soundOf(const MidiChannel& c, int key) {
     if (c.drums) {
         auto sound = fromKit(c, key);
-        if (sound) sound->setupKey = key;
+        if (!sound) return {};
+        sound->setupKey = key;
+        if (const float semitones = c.drumSemitones(key); semitones != 0.0f) tune(*sound, semitones);
         return c.drumLevel[static_cast<size_t>(key)] == 0 ? std::nullopt : sound; // wyciszony takze na DPCM
     }
     if (isXgEffect(c)) return c.program == 32 ? fromProgram(122, key) : std::nullopt;

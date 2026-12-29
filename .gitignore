@@ -1,5 +1,6 @@
 build/
 __pycache__/
 *.wav
+!src/music/samples/*.wav
 .idea/
 .vs/

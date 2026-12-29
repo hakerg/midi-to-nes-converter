@@ -15,6 +15,7 @@ struct MidiChannel {
     uint8_t rpnMsb = 127, rpnLsb = 127, nrpnMsb = 127, nrpnLsb = 127;
     uint8_t attackTime = 64, releaseTime = 64; // CC73, CC72
     std::array<int8_t, 128> drumLevel = noDrumLevels(); // glosnosc jednego bebna; -1 = fabryczna
+    std::array<int8_t, 128> drumPitch{}; // przestrojenie jednego bebna, zobacz drumSemitones
     bool sustain = false;
     bool drums = false;
     bool xg = false;     // system XG: inne klawisze perkusji i banki
@@ -33,6 +34,9 @@ struct MidiChannel {
     static float timeScale(uint8_t value) { return std::exp2(static_cast<float>(value - 64) / 8.0f); }
     float attackMs(float ms) const { return attackTime == 64 ? ms : std::min(std::max(ms, 2000.0f), std::max(ms, 15.0f) * timeScale(attackTime)); }
     float releaseRate(float rate) const { return rate / timeScale(releaseTime); }
+
+    // Zmierzone: jednostka to w Sound Canvas VA 0,45 poltonu, a w S-YXG2006LE caly polton.
+    float drumSemitones(int key) const { return static_cast<float>(drumPitch[static_cast<size_t>(key)]) * (xg ? 1.0f : 0.45f); }
 
     float pitchOffset() const { return static_cast<float>(bend) / 8192.0f * bendRange + fineTune + coarseTune; }
 
@@ -131,9 +135,9 @@ public:
                 channels[d[5]].bankMsb = d[7] != 0 ? 127 : 0;
                 return SysEx::DrumPartChanged;
             }
-            if ((d[4] & 0xF0) == 0x30 && d[6] == 2) // DRUM SETUP: glosnosc
+            if ((d[4] & 0xF0) == 0x30 && (d[6] == 0 || d[6] == 2)) // DRUM SETUP: wysokosc, glosnosc
                 for (MidiChannel& c : channels)
-                    if (c.drums) c.drumLevel[d[5] & 127] = static_cast<int8_t>(d[7] & 127);
+                    if (c.drums) (d[6] ? c.drumLevel : c.drumPitch)[d[5] & 127] = static_cast<int8_t>((d[7] & 127) - (d[6] ? 0 : 64));
         }
         if (d.size() >= 11 && d[1] == 0x41 && d[3] == 0x42 && d[4] == 0x12) {
             if ((d[5] == 0x40 || d[5] == 0x00) && d[6] == 0x00 && d[7] == 0x7F)
@@ -163,6 +167,7 @@ private:
     }
 
     static void dataEntry(MidiChannel& c, uint8_t value) {
+        if (c.nrpnMsb == 0x18) c.drumPitch[c.nrpnLsb & 127] = static_cast<int8_t>(value - 64);
         if (c.nrpnMsb == 0x1A) c.drumLevel[c.nrpnLsb & 127] = static_cast<int8_t>(value);
         if (c.nrpnMsb == 1 && c.nrpnLsb == 0x63) c.attackTime = value;
         if (c.nrpnMsb == 1 && c.nrpnLsb == 0x66) c.releaseTime = value;

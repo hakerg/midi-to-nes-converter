@@ -127,6 +127,7 @@ private:
     static TakeOptions takeOptions(const FamiTrackerOptions& o) {
         TakeOptions t;
         t.tickRate = o.grid.hz, t.vrc6 = o.vrc6, t.detune = o.detune, t.progress = o.progress;
+        t.mostSamples = MOST_SAMPLES, t.joins = true;
         return t;
     }
     static size_t channelOf(size_t voice) {
@@ -458,6 +459,7 @@ private:
     // glosnosc trojkata i szumu, a nastepne uderzenie skacze na srodek z trzaskiem. Dlatego kazda probka sama wraca lagodnie na srodek.
     // Uderzenie, ktore przerywa inne, gra druga wersje probki: zaczyna od obecnego poziomu, bez skoku, a na srodek trafia z kazdego.
     static constexpr size_t MOST_BYTES = 4081; // w probce
+    static constexpr size_t MOST_SAMPLES = 64; // w module
     static int stepped(int level, bool up) { return up ? level + (level < 126 ? 2 : 0) : level - (level > 1 ? 2 : 0); }
 
     // `anyStart`: dowolny poziom poczatkowy (parzysty, jak wszystkie na tej drodze), inaczej srodek.
@@ -515,6 +517,8 @@ private:
         static constexpr int SMALL_JUMP = 4;
         std::map<std::tuple<const uint8_t*, int, bool>, int> keyOf; // probka, predkosc, bez skoku
         std::map<int, std::vector<uint8_t>> played;                 // klawisz -> bajty; adresy sie nie zmieniaja
+        std::map<const uint8_t*, std::string> soundOf;              // nazwa glownego dzwieku; kolejne odmiany (glosnosc, ogony) maja numery
+        std::map<std::string, int> variants;
         std::map<const uint8_t*, std::string> names;
         ftm::Instrument kit;
         kit.name = "DPCM drums";
@@ -524,14 +528,24 @@ private:
         const auto hit = [&](size_t row, long tick, const ChipState& c, const DrumSound& s) {
             const bool joins = std::abs(level.at(tick) - ftm::DPCM_REST) > SMALL_JUMP || level.playing() /* fala moze akurat mijac srodek */ || (!entered && tick >= take.loopTick);
             entered |= tick >= take.loopTick;
-            const auto [key, fresh] = keyOf.try_emplace({c.sample.data(), c.sampleRate, joins}, 0);
+            const std::tuple id{c.sample.data(), static_cast<int>(c.sampleRate), joins};
+            if (!keyOf.contains(id) && module.samples.size() >= MOST_SAMPLES) { // nie ma juz miejsca: zagra podobna, ta sama nazwa i ten sam rodzaj
+                const auto like = std::ranges::find_if(keyOf, [&](const auto& k) { return std::get<2>(k.first) == joins && soundOf[std::get<0>(k.first)] == nameOf(s); });
+                if (like == keyOf.end()) return void(info.lost++);
+                const int k = like->second;
+                keyOf[id] = k;
+            }
+            const auto [key, fresh] = keyOf.try_emplace(id, 0);
             if (fresh) { // klawisz perkusji GM (wersja bez skoku trzy oktawy wyzej), a gdy zajety, nastepny wolny
                 int k = std::clamp((s.program >= 0 ? s.key : s.setupKey ? s.setupKey : s.key) - 24 + (joins ? 36 : 0), 0, ftm::NOTES - 1);
                 for (int tries = 0; kit.keys.contains(k) && tries < ftm::NOTES; tries++) k = (k + 1) % ftm::NOTES;
                 key->second = k;
-                const auto [name, unnamed] = names.try_emplace(c.sample.data(), nameOf(s));
-                if (unnamed && (s.program == 47 || s.program == 55 || name->second == "Timpani")) name->second += " " + std::to_string(names.size() - 1);
-                ftm::Sample out{name->second + (joins ? " (joined)" : ""), returning(c.sample, c.sampleRate, joins)};
+                const std::string sound = nameOf(s);
+                if (soundOf.try_emplace(c.sample.data(), sound).second) {
+                    const int number = ++variants[sound];
+                    names[c.sample.data()] = sound + (number > 1 ? " " + std::to_string(number) : "");
+                }
+                ftm::Sample out{names[c.sample.data()] + (joins ? " (joined)" : ""), returning(c.sample, c.sampleRate, joins)};
                 played[k] = out.data;
                 const auto same = std::ranges::find_if(module.samples, [&](const ftm::Sample& x) { return x.data == out.data; });
                 kit.keys[k] = {static_cast<int>(same - module.samples.begin()), c.sampleRate, joins ? -1 : ftm::DPCM_REST};

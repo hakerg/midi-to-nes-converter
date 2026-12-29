@@ -145,9 +145,10 @@ private:
 
     std::wstring title() const { return s.title.empty() ? job.song.stem().wstring() : s.title; }
 
-    Take play(const MidiFile& file, double tickRate, int audioRate = 0) const {
+    Take play(const MidiFile& file, double tickRate, int audioRate = 0, size_t mostSampleBytes = 0) const {
         TakeOptions t;
         t.tickRate = s.live ? Arranger::TICK_RATE : tickRate, t.vrc6 = s.vrc6, t.detune = s.detune, t.audioRate = audioRate, t.seconds = s.seconds, t.live = s.live;
+        if (mostSampleBytes) t.mostSamples = stream::MAX_SAMPLES, t.mostSampleBytes = mostSampleBytes;
         t.progress = [this](double x) { return report(x * 0.95); };
         return Take(file, t);
     }
@@ -243,8 +244,11 @@ private:
         const auto rate = [&](int hz) { return nsf ? cartridge::nsfTickRate(hz) : cartridge::nesTickRate(hz); };
         for (const int hz : {s.hz, 240, 180, 120, 60})
             if (rates.empty() || rate(hz) < rates.back() - 0.1) rates.push_back(rate(hz));
-        for (size_t i = 0;; i++) {
-            const Take take = play(song, rates[i]);
+        // Za duzy utwor dostaje najpierw prostsza perkusje, potem mniej taktow na sekunde.
+        const std::array<size_t, 2> sampleBytes = nsf ? std::array<size_t, 2>{256 * 1024, 64 * 1024} : std::array<size_t, 2>{64 * 1024, 20 * 1024};
+        for (size_t attempt = 0;; attempt++) {
+            const size_t i = attempt / 2;
+            const Take take = play(song, rates[i], 0, sampleBytes[attempt % 2]);
             try {
                 const cartridge::Builder b(take, o, nsf);
                 const auto data = nsf ? b.nsfFile() : b.nesFile();
@@ -254,7 +258,7 @@ private:
                 text += loopNote(file);
                 return text + otherPorts(take.skipped);
             } catch (const cartridge::TooBig&) {
-                if (i + 1 == rates.size()) throw;
+                if (attempt + 1 == 2 * rates.size()) throw;
             }
         }
     }

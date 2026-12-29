@@ -67,6 +67,7 @@ public:
     SongRouter router;
     MidiState midi;
     std::optional<float> detune;     // centy; puste = z ArrangeParams
+    dpcm::Detail detail;
 
     Arranger() { reset(); }
 
@@ -77,6 +78,7 @@ public:
         voices = {};
         noiseHit = {};
         sampleHit = {};
+        sampled.clear();
         held.clear();
         time = 0.0;
         dirty = false;
@@ -129,6 +131,7 @@ public:
         voices = {};
         noiseHit.sound.reset();
         sampleHit.sound.reset();
+        sampled.clear();
         held.clear();
         dirty = true;
     }
@@ -144,7 +147,8 @@ public:
         }
         updateVoices();
         updateDrum(noiseHit);
-        updateDrum(sampleHit);
+        std::erase_if(sampled, [this](const DrumHit& s) { return s.over(time); });
+        if (sampled.empty()) sampleHit.sound.reset();
         std::erase_if(held, [this](const DrumHit& s) { return s.over(time); });
         for (DrumHit& s : held) setAmplitude(s);
         if (noiseHit.sound) setAmplitude(noiseHit);
@@ -155,7 +159,23 @@ public:
     double now() const { return time; }
 
     std::array<Voice, MELODIC_VOICES> voices;
-    DrumHit noiseHit, sampleHit;
+    DrumHit noiseHit;
+    DrumHit sampleHit; // najwazniejsze z ostatnich uderzen na DPCM; pozostale, takze te, ktore jeszcze brzmia, sa w `sampled`
+
+    // Wszystko, co teraz slychac na DPCM. Nowe uderzenie zaczyna nowa probke, w ktorej sa tez ogony poprzednich.
+    std::vector<dpcm::Layer> sampleMix() const {
+        std::vector<dpcm::Layer> mix;
+        for (const DrumHit& s : sampled) {
+            const auto rounded = [](double x, int unit) { return static_cast<int>(std::lround(x / unit)) * unit; };
+            // Ciche uderzenia graja na najnizszym poziomie zamiast znikac, a milcza dopiero, gdy byloby to o wiele za glosno.
+            if (s.amplitude < 0.01f) continue; // -40 dB
+            const int decibels = std::max(rounded(loudness::decibels(s.amplitude), detail.decibels), s.sound->trim < 0.0f ? -100 : dpcm::QUIETEST);
+            const dpcm::Layer layer{s.sound->sample, static_cast<int>(std::lround(s.sound->semitones * 100.0f)), decibels,
+                                    rounded((time - s.start) * 1000.0, detail.milliseconds)};
+            if (s.start == time || layer.peak() >= detail.quietestTail) mix.push_back(layer);
+        }
+        return mix;
+    }
 
     // Co slychac na kanale szumu. Trwajacy dzwiek ustepuje uderzeniom i wraca, gdy ich ogon jest juz od niego cichszy.
     const DrumHit* noise() const {
@@ -169,7 +189,6 @@ public:
 private:
     static constexpr double HIT_ONSET = 0.05; // s; poczatek uderzenia slychac zawsze
     static constexpr float MIN_NOTE = 0.03f; // krotsze nuty nie daja wrazenia wysokosci
-    static constexpr float DRUM_STEAL = 1.5f; // DPCM: ile nowe uderzenie musi byc warte wzgledem reszty starego
     static constexpr float SILENT_DB = -28.0f;
     static constexpr int EFFECT = -1; // Voice::noteId
     static constexpr float ACCENT = 1.0f;       // o ile glosniejszy jest sam poczatek nuty
@@ -191,10 +210,8 @@ private:
                 setAmplitude(held.back());
                 return;
             }
-            const bool played = hit(*sound, ch, key, velocity);
-            if (c.drums && (!played || drums::alwaysHasBody(c.program)))
-                if (const auto body = drums::snareBody(c.program, key); body && !sampleContested())
-                    hit(*body, ch, key, velocity);
+            hit(*sound, ch, key, velocity);
+            if (const auto body = drums::bodyOf(c, *sound)) hit(*body, ch, key, velocity);
             return;
         }
         const Program& program = PROGRAM_TABLE[c.program];
@@ -255,7 +272,7 @@ private:
         case 120:
             std::erase_if(notes, [ch](const Note& n) { return n.channel == ch; });
             if (noiseHit.channel == ch) noiseHit.sound.reset();
-            if (sampleHit.channel == ch) sampleHit.sound.reset();
+            std::erase_if(sampled, [ch](const DrumHit& s) { return s.channel == ch; });
             std::erase_if(held, [ch](const DrumHit& s) { return s.channel == ch; });
             dirty = true;
             break;
@@ -455,26 +472,33 @@ private:
 
     static float noiseGain(const MidiChannel& c, const DrumSound& s) {
         float db = s.program >= 0 ? loudness::at(PROGRAM_GAIN[static_cast<size_t>(s.program)], static_cast<float>(s.key))
-                         : s.key < 27 || s.key > 87 ? 0.0f : DRUM_GAIN[static_cast<size_t>(s.kit)][static_cast<size_t>(s.key - 27)];
+                         : s.key < 27 || s.key > 87 ? 0.0f : DRUM_GAIN[static_cast<size_t>(s.kit)][static_cast<size_t>(s.key - 27)] + s.trim;
         if (const int level = c.drumLevel[static_cast<size_t>(s.setupKey)]; level >= 0 && c.drums)
             db += loudness::gm(level) - (c.xg ? 0.0f : loudness::gm(drums::factoryLevel(s.key)));
         return std::pow(10.0f, db / 20.0f);
     }
 
-    // Kanal szumu, jak nuty, przez caly czas slucha glosnosci kanalu MIDI. DPCM jej nie ma.
+    // Kanal szumu, jak nuty, przez caly czas slucha glosnosci kanalu MIDI. Uderzenie na DPCM ma ja z chwili, gdy sie zaczelo.
     void setAmplitude(DrumHit& s) const {
         s.amplitude = std::min(1.0f, midiGain(s.velocity, midi.channels[static_cast<size_t>(s.channel)], midi.masterVolume) * s.gain);
     }
 
     static float drumValue(const DrumSound& sound, float amplitude) { return sound.weight * (0.4f + 0.6f * std::min(1.0f, amplitude)); }
 
-    bool sampleContested() const {
-        return sampleHit.sound && static_cast<float>(time - sampleHit.start) < 0.75f * sampleHit.sound->seconds();
+    void hitSample(const DrumSound& sound, int ch, int key, int velocity) {
+        const MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
+        DrumHit h{.sound = sound, .hitId = sampleHit.hitId + 1, .channel = ch, .key = key, .velocity = velocity, .start = time, .gain = noiseGain(c, sound)};
+        setAmplitude(h);
+        h.value = drumValue(sound, h.amplitude);
+        std::erase_if(sampled, [&](const DrumHit& s) { return s.channel == ch && s.key == key; }); // ten sam beben uderzony znowu
+        sampled.push_back(h);
+        if (sampleHit.sound && sampleHit.start == time && sampleHit.value > h.value) sampleHit.hitId++;
+        else sampleHit = h;
     }
 
-    // Zwraca, czy uderzenie zabrzmialo.
-    bool hit(const DrumSound& sound, int ch, int key, int velocity) {
-        DrumHit& slot = sound.usesSample() ? sampleHit : noiseHit;
+    void hit(const DrumSound& sound, int ch, int key, int velocity) {
+        if (sound.usesSample()) return hitSample(sound, ch, key, velocity);
+        DrumHit& slot = noiseHit;
         const MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
         const float amplitude = midiGain(velocity, c, midi.masterVolume), value = drumValue(sound, amplitude);
         if (slot.sound) {
@@ -482,13 +506,12 @@ private:
             const bool sameHit = slot.channel == ch && slot.key == key && time - slot.start > 0.02;
             // Slychac poczatki uderzen, nie ich ogony: rownie wazny dzwiek zawsze przerywa trwajacy, chyba ze graja razem.
             const bool equal = time - slot.start > CHORD && sound.weight >= slot.sound->weight;
-            if (!sameHit && !equal && !(slot.channel == ch && drums::sameHat(key, slot.key)) && value < slot.value * std::max(0.0f, left) * (sound.usesSample() ? DRUM_STEAL : 1.0f))
-                return false;
+            if (!sameHit && !equal && !(slot.channel == ch && drums::sameHat(key, slot.key)) && value < slot.value * std::max(0.0f, left))
+                return;
         }
         slot = {.sound = sound, .hitId = slot.hitId + 1, .channel = ch, .key = key, .velocity = velocity, .start = time,
                 .amplitude = std::min(1.0f, amplitude), .value = value, .gain = noiseGain(c, sound)};
-        if (!sound.usesSample()) setAmplitude(slot);
-        return true;
+        setAmplitude(slot);
     }
 
     void updateDrum(DrumHit& hit) {
@@ -497,6 +520,7 @@ private:
     }
 
     std::vector<Note> notes;
+    std::vector<DrumHit> sampled; // uderzenia, ktore brzmia na DPCM
     std::vector<DrumHit> held; // dzwieki kanalu szumu, ktore trwaja do puszczenia klawisza
     double time = 0.0;
     double step = 1.0 / TICK_RATE; // s, jeden takt

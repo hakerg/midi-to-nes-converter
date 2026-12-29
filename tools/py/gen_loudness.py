@@ -1,12 +1,13 @@
 """Generuje src/music/LoudnessTable.h: o ile sciszyc kazdy instrument, zeby proporcje w sonach byly jak w Sound Canvas VA.
 Uzycie: gen_loudness.py <scva.json> <nes.json> <src/music> <usage.json>   (pomiary z measure_loudness.py, usage z usage.py)
-Zamiast <nes.json> mozna podac '-': korekty zostaja, odswieza sie tylko reszta.
+Zamiast <nes.json> mozna podac '-': korekty zostaja, odswieza sie tylko reszta. Pomiary z --drums zmieniaja tylko perkusje.
 Pomiar `nes` moze pochodzic z pluginu z dowolna wczesniejsza tablica: korekta dodaje sie do niej, wiec 2-3 powtorzenia
 usuwaja bledy z zaokraglen glosnosci do 15 stopni. Bez tablicy w src/music zaczyna od zera."""
 import json, os, re, sys
 import numpy as np
+from measure_loudness import KITS, NOISE
 KEYS = np.arange(24, 109, 12)
-# Fony. Trojkata i DPCM nie da sie sciszyc ani podglosnic. W utworach (compare_channels.py) sa cichsze niz w SCVA,
+# Fony. Trojkata nie da sie sciszyc ani podglosnic. W utworach (compare_channels.py) sa cichsze niz w SCVA,
 # wiec cala reszta jest dopasowana bez zapasu; wyzsza wartosc podnosi pulse, pile i szum wzgledem nich.
 OFFSET = 0.0
 ref, nes, out, usage = json.load(open(sys.argv[1])), {} if sys.argv[2] == '-' else json.load(open(sys.argv[2])), sys.argv[3], json.load(open(sys.argv[4]))
@@ -15,24 +16,25 @@ old = {}
 if os.path.exists(path):
     for name, body in re.findall(r'(\w+) = \{\{(.*?)\n\}\};', open(path, encoding='utf-8').read(), re.S):
         old[name] = [[float(x) for x in re.findall(r'(-?[\d.]+)f', l)] for l in body.strip().split('\n')]
-S = np.array([ref[str(p)] for p in range(128)]); N = np.array([nes.get(str(p), S[p] + OFFSET) for p in range(128)]) # niezmierzone zostaja bez zmian
+S = np.array([ref[str(p)] if str(p) in ref else old['PROGRAM_LOUDNESS'][p] for p in range(128)]); N = np.array([nes.get(str(p), S[p] + OFFSET) for p in range(128)]) # niezmierzone zostaja bez zmian
 gain = np.array(old.get('PROGRAM_GAIN', np.zeros((128, 8))))
 error, before = S + OFFSET - N, gain.copy()
 for p in range(128):
-    if str(p) in nes and (table[p][0] in ('Pulse', 'Saw') or p in (113, 119, 122, 123, 124, 125, 126, 127)): # te gra kanal szumu
+    if str(p) in nes and (table[p][0] in ('Pulse', 'Saw') or p in NOISE): # te gra szum albo DPCM
         g = gain[p] + np.clip(error[p], -15, 15); mid = np.median(g[1:7]); g = np.clip(g, mid - 6, mid + 6) # poza zakresem instrumentu SCVA bywa cichy
         q = np.pad(g, 1, 'edge'); gain[p] = np.clip((q[:-2] + 2 * q[1:-1] + q[2:]) / 4, -20, 8)
 # Glosnosc samych fal: potrzebna, gdy instrument gra na innej niz swoja. Wzorce to brzmienia podtrzymywane.
 waves = [N[p] - before[p] for p in (56, 16, 80, 81, 38)] if '56' in nes else old['WAVE_LOUDNESS']
-# Werbel zestawu Analog gra na szumie i DPCM naraz: pomiar obejmuje oba kanaly, a korekta szumu wyrownuje calosc.
-KITS = (0, 16, 24, 25, 48, 40)
+# Werbel i talerze graja na szumie i DPCM naraz: pomiar i korekta obejmuja calosc, a proporcje warstw ustala DrumMap.h.
 drum = np.array(old['DRUM_GAIN'] if len(old.get('DRUM_GAIN', ())) == len(KITS) else np.zeros((len(KITS), 61)))
-if nes: drum += [np.array(ref[str(128 + k)]) + OFFSET - np.array(nes[str(128 + k)]) for k in KITS]
+# Zamkniety hi-hat jest o 3 fony glosniejszy niz w SCVA: GroovaScore wolal tak 80% ze 158 utworow, a innych uderzen nie chcial zmieniac.
+wanted = {k: np.array(ref[str(128 + k)]) + OFFSET + 3 * np.isin(np.arange(27, 88), (42, 44)) * (k != 48) for k in KITS}
+if nes: drum += [wanted[k] - np.array(nes[str(128 + k)]) for k in KITS]
 loud = np.clip(S, np.median(S[:, 1:7], 1)[:, None] - 12, None)
 # Waznosc: o ile instrument jest glosniejszy od przecietnego na tej samej wysokosci, tam, gdzie zwykle gra. Dzieki temu
 # niski bas, cichy w fonach tylko dlatego, ze jest niski, nie traci na waznosci.
 typical = np.median(S[:120], 0)
-weight = np.clip([np.mean([np.interp(k, KEYS, S[p] - typical) for k in usage[str(p)]['keys'][1:4]]) for p in range(128)], -5, 5)
+weight = np.ravel(old['PROGRAM_IMPORTANCE']) if '0' not in ref else np.clip([np.mean([np.interp(k, KEYS, S[p] - typical) for k in usage[str(p)]['keys'][1:4]]) for p in range(128)], -5, 5)
 row = lambda v: '    {' + ', '.join('%.1ff' % x for x in v) + '},'
 with open(path, 'w', encoding='utf-8', newline='\n') as f:
     f.write('#pragma once\n// Plik generowany: tools/py/gen_loudness.py. Nie edytowac recznie.\n#include <array>\n\n'
@@ -42,8 +44,10 @@ with open(path, 'w', encoding='utf-8', newline='\n') as f:
         f.write('// %s\ninline constexpr std::array<LoudnessCurve, 128> %s = {{\n%s\n}};\n\n' % (note, name, '\n'.join(row(r) + ' // %d' % i for i, r in enumerate(rows))))
     f.write('// waznosc instrumentu, dB: glosnosc wobec przecietnego na tych samych wysokosciach\ninline constexpr std::array<float, 128> PROGRAM_IMPORTANCE = {{\n%s\n}};\n\n' % '\n'.join('    ' + ' '.join('%.1ff,' % x for x in weight[i:i + 16]) for i in range(0, 128, 16)))
     f.write('// glosnosc fal ukladu bez korekty, fony: pulse 1/8, 1/4, 1/2, pila, trojkat\ninline constexpr std::array<LoudnessCurve, 5> WAVE_LOUDNESS = {{\n%s\n}};\n\n' % '\n'.join(map(row, waves)))
-    f.write('// korekta dB uderzen na kanale szumu; wiersze jak drums::Kit, klawisze 27..87\ninline constexpr std::array<std::array<float, 61>, 6> DRUM_GAIN = {{\n%s\n}};\n' % '\n'.join(map(row, np.clip(drum, -20, 6))))
+    f.write('// korekta dB uderzen; wiersze jak drums::Kit, klawisze 27..87\ninline constexpr std::array<std::array<float, 61>, %d> DRUM_GAIN = {{\n%s\n}};\n' % (len(KITS), '\n'.join(map(row, np.clip(drum, -22, 6)))))
 use = [p for p in range(120) if table[p][0] in ('Pulse', 'Saw')]
 e = np.median(-error[use][:, 2:6], 1)
 if '56' in nes: print('blad wobec SCVA przed korekta: mediana %.1f, odch. %.1f, max |%.1f| fona' % (np.median(e), e.std(), abs(e).max()))
-if nes: print('szum przed korekta, fony wobec SCVA (stopa DPCM pominieta):', {k: {n: round(nes[str(128 + k)][n - 27] - ref[str(128 + k)][n - 27], 1) for n in (38, 40, 41, 45, 42, 46, 49)} for k in KITS})
+if nes: 
+    for k in KITS:
+        d = np.array(nes[str(128 + k)]) - wanted[k]; print('zestaw %d przed korekta, fony wobec celu: mediana |%.1f|, najgorsze' % (k, np.median(abs(d))), {int(q) + 27: round(float(d[q]), 1) for q in np.argsort(-abs(d))[:8]})

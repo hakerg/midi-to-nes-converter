@@ -2,7 +2,7 @@
 
 A VST2 instrument that plays any General MIDI, GS or XG song on an emulated NES sound chip (2A03) with the Konami VRC6 expansion: 4 pulses, sawtooth, triangle, noise and DPCM. It reads the whole song when it loads and decides which notes are worth playing and on which channel. There is nothing to configure per song.
 
-Built for foobar2000 with [foo_midi](https://github.com/stuerp/foo_midi). Instruments, drum mapping and DPCM samples come from MidiToFamiTrackerConverter, the sound chip from NitroNES.
+Built for foobar2000 with [foo_midi](https://github.com/stuerp/foo_midi). Instruments and part of the drum mapping come from MidiToFamiTrackerConverter, the sound chip from NitroNES, the drum sounds from several places (see Drums and effects).
 
 ## Install
 
@@ -49,7 +49,7 @@ The tick rate, 240 per second by default, is how often volume and pitch change; 
 - A note between two rows gets Gxx. With exact timing off every note starts on a row.
 - A song of more than 128 patterns gets longer patterns, or two patterns in which every other row is empty become one at half the speed.
 - There is one instrument for each program and pulse width, with the usual envelope of its notes as a volume macro. The volume column changes in the middle of a note only when the note departs from it. Arpeggios are instruments too, one for each chord shape.
-- Pitch bend is Qxx, Rxx and Pxx, portamento 3xx, vibrato 4xx, detune Pxx. The DPCM drums lie on their General MIDI keys.
+- Pitch bend is Qxx, Rxx and Pxx, portamento 3xx, vibrato 4xx, detune Pxx. The DPCM drums lie on their General MIDI keys. The plugin mixes DPCM hits, so one drum can need several samples (another volume, or with the tail of the previous hit). A module holds 64: when a song needs more, it is played again with volumes rounded to 2, 3, 4 or 8 dB and shorter tails, until they fit. NSF and .nes files do the same with 126 samples and a limit on their total size.
 - The level of the DPCM channel sets the volume of the triangle and the noise. The plugin moves it back to the middle (64) after each sample; FamiTracker leaves it where the sample ended and jumps to 64 at the next one, with a click. So every sample gets a short tail that returns to 64 by itself, and the song starts with Z40 (without it the triangle was 4.3 dB louder until the first drum). A hit that interrupts a sample still playing uses a second copy, "(joined)", three octaves higher: it starts from the current level, without a jump, and returns to 64 from any level.
 - When two notes of a channel start in the same row one of them is lost. If that happens to more than 2.5% of the notes, denser rows are tried. The program reports the number.
 
@@ -101,29 +101,44 @@ What did matter: arpeggios (-0.008 without), a free saw for pulse parts (-0.006)
 
 ## Drums and effects
 
-A hit at least as important as the one still sounding always replaces it, and a less important one only if it is worth more than what is left of the old decay (on DPCM 1.5 times more). Of hits within 21 ms the most valuable plays. A silent channel always plays. Kick and snare are worth the most; on DPCM, toms count for about half of a kick, and sticks, congas and timbales for a tenth to a fifth. The DPCM weights and the factor 1.5 were chosen on 101 songs whose DPCM hits really collide, and checked on 101 others: +0.005 +-0.002 and +0.004 +-0.002 in AI score. At first the factor applied to noise too, which the model liked slightly better (by 0.000 and 0.004), but it hid crashes and snares behind the tails of other hits: 5% of crashes and 11% of snares, now under 1%. A snare is noise, with a DPCM layer added when that channel is free (always tried in 808-type kits, otherwise only if a crash holds the noise channel), so a simultaneous kick does not remove it.
+**DPCM** sounds are kept as plain recordings (`src/music/samples`, 8-bit WAV) and turned into 1-bit data at the moment of the hit, which takes a fraction of a millisecond. So a hit can have any volume and pitch, and hits that sound together are mixed into one sample: a new hit starts a sample that also holds what is left of the earlier ones. Nothing on DPCM cuts anything else. Volume is the one at the start of the hit. Below -22 dB one bit is not enough, so quieter hits play at that level, and those below -40 dB are silent.
+
+**Noise** plays what has to be bright: hi-hats, ride, shakers, tambourine. A hit at least as important as the one still sounding always replaces it, and a less important one only if it is worth more than what is left of the old decay. Of hits within 21 ms the most valuable plays. Snares and crashes use both channels: noise, with a quieter sample under it.
+
+**Kits.** Standard, Room, Hip-Hop, Techno/Dance, Power, Electronic, 808, 909, Jazz, Brush and Orchestra, chosen by program as in GS or XG. They differ in kicks, snares, toms, claps and cowbells, and each key of each kit is as loud as on Sound Canvas VA (see Loudness).
+
+**How the sounds were chosen.** 1700 candidates were collected: 24 Sound Canvas VA kits, SC-55 and Windows soundfonts, FamiTracker modules, samples ripped from NES games, and synthesized ones. About 380 variants were played in 60-160 songs each and scored with GroovaScore, all at the same loudness. The results:
+
+- The best kick is a soft sine that falls from 260 to 60 Hz in 0.2 s. Higher, shorter, distorted or clicking ones are worse; so are nearly all recorded ones.
+- Snares are noise of 0.2 s with a short tone. Playing the whole snare on DPCM loses.
+- Congas, bongos, claps, cowbells, guiros and timbales are better as samples, hi-hats, shakers and tambourines as noise. A crash is best as both (98% of songs).
+- One snare layer that the model liked was left out: a gong ringing for a second at a fixed pitch, which clashes with the music.
+
+Rare drums used to lower the score, and it was better to mute them. There were three reasons: samples had no volume, so a conga was 12 phons and a kick 10 phons louder than on Sound Canvas VA; some sounds were poor, such as a clap on metallic noise; and hits on DPCM cut each other. Now muting them no longer helps (-0.004 +-0.003).
+
+The new drums against the old: +0.077 +-0.005 on the 220 songs used for tuning and +0.079 +-0.005 on 260 drawn afterwards, better in 87% of songs.
 
 A closed or pedal hi-hat always stops an open one. Cymbal and open hi-hat tails are about half as long as on Sound Canvas VA, on purpose: full-length tails hid other hits and lowered the AI score by 0.011 +-0.002.
 
-**GS and XG.** After an XG reset, keys 13-34 mean other drums than in GS (33 is a bass drum, not a metronome); they are translated, and the brush kit has its own snares. The map, drum levels and the effect bank were checked on Yamaha S-YXG2006LE. Also supported: XG part mode, SFX kits (applause, helicopter, gunshot, birds, rain, sea; the rest is silent), the level of a single drum (NRPN 1Ah and the GS and XG messages), master volume messages. Level 0 also mutes a drum on DPCM, which has no volume otherwise. On 200 songs all this gives +0.003 +-0.0015 in AI score.
+**GS and XG.** After an XG reset, keys 13-34 mean other drums than in GS (33 is a bass drum, not a metronome); they are translated, and the brush kit has its own snares. The map, drum levels and the effect bank were checked on Yamaha S-YXG2006LE. Also supported: XG part mode, SFX kits (applause, helicopter, gunshot, birds, rain, sea; the rest is silent), the level of a single drum (NRPN 1Ah and the GS and XG messages) and its pitch (NRPN 18h and the XG message; one step is 0.45 semitone in GS and a semitone in XG, as measured), master volume messages. On 200 songs all this gives +0.003 +-0.0015 in AI score.
 
-**Controllers.** Everything that sounds follows channel volume and expression while it sounds, noise hits included; only the triangle and DPCM cannot. Attack and release time (CC73, CC72 and their NRPN) work as measured on Sound Canvas VA: 16 steps make a note rise or fade 4 times slower. Portamento (CC5, CC65, CC84) moves at a constant speed that depends only on CC5 (38: 68 semitones per second, 64: 23, 100: 4.5).
+**Controllers.** Everything that sounds follows channel volume and expression while it sounds, noise hits included; the triangle cannot, and a DPCM hit keeps the volume it started with. Attack and release time (CC73, CC72 and their NRPN) work as measured on Sound Canvas VA: 16 steps make a note rise or fade 4 times slower. Portamento (CC5, CC65, CC84) moves at a constant speed that depends only on CC5 (38: 68 semitones per second, 64: 23, 100: 4.5).
 
 **Effects** follow recordings of Sound Canvas VA. The reverse cymbal (119) rises in a straight line for 1.35 s, stops dead, and ends early when the key is released. Seashore (122), helicopter (125) and applause (126) are swells on the noise channel too; the gunshot (127) is longer and darker at lower keys. They never take the noise channel from the drums. Birds (123) and the telephone (124) have a pitch, so they play on a pulse, but only while one is free. Fret noise (120) and breath (121) are quieter on Sound Canvas VA than the lowest NES volume step, so they stay silent. GS variations of seashore, helicopter and gunshot play as the basic effect; those of birds, telephone and applause are too different and stay silent.
 
 ## Loudness
 
-The balance between instruments follows Roland Sound Canvas VA. Each GM program was measured on both synths at eight pitches with the Zwicker model (ISO 532-1), and the difference became a gain table by program and key (`LoudnessTable.h`); noise drums have a gain for each key of each kit. Between C2 and C7 the pulse and saw instruments differ from Sound Canvas VA by 0.7-2.1 phons on average, depending on the octave. At C1 and C8 it is 6 and 3 phons, because many instruments barely sound there. Common noise drums are within about 2 phons.
+The balance between instruments follows Roland Sound Canvas VA. Each GM program was measured on both synths at eight pitches with the Zwicker model (ISO 532-1), and the difference became a gain table by program and key (`LoudnessTable.h`); drums have a gain for each key of each kit, for the noise and the sample together. Between C2 and C7 the pulse and saw instruments differ from Sound Canvas VA by 0.7-2.1 phons on average, depending on the octave. At C1 and C8 it is 6 and 3 phons, because many instruments barely sound there. Half of the drums are within 0.5 phon and most within 3. The exceptions are rare: bells, whistles and the reverse cymbal are up to 11 phons too quiet, and the side stick of the 808 and 909 kits is 5 too loud. The closed hi-hat is 3 phons louder than on Sound Canvas VA on purpose: the model preferred it in 80% of songs.
 
 **Envelopes.** Attack, decay and release are fitted to notes of 3 s on Sound Canvas VA, in phons (`fit_envelopes.py`). Release times (to -15 phons) now differ by 28 ms on average, before by 73. The quietest of the 15 volume steps lies only 11-18 phons below the attack of a normal note, so the long quiet tail of a piano cannot be copied: the note stays on that step until it would be about 30 phons down, then stops. Sharp attacks are not fitted, because every note starts with a 60 ms accent (twice as loud, less with a slow attack or on loud notes; not on the triangle), which GroovaScore likes.
 
-**Triangle and DPCM** have no volume control. Three things keep them in proportion:
+**The triangle** has no volume control, and DPCM changes the volume of others. Three things keep them in proportion:
 
 - *One gain per song.* Everything else is made louder or quieter so that the triangle is on average 5 phons below its Sound Canvas VA level. Without it the triangle was 9 phons too loud in one song in ten, and 5.6 in "Greensleeves". The gain keeps the loudest notes between half and full scale. The AI score prefers the triangle quieter still (-3 phons: -0.006, -9: +0.007); 5 is a compromise.
 - *A fixed DPCM level.* The NES mixer is not linear: the level of the DPCM channel (register $4011) attenuates the triangle and the noise. It used to stay where the last sample had ended, so the bass changed by several dB from one drum hit to the next. Now it returns to the middle (64) at 30 steps per second. Samples also fit there best: returning to 0 clipped the kick and cost 0.020 in AI score.
 - *A limit.* The triangle does not take a part that it would play more than 5 phons too loud.
 
-The best case is still limited: with a very quiet bass under loud parts (about one song in ten) the triangle stays louder than it should, and toms of the 808 kits are about 10 phons too loud.
+The best case is still limited: with a very quiet bass under loud parts (about one song in ten) the triangle stays louder than it should.
 
 Velocity, volume and expression follow the GM curve, 40 log10(x/127) dB each, also as in Sound Canvas VA. The one exception is very quiet notes: they play at the lowest volume step instead of falling silent.
 
@@ -162,7 +177,8 @@ Two clips of 40 s per song. Compared with the version before the last round of c
 
 | Script | Purpose |
 |---|---|
-| `calibrate_programs.py`, `gen_tables.py` | generate `ProgramTable.h` (waveforms, widths, first envelopes) and `SampleData.h` |
+| `calibrate_programs.py`, `gen_tables.py` | generate `ProgramTable.h` (waveforms, widths, first envelopes) |
+| `gen_samples.py` | synthesize or record the drum sounds in `src/music/samples` and generate `Samples.h`; lists where each one comes from |
 | `fit_envelopes.py` | fit the envelopes in `ProgramTable.h` to another VST synth, in phons |
 | `measure_loudness.py`, `usage.py`, `gen_loudness.py` | measure instrument loudness on a VST synth, find the pitches each instrument usually plays, generate `LoudnessTable.h` |
 | `compare_channels.py` | compare the balance between channels of real songs with Sound Canvas VA |

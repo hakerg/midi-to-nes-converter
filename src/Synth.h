@@ -120,8 +120,8 @@ private:
         out.level = static_cast<uint8_t>(chip.sampleLevel());
         if (hit.hitId != lastSample && hit.sound) {
             out.dpcm = ChipState::Dpcm::Play;
-            out.sample = hit.sound->sample;
-            out.sampleRate = static_cast<uint8_t>(hit.sound->rate);
+            out.sample = dpcm::encode(arranger.sampleMix());
+            out.sampleRate = 15;
         } else if (!hit.sound && chip.samplePlaying()) {
             out.dpcm = ChipState::Dpcm::Stop;
         }
