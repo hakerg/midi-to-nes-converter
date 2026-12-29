@@ -102,6 +102,7 @@ public:
         int arpOf = -1; // gra na przemian z ta nuta na jej kanale
     };
     std::vector<SongNote> notes; // rosnaco wedlug start
+    float drumGain = 0.0f; // dB; o ile cichsza niz w Sound Canvas VA jest cala melodia, wiec i perkusja
     float gain = 0.0f; // dB; o ile glosniej graja wszystkie kanaly poza trojkatem i DPCM, ktore regulacji nie maja
 
     explicit Arrangement(const MidiFile& file, const ArrangeParams& params = defaultArrange, int port = -1) : p(params), slots(slotsFor(params)) {
@@ -133,6 +134,7 @@ public:
         letRing();
         assignVoices();
         balance();
+        compareLoudness();
         for (size_t i = 0; i < notes.size(); i++) index[static_cast<size_t>(notes[i].channel * 128 + notes[i].key)].push_back(static_cast<int>(i));
     }
 
@@ -342,6 +344,30 @@ private:
         const float peak = rest[i].first;
         const float wanted = time > 0.02 * all ? static_cast<float>(excess / time) + 5.0f : -3.0f - peak;
         gain = std::clamp(wanted, -6.0f - peak, 0.0f - peak);
+    }
+
+    // Poprawka do ponizszego rachunku, zmierzona w utworach: fale NES maja przy tych samych fonach mniej decybeli niz instrumenty
+    // Sound Canvas VA. Rachunek i pomiar maja korelacje 0,81, a blad to 2 dB.
+    static constexpr float THINNER = -3.0f;
+    // Na szesciu kanalach miesci sie tylko czesc nut, wiec melodia jest cichsza niz w Sound Canvas VA. O tyle samo cichsza musi byc
+    // perkusja, bo inaczej zagluszy utwor.
+    void compareLoudness() {
+        double wanted = 0.0, played = 0.0;
+        for (const SongNote& n : notes) {
+            const float midi = n.level - loudness::importance(*n.program) - loudness::MEASURED, target = loudness::at(PROGRAM_LOUDNESS[loudness::indexOf(*n.program)], n.pitch) + midi;
+            const double t = length(n);
+            wanted += t * std::pow(10.0, target / 10.0);
+            const int voice = n.arpOf >= 0 ? notes[static_cast<size_t>(n.arpOf)].voice : n.voice;
+            if (voice < 0) continue;
+            const Wave wave = voice == TRIANGLE ? Wave::Triangle : voice == SAW ? Wave::Saw : Wave::Pulse;
+            float level = loudness::at(loudness::curveOf(wave, n.program->duty), n.pitch);
+            if (wave != Wave::Triangle) {
+                const float full = -loudness::decibels(loudness::REFERENCE);
+                level += std::min(midi + loudness::gainDb(*n.program, wave, n.pitch, n.program->duty) + gain, full);
+            }
+            played += (n.arpOf >= 0 ? 0.0 : t) * std::pow(10.0, level / 10.0);
+        }
+        if (wanted > 0.0 && played > 0.0) drumGain = std::clamp(static_cast<float>(10.0 * std::log10(played / wanted)) + THINNER, -12.0f, 0.0f);
     }
 
     // Miejsce kazdej nuty: skrajna w calym utworze, ktory glos swojej partii.

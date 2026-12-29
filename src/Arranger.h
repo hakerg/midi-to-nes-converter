@@ -300,7 +300,7 @@ private:
     // Krzywa GM: kwadrat velocity, volume i expression, tak samo jak w Sound Canvas VA.
     float midiGain(int velocity, const MidiChannel& c, float masterVolume) const {
         const float x = static_cast<float>(velocity) / 100.0f * static_cast<float>(c.volume) / 100.0f * static_cast<float>(c.expression) / 127.0f * masterVolume;
-        return loudness::REFERENCE * router.gain() * x * x;
+        return loudness::REFERENCE * (c.drums ? router.drumGain() : router.gain()) * x * x;
     }
     void updateNotes() {
         for (Note& n : notes) {

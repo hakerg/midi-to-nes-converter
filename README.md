@@ -109,14 +109,14 @@ What did matter: arpeggios (-0.008 without), a free saw for pulse parts (-0.006)
 
 **How the sounds were chosen.** 1700 candidates were collected: 24 Sound Canvas VA kits, SC-55 and Windows soundfonts, FamiTracker modules, samples ripped from NES games, and synthesized ones. About 380 variants were played in 60-160 songs each and scored with GroovaScore, all at the same loudness. The results:
 
-- The best kick is a soft sine that falls from 260 to 60 Hz in 0.2 s. Higher, shorter, distorted or clicking ones are worse; so are nearly all recorded ones.
+- Kicks and toms are recordings. The model liked a synthesized kick (a sine falling from 260 to 60 Hz) a little more (+0.018), but it sounded artificial and covered the bass, so it was removed.
 - Snares are noise of 0.2 s with a short tone. Playing the whole snare on DPCM loses.
 - Congas, bongos, claps, cowbells, guiros and timbales are better as samples, hi-hats, shakers and tambourines as noise. A crash is best as both (98% of songs).
 - One snare layer that the model liked was left out: a gong ringing for a second at a fixed pitch, which clashes with the music.
 
 Rare drums used to lower the score, and it was better to mute them. There were three reasons: samples had no volume, so a conga was 12 phons and a kick 10 phons louder than on Sound Canvas VA; some sounds were poor, such as a clap on metallic noise; and hits on DPCM cut each other. Now muting them no longer helps (-0.004 +-0.003).
 
-The new drums against the old: +0.077 +-0.005 on the 220 songs used for tuning and +0.079 +-0.005 on 260 drawn afterwards, better in 87% of songs.
+The new drums against the old: +0.048 +-0.007 on 150 songs. A louder version with synthesized kicks scored 0.033 more, but its kick was up to 8 dB too loud next to the melody.
 
 A closed or pedal hi-hat always stops an open one. Cymbal and open hi-hat tails are about half as long as on Sound Canvas VA, on purpose: full-length tails hid other hits and lowered the AI score by 0.011 +-0.002.
 
@@ -128,7 +128,9 @@ A closed or pedal hi-hat always stops an open one. Cymbal and open hi-hat tails 
 
 ## Loudness
 
-The balance between instruments follows Roland Sound Canvas VA. Each GM program was measured on both synths at eight pitches with the Zwicker model (ISO 532-1), and the difference became a gain table by program and key (`LoudnessTable.h`); drums have a gain for each key of each kit, for the noise and the sample together. Between C2 and C7 the pulse and saw instruments differ from Sound Canvas VA by 0.7-2.1 phons on average, depending on the octave. At C1 and C8 it is 6 and 3 phons, because many instruments barely sound there. Half of the drums are within 0.5 phon and most within 3. The exceptions are rare: bells, whistles and the reverse cymbal are up to 11 phons too quiet, and the side stick of the 808 and 909 kits is 5 too loud. The closed hi-hat is 3 phons louder than on Sound Canvas VA on purpose: the model preferred it in 80% of songs.
+The balance between instruments follows Roland Sound Canvas VA. Each GM program was measured on both synths at eight pitches with the Zwicker model (ISO 532-1), and the difference became a gain table by program and key (`LoudnessTable.h`); drums have a gain for each key of each kit, for the noise and the sample together. A drum may not be louder than on Sound Canvas VA either in phons or in K-weighted level (BS.1770). Phons alone are not enough: they rate a sound heard in silence, and a low kick with the same phons as a clicking one covers the bass and the melody.
+
+Only some of the notes fit on six channels, so the melody of a song is quieter than on Sound Canvas VA, usually by 3-4 dB. The drums of the song are turned down by as much, calculated from its notes when it is loaded (0.81 correlation with recordings) Between C2 and C7 the pulse and saw instruments differ from Sound Canvas VA by 0.7-2.1 phons on average, depending on the octave. At C1 and C8 it is 6 and 3 phons, because many instruments barely sound there. Half of the drums are within 0.4 dB of that limit. Next to the melody, in 40 songs, the kick is 1.6 dB quieter than on Sound Canvas VA (median) and at most 3 dB louder in 90% of them. The low kicks of the 808 and Jazz kits are quieter than that, because there the phons decide.
 
 **Envelopes.** Attack, decay and release are fitted to notes of 3 s on Sound Canvas VA, in phons (`fit_envelopes.py`). Release times (to -15 phons) now differ by 28 ms on average, before by 73. The quietest of the 15 volume steps lies only 11-18 phons below the attack of a normal note, so the long quiet tail of a piano cannot be copied: the note stays on that step until it would be about 30 phons down, then stops. Sharp attacks are not fitted, because every note starts with a 60 ms accent (twice as loud, less with a slow attack or on loud notes; not on the triangle), which GroovaScore likes.
 

@@ -1,7 +1,8 @@
 """Robi src/music/samples/*.wav (mono, 8 bitow, 22050 Hz) i src/music/Samples.h.
 Uzycie: gen_samples.py <vsthost64.exe> <SOUND Canvas VA.dll> <src/music>
-Stopy, tom i ton werbla sa policzone tutaj, czesc perkusjonaliow nagrana z Sound Canvas VA. Pozostale pliki (IMPORTED) nie
-powstaja tym skryptem: zostaja takie, jakie sa w katalogu, a tu jest tylko ich pochodzenie."""
+Czesc dzwiekow nagrywa z Sound Canvas VA. Pozostale pliki (IMPORTED) nie powstaja tym skryptem: zostaja takie, jakie sa
+w katalogu, a tu jest tylko ich pochodzenie. Stopy i tomy policzone z sinusa brzmialy zbyt
+syntetycznie; zostal tylko krotki ton pod szumem werbla."""
 import glob, os, sys, wave
 from fractions import Fraction
 import numpy as np
@@ -9,20 +10,12 @@ from scipy.signal import resample_poly
 from vst_host import VstHost, GS_RESET
 SR, OUT, LONGEST = 48000, 22050, .98 # dluzej niz 0,98 s probka DPCM nie zagra
 
-def sweep(high, low, fall, seconds, power=1., click=0.):
-    """Sinus, ktorego wysokosc opada z `high` do `low` Hz ze stala czasowa `fall`, a glosnosc do zera."""
-    t = np.arange(int(seconds * SR)) / SR
-    x = np.sin(2 * np.pi * (low * t + (high - low) * fall * (1 - np.exp(-t / fall)))) * np.maximum(0, 1 - t / seconds) ** power
-    return x + click * np.random.default_rng(1).uniform(-1, 1, len(t)) * np.exp(-t / .004)
-
-# Miekka stopa 260 -> 60 Hz wygrala z kilkudziesiecioma nagranymi; wyzsza, krotsza, z ostrzejszym atakiem albo znieksztalcona wypada gorzej.
-MADE = dict(kick=sweep(260, 60, .03, .22), kick_low=sweep(260, 50, .03, .22), kick_hard=sweep(350, 60, .03, .22), kick_909=sweep(260, 60, .03, .22, 1, .25),
-            kick_electronic=sweep(260, 60, .03, .3, 2), kick_808=sweep(260, 60, .03, .4), tom=sweep(198, 90, .04, .25), snare_tone=sweep(330, 170, .02, .09))
 # nazwa: (program zestawu, klawisz)
-RECORDED = dict(clap=(0, 39), clap_808=(25, 39), side_stick=(0, 37), claves=(0, 75), wood_block=(0, 76), cowbell=(0, 56), cowbell_808=(25, 56), crash=(0, 49), splash=(0, 55), china=(0, 52),
+RECORDED = dict(kick_hiphop=(9, 36), kick_909=(30, 36), tom=(0, 47), clap=(0, 39), clap_808=(25, 39), side_stick=(0, 37), claves=(0, 75), wood_block=(0, 76), cowbell=(0, 56), cowbell_808=(25, 56), crash=(0, 49), splash=(0, 55), china=(0, 52),
                 bongo=(25, 60), conga=(25, 63), timbale_high=(0, 65), timbale_low=(0, 66), guiro_short=(0, 73), guiro_long=(0, 74),
                 snare_electronic=(24, 40), snare_dance=(26, 38), tom_electronic=(24, 47), tom_808=(25, 47), tom_606=(28, 47))
-IMPORTED = dict(kick_room='modul FamiTrackera, RushJet1', tom_room='modul FamiTrackera, hEYDON', snare_room='gra Super Mario Bros. 3', snare_hiphop='gra Ninja Gaiden',
+IMPORTED = dict(kick='modul FamiTrackera, RushJet1', kick_gated='modul FamiTrackera, hEYDON', kick_deep='modul FamiTrackera, Jayster (TMNT)', kick_soft='modul FamiTrackera, jrlepage',
+                kick_techno='modul FamiTrackera, DELTARUNE', kick_hard='modul FamiTrackera, AtomicMelodies (Alien Soldier)', tom_room='modul FamiTrackera, hEYDON', snare_tone='policzony: sinus 330 -> 170 Hz, 90 ms', snare_room='gra Super Mario Bros. 3', snare_hiphop='gra Ninja Gaiden',
                 snare_808='konwerter', tom_synth='konwerter', stick='konwerter', taiko='konwerter', timpani='konwerter', orchestra_hit='konwerter')
 
 def shape(x):
@@ -44,8 +37,8 @@ def record(host, dll):
 
 if __name__ == '__main__':
     host, dll, out = sys.argv[1:4]; folder = out + '/samples'
-    for name, x in (MADE | record(host, dll)).items(): save(f'{folder}/{name}.wav', shape(x))
-    names = sorted(MADE | RECORDED | IMPORTED); found = sorted(os.path.basename(p)[:-4] for p in glob.glob(folder + '/*.wav'))
+    for name, x in record(host, dll).items(): save(f'{folder}/{name}.wav', shape(x))
+    names = sorted(RECORDED | IMPORTED); found = sorted(os.path.basename(p)[:-4] for p in glob.glob(folder + '/*.wav'))
     if names != found: sys.exit(f'brak: {set(names) - set(found)}, zbedne: {set(found) - set(names)}')
     with open(out + '/Samples.h', 'w', encoding='utf-8', newline='\n') as f:
         f.write('#pragma once\n// Plik generowany: tools/py/gen_samples.py. Nagrania z katalogu samples; DPCM robi z nich Dpcm.h.\n#include "Dpcm.h"\n\nnamespace samples {\nnamespace wav {\n')

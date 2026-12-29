@@ -24,6 +24,11 @@ public:
         return std::pow(10.0f, (plan ? plan->gain : 1.0f) / 20.0f);
     }
 
+    // Perkusja nie czeka na rozpoznanie miejsca w utworze. Bez pliku gra tak glosno, jak w Sound Canvas VA.
+    float drumGain() const {
+        return song && !song->empty() ? std::pow(10.0f, (places.empty() ? song->front() : *places.back().plan).drumGain / 20.0f) : 1.0f;
+    }
+
     void reset() {
         places.clear();
         planned = guessed = 0;

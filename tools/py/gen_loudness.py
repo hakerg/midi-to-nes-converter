@@ -27,9 +27,9 @@ for p in range(128):
 waves = [N[p] - before[p] for p in (56, 16, 80, 81, 38)] if '56' in nes else old['WAVE_LOUDNESS']
 # Werbel i talerze graja na szumie i DPCM naraz: pomiar i korekta obejmuja calosc, a proporcje warstw ustala DrumMap.h.
 drum = np.array(old['DRUM_GAIN'] if len(old.get('DRUM_GAIN', ())) == len(KITS) else np.zeros((len(KITS), 61)))
-# Zamkniety hi-hat jest o 3 fony glosniejszy niz w SCVA: GroovaScore wolal tak 80% ze 158 utworow, a innych uderzen nie chcial zmieniac.
-wanted = {k: np.array(ref[str(128 + k)]) + OFFSET + 3 * np.isin(np.arange(27, 88), (42, 44)) * (k != 48) for k in KITS}
-if nes: drum += [wanted[k] - np.array(nes[str(128 + k)]) for k in KITS]
+# Uderzenie nie moze byc glosniejsze niz w SCVA ani w fonach, ani w poziomie K. Same fony dawaly stopy, ktore zagluszaly utwor.
+errors = {k: np.minimum(*(np.array(ref[a + str(128 + k)]) - np.array(nes[a + str(128 + k)]) for a in ('', 'K'))) for k in KITS} if nes else {}
+if nes: drum += [errors[k] for k in KITS]
 loud = np.clip(S, np.median(S[:, 1:7], 1)[:, None] - 12, None)
 # Waznosc: o ile instrument jest glosniejszy od przecietnego na tej samej wysokosci, tam, gdzie zwykle gra. Dzieki temu
 # niski bas, cichy w fonach tylko dlatego, ze jest niski, nie traci na waznosci.
@@ -50,4 +50,4 @@ e = np.median(-error[use][:, 2:6], 1)
 if '56' in nes: print('blad wobec SCVA przed korekta: mediana %.1f, odch. %.1f, max |%.1f| fona' % (np.median(e), e.std(), abs(e).max()))
 if nes: 
     for k in KITS:
-        d = np.array(nes[str(128 + k)]) - wanted[k]; print('zestaw %d przed korekta, fony wobec celu: mediana |%.1f|, najgorsze' % (k, np.median(abs(d))), {int(q) + 27: round(float(d[q]), 1) for q in np.argsort(-abs(d))[:8]})
+        d = -errors[k]; print('zestaw %d przed korekta, dB wobec celu: mediana |%.1f|, najgorsze' % (k, np.median(abs(d))), {int(q) + 27: round(float(d[q]), 1) for q in np.argsort(-abs(d))[:8]})
