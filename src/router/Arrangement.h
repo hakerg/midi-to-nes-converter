@@ -60,7 +60,8 @@ struct ArrangeParams {
     float hold = 10.0f;      // dB przewagi nuty, ktora juz brzmi
     // Te same dzwieki na kilku kanalach
     float detune = 10.0f;     // centy...
-    float detuneHz = 1.0f;    // ...ale najwyzej tyle Hz
+    float detuneHz = 1.0f;    // ...ale najwyzej tyle Hz...
+    float detuneMin = 7.0f;   // ...i nie mniej niz tyle centow
     float detuneOctave = 1.0f; // 1 = takze w roznych oktawach
     // Arpeggio
     float arp = 3.0f;        // od tylu glosow akordu, 0 = nigdy
@@ -77,7 +78,7 @@ struct ArrangeParams {
             Entry{"aNet", &P::net, -40, 60}, Entry{"aUnison", &P::unison, 0, 60}, Entry{"aCrowd", &P::crowd, 0, 60}, Entry{"aQuiet", &P::quiet, 5, 60}, Entry{"aHand", &P::hand, 0, 24}, Entry{"aGap", &P::gap, 0.2f, 4},
             Entry{"aMiss", &P::miss, 0, 0.3f}, Entry{"aRun", &P::run, 0.5f, 12}, Entry{"aMove", &P::move, 0, 1}, Entry{"aChordMiss", &P::chordMiss, 0, 0.3f}, Entry{"aChordRun", &P::chordRun, 0.5f, 60},
             Entry{"aStretch", &P::stretch, 0, 1000}, Entry{"aEcho", &P::echo, 0, 100}, Entry{"aSame", &P::same, 0, 1}, Entry{"aFade", &P::fade, 4, 40}, Entry{"aBassKey", &P::bassKey, 45, 65}, Entry{"aBassLine", &P::bassLine, 1, 20}, Entry{"aBassOver", &P::bassOver, 0, 25}, Entry{"aOver", &P::over, 0, 15},
-            Entry{"aTriangle", &P::triangle, 0, 1}, Entry{"aSaw", &P::saw, 0, 1}, Entry{"live", &P::live, 0, 1}, Entry{"lWindow", &P::window, 2, 60}, Entry{"lStay", &P::stay, 0, 60}, Entry{"lForesee", &P::foresee, 0, 30}, Entry{"lMatch", &P::match, 4, 200}, Entry{"lHold", &P::hold, 0, 60}, Entry{"aDetune", &P::detune, 0, 30}, Entry{"aDetuneHz", &P::detuneHz, 0.1f, 100}, Entry{"aDetuneOctave", &P::detuneOctave, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}, Entry{"aArpTop", &P::arpTop, 0, 1.01f}};
+            Entry{"aTriangle", &P::triangle, 0, 1}, Entry{"aSaw", &P::saw, 0, 1}, Entry{"live", &P::live, 0, 1}, Entry{"lWindow", &P::window, 2, 60}, Entry{"lStay", &P::stay, 0, 60}, Entry{"lForesee", &P::foresee, 0, 30}, Entry{"lMatch", &P::match, 4, 200}, Entry{"lHold", &P::hold, 0, 60}, Entry{"aDetune", &P::detune, 0, 30}, Entry{"aDetuneHz", &P::detuneHz, 0.1f, 100}, Entry{"aDetuneMin", &P::detuneMin, 0, 30}, Entry{"aDetuneOctave", &P::detuneOctave, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}, Entry{"aArpTop", &P::arpTop, 0, 1.01f}};
         return table;
     }
 };

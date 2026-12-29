@@ -25,11 +25,14 @@ public:
         chip.reset();
         dcBlocker.reset();
         periods.fill(0);
+        roundingError.fill(0.0);
         lastSample = 0;
         untilTick = 0.0;
         queue.clear();
         tickIndex = 0;
     }
+
+    int period(size_t voice) const { return periods[voice]; }
 
     // Opoznienie wyjscia wzgledem zdarzen, potrzebne na podglad. Zmiana w trakcie grania dotyczy nastepnych zdarzen.
     double latencySeconds() const { return arranger.lookahead / static_cast<double>(ArrangerType::TICK_RATE); }
@@ -93,11 +96,11 @@ private:
         }
     }
 
-    static int periodFor(double clock, float pitch, int maxPeriod) {
+    static double periodFor(double clock, float pitch, int maxPeriod) {
         double p = clock / (440.0 * std::exp2((static_cast<double>(pitch) - 69.0) / 12.0)) - 1.0;
         while (p > maxPeriod + 0.5) // ponizej zasiegu rejestru: oktawa wyzej
             p = (p + 1.0) / 2.0 - 1.0;
-        return std::max(0, static_cast<int>(std::lround(p)));
+        return std::max(0.0, p);
     }
 
     static int volumeOf(float amplitude) { // cicha nuta gra najcichszym stopniem, zamiast znikac
@@ -111,11 +114,12 @@ private:
                 continue;
             const double clock = i == SAW ? SAW_CLOCK : i == TRIANGLE ? TRIANGLE_CLOCK : PULSE_CLOCK;
             const int longest = i == PULSE1 || i == PULSE2 || i == TRIANGLE ? 0x7FF : 0xFFF;
-            periods[i] = periodFor(clock, v.pitch + v.detune / 100.0f, longest);
-            if (v.detuneSteps) { // wyzszy dzwiek to krotszy okres
-                const int apart = periodFor(clock, v.pitch, longest) - v.detuneSteps;
-                periods[i] = std::clamp(v.detuneSteps > 0 ? std::min(periods[i], apart) : std::max(periods[i], apart), 0, longest);
-            }
+            const double period = periodFor(clock, v.pitch + v.detune / 100.0f, longest);
+            // Wysoko jeden krok rejestru to nawet kilkadziesiat centow. Odstrojony dzwiek trafia miedzy kroki, bo szybko
+            // przelacza dwa sasiednie: blad zaokraglenia przechodzi na nastepny takt.
+            if (v.detune == 0.0f) roundingError[i] = 0.0;
+            periods[i] = std::clamp(static_cast<int>(std::lround(period + roundingError[i])), 0, longest);
+            if (v.detune != 0.0f) roundingError[i] = std::clamp(roundingError[i] + period - periods[i], -1.0, 1.0);
         }
 
         for (int i = 0; i < 2; i++) {
@@ -160,6 +164,7 @@ private:
     std::deque<Queued> queue;
     long long tickIndex = 0;
     std::array<int, MELODIC_VOICES> periods{};
+    std::array<double, MELODIC_VOICES> roundingError{};
     int lastSample = 0;
     double framesPerTick = 0.0, untilTick = 0.0;
 };

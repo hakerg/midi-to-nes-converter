@@ -150,6 +150,36 @@ static bool glides() {
     return ok && near(pitch(), 74.0f);
 }
 
+// Dwa razy ten sam wysoki ton: drugi jest odstrojony o 7 centow, choc jeden krok rejestru to tam 13-33 centy.
+static bool detunesFinely() {
+    bool ok = true;
+    for (const int key : {84, 91, 96}) {
+        Synth s;
+        s.init(24000);
+        s.midiMessage(0xC0, 80, 0);
+        s.midiMessage(0xC1, 80, 0);
+        s.midiMessage(0x90, static_cast<uint8_t>(key), 100);
+        s.midiMessage(0x91, static_cast<uint8_t>(key), 100);
+        std::vector<float> out(100);
+        std::array<double, 6> sum{};
+        int detuned = 0;
+        for (int tick = 0; tick < 480; tick++) {
+            s.render(out.data(), 100, [](int) {});
+            if (tick >= 240)
+                for (size_t v = 0; v < sum.size(); v++) sum[v] += s.period(v) + 1;
+        }
+        for (size_t v = 0; v < sum.size(); v++)
+            if (const Voice& voice = s.arranger.voices[v]; voice.noteId > 0 && voice.detune != 0.0f) {
+                const double clock = NesChip::CPU_CLOCK / (v == SAW ? 14.0 : v == TRIANGLE ? 32.0 : 16.0);
+                const double cents = 1200.0 * std::log2(clock / (sum[v] / 240.0) / (440.0 * std::exp2((key - 69) / 12.0)));
+                ok &= std::abs(std::abs(cents) - 7.0) < 1.0;
+                detuned++;
+            }
+        ok &= detuned == 1;
+    }
+    return ok;
+}
+
 // Ptaki i telefon graja na wolnym pulse, nie na szumie, i nie wchodza na nuty. Obcy bank to nie efekt.
 static bool effectsUseFreePulse() {
     bool ok = true;
@@ -226,6 +256,10 @@ int main() {
     }
     if (!cymbalSwells()) {
         std::printf("reverse cymbal nie narasta do konca nuty\n");
+        failures++;
+    }
+    if (!detunesFinely()) {
+        std::printf("wysokie tony sa odstrojone inaczej niz o 7 centow\n");
         failures++;
     }
     if (!glides()) {

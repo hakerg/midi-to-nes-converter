@@ -23,7 +23,6 @@ struct Voice {
     int duty = 3;         // skala VRC6
     int muteTicks = 0;    // krotka przerwa rozdzielajaca powtorzone dzwieki
     float detune = 0.0f;  // centy
-    int detuneSteps = 0;  // ale co najmniej tyle krokow rejestru, ze znakiem
 };
 
 struct DrumHit {
@@ -452,7 +451,6 @@ private:
                 v.noteId = n.id;
                 v.channel = n.channel;
                 v.detune = 0.0f;
-                v.detuneSteps = 0;
                 fresh[static_cast<size_t>(n.voice)] = !n.arpeggio;
             }
             v.duty = dutyOf(n);
@@ -492,10 +490,11 @@ private:
 
     // Ten sam dzwiek na kilku kanalach, takze w roznych oktawach: kazdy nastepny jest lekko odstrojony, wiec sie nie zlewaja
     // ani nie znosza. Odstrojenie nie zmienia sie do konca nuty. Wysoko te same centy dudnia coraz szybciej, stad granica w Hz.
-    // Rejestr ma tam jednak kroki wieksze niz ta granica, wiec liczy sie tez co najmniej jeden krok (Synth).
+    // Kroki rejestru sa tam wieksze niz odstrojenie, wiec Synth przelacza dwa sasiednie.
     void setDetune(size_t voice, const std::array<bool, MELODIC_VOICES>& used, const std::array<bool, MELODIC_VOICES>& waiting) {
         const float hz = 440.0f * std::exp2f((voices[voice].pitch - voices[voice].glide - 69.0f) / 12.0f);
-        const float unit = std::min(detune.value_or(defaultArrange.detune), 1200.0f * std::log2f(1.0f + defaultArrange.detuneHz / hz));
+        const float most = detune.value_or(defaultArrange.detune);
+        const float unit = std::min(most, std::max(defaultArrange.detuneMin, 1200.0f * std::log2f(1.0f + defaultArrange.detuneHz / hz)));
         if (unit <= 0.0f) return;
         for (const int step : {0, 1, -1, 2, -2}) {
             const float cents = static_cast<float>(step) * unit;
@@ -508,7 +507,6 @@ private:
             }
             if (taken) continue;
             voices[voice].detune = cents;
-            voices[voice].detuneSteps = step;
             return;
         }
     }
