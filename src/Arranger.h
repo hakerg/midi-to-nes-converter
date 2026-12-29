@@ -165,14 +165,15 @@ public:
     // Wszystko, co teraz slychac na DPCM. Nowe uderzenie zaczyna nowa probke, w ktorej sa tez ogony poprzednich.
     std::vector<dpcm::Layer> sampleMix() const {
         std::vector<dpcm::Layer> mix;
+        const double now = time - step; // tick() przesunal juz zegar
         for (const DrumHit& s : sampled) {
             const auto rounded = [](double x, int unit) { return static_cast<int>(std::lround(x / unit)) * unit; };
             // Ciche uderzenia graja na najnizszym poziomie zamiast znikac, a milcza dopiero, gdy byloby to o wiele za glosno.
             if (s.amplitude < 0.01f) continue; // -40 dB
             const int decibels = std::max(rounded(loudness::decibels(s.amplitude), detail.decibels), s.sound->trim < 0.0f ? -100 : dpcm::QUIETEST);
             const dpcm::Layer layer{s.sound->sample, static_cast<int>(std::lround(s.sound->semitones * 100.0f)), decibels,
-                                    rounded((time - s.start) * 1000.0, detail.milliseconds)};
-            if (s.start == time || layer.peak() >= detail.quietestTail) mix.push_back(layer);
+                                    rounded(std::max(0.0, now - s.start) * 1000.0, detail.milliseconds)};
+            if (now - s.start < step / 2 || layer.peak() >= detail.quietestTail) mix.push_back(layer);
         }
         return mix;
     }

@@ -1,7 +1,7 @@
 """Mierzy glosnosc instrumentow GM i perkusji w pluginie VST: model Zwickera (ISO 532-1, mosqito), wynik w fonach.
 Uzycie: measure_loudness.py <vsthost64.exe> <plugin.dll> <usage.json> <wynik.json> [opoznienie pluginu w s] [--spl dB dla pelnej skali] [--drums]
 Wpisy 128 + n to zestaw perkusyjny o programie n. --drums mierzy tylko perkusje i programy grane szumem albo DPCM, gen_loudness.py nie zmieni wtedy pozostalych korekt.
-Klucz "K" + (128 + n) to poziom K uderzen w dB (BS.1770, najglosniejsze 100 ms). Fony mierza dzwiek sam, w ciszy, a w utworze niska
+Klucz "K..." to poziom K w dB (BS.1770, najglosniejsze 100 ms). Fony mierza dzwiek sam, w ciszy, a w utworze niska
 stopa o tych samych fonach co stopa z trzaskiem zaglusza bas i melodie: poziom K to widzi.
 Fony i sony to ta sama glosnosc: +10 fonow = 2 razy glosniej w sonach."""
 import json, os, sys
@@ -47,5 +47,5 @@ if __name__ == '__main__':
                 same = np.round(x * 2000).astype(int).tobytes()
                 if same not in heard: heard[same] = pool.submit(phon, x.copy(), spl)
                 jobs[p].append(heard[same])
-                if p >= 128: levels.setdefault('K%d' % p, []).append(round(level(x), 2))
+                levels.setdefault('K%d' % p, []).append(round(level(x), 2))
         json.dump({str(p): [round(float(v), 2) for v in (f.result() for f in j)] for p, j in jobs.items()} | levels, open(out, 'w'))

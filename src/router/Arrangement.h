@@ -348,7 +348,7 @@ private:
 
     // Poprawka do ponizszego rachunku, zmierzona w utworach: fale NES maja przy tych samych fonach mniej decybeli niz instrumenty
     // Sound Canvas VA. Rachunek i pomiar maja korelacje 0,81, a blad to 2 dB.
-    static constexpr float THINNER = -3.0f;
+    static constexpr float THINNER = -2.0f;
     // Na szesciu kanalach miesci sie tylko czesc nut, wiec melodia jest cichsza niz w Sound Canvas VA. O tyle samo cichsza musi byc
     // perkusja, bo inaczej zagluszy utwor.
     void compareLoudness() {

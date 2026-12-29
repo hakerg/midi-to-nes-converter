@@ -17,11 +17,17 @@
 struct RawSound {
     const uint8_t* data = nullptr; // 8 bitow, 128 = cisza
     int size = 0, rate = 0;
+    bool low = false; // sam dol, bez niczego, co zakryloby szum DPCM
 
     constexpr RawSound() = default;
     // Plik WAV mono, 8 bitow, naglowek 44 bajty (tools/py/gen_samples.py)
     template <size_t N> constexpr explicit RawSound(const uint8_t (&wav)[N])
-        : data(wav + 44), size(static_cast<int>(N) - 44), rate(wav[24] | wav[25] << 8 | wav[26] << 16) {}
+        : data(wav + 44), size(static_cast<int>(N) - 44), rate(wav[24] | wav[25] << 8 | wav[26] << 16) {
+        int crossings = 0;
+        const int part = std::min(size, rate / 10);
+        for (int i = 1; i < part; i++) crossings += (data[i] > 128) != (data[i - 1] > 128);
+        low = crossings * rate < 800 * part; // ponizej 400 Hz
+    }
 
     float seconds(float semitones = 0.0f) const { return static_cast<float>(size) / static_cast<float>(rate) * std::exp2f(-semitones / 12.0f); }
     float at(double i) const { // -1..1
@@ -42,6 +48,7 @@ namespace dpcm {
 inline constexpr double RATE = 1789773.0 / 54; // bitow na sekunde przy najwyzszej predkosci (indeks 15); innej nie uzywamy
 inline constexpr int REST = 64, SWING = 62;    // srodek i wychylenie licznika $4011
 inline constexpr int QUIETEST = -22;          // dB; duzo cichszego dzwieku jeden bit juz nie odda i zapada cisza
+inline constexpr float CRACKLE = 4.0f;        // ogon niskiego dzwieku cichszy niz tyle krokow licznika to juz same trzaski
 inline constexpr int MOST_BYTES = 4081;     // najdluzsza probka, 0,98 s
 
 struct Layer {
@@ -54,7 +61,14 @@ struct Layer {
     float gain() const { return std::pow(10.0f, static_cast<float>(decibels) / 20.0f); }
     double step() const { return sound->rate / RATE * std::exp2(cents / 1200.0); } // probek nagrania na bit
     double start() const { return milliseconds / 1000.0 * RATE * step(); }
-    float peak() const { return gain() * sound->loudestAfter(start()); } // tego, co zostalo, 0..1
+    double end() const { // probka nagrania, na ktorej dzwiek sie konczy
+        if (!sound->low) return sound->size;
+        const float loudest = gain() * SWING, quiet = std::min(CRACKLE, 0.4f * loudest) / loudest * 127.0f;
+        int last = sound->size;
+        while (last > 0 && static_cast<float>(std::abs(sound->data[last - 1] - 128)) < quiet) last--;
+        return last;
+    }
+    float peak() const { return start() < end() ? gain() * sound->loudestAfter(start()) : 0.0f; } // tego, co zostalo, 0..1
 };
 
 // Jak dokladnie miksowac. Wtyczka robi to najdokladniej; w pliku miesci sie tylko tyle roznych probek, wiec eksport bierze
@@ -66,18 +80,21 @@ struct Detail {
 inline constexpr std::array DETAILS = {Detail{}, Detail{2, 8, 0.06f}, Detail{3, 16, 0.12f}, Detail{4, 33, 0.25f}, Detail{4, 1, 9.0f}, Detail{8, 1, 9.0f}};
 
 inline std::vector<uint8_t> convert(const std::vector<Layer>& layers) {
-    struct Voice { const RawSound* sound; double at, step; float gain; };
+    struct Voice { const RawSound* sound; double at, step, end; float gain; };
     std::vector<Voice> voices;
     double bits = 0.0;
     for (const Layer& l : layers) {
-        voices.push_back({l.sound, l.start(), l.step(), l.gain() * SWING});
-        bits = std::max(bits, (l.sound->size - voices.back().at) / voices.back().step);
+        voices.push_back({l.sound, l.start(), l.step(), l.end(), l.gain() * SWING});
+        bits = std::max(bits, (voices.back().end - voices.back().at) / voices.back().step);
     }
     const int bytes = std::clamp(static_cast<int>(bits / 128.0) + 1, 1, MOST_BYTES / 16) * 16 + 1; // sprzet gra 16n + 1 bajtow
     const auto total = static_cast<double>(bytes * 8), fade = 0.03 * RATE; // za dlugie nagranie konczy sie lagodnie
     const auto wave = [&](double bit) {
         float sum = 0.0f;
-        for (const Voice& v : voices) sum += v.gain * v.sound->at(v.at + bit * v.step);
+        for (const Voice& v : voices) {
+            const double at = v.at + bit * v.step;
+            if (at < v.end) sum += v.gain * v.sound->at(at) * static_cast<float>(std::min(1.0, (v.end - at) / (0.012 * v.sound->rate)));
+        }
         return sum * static_cast<float>(std::min(1.0, (total - bit) / fade));
     };
     std::vector<uint8_t> out;

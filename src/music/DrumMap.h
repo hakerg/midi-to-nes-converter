@@ -94,17 +94,17 @@ struct KitSounds {
 inline const KitSounds& soundsOf(Kit kit) {
     using namespace samples;
     static constexpr std::array<KitSounds, KITS> SOUNDS = {{
-        {KICK_SOFT, KICK, SNARE_TONE, 0.0f, 5, 12, 10, TOM, CLAP, COWBELL},                       // Standard
-        {KICK_SOFT, KICK_GATED, SNARE_ROOM, 0.0f, 5, 13, 11, TOM_ROOM, CLAP, COWBELL},            // Room
-        {KICK_DEEP, KICK_HIPHOP, SNARE_HIPHOP, 0.0f, 5, 11, 10, TOM, CLAP, COWBELL},              // HipHop
-        {KICK, KICK_TECHNO, SNARE_TONE, 2.0f, 5, 11, 9, TOM_606, CLAP, COWBELL_808},              // Techno
-        {KICK, KICK_HARD, SNARE_TONE, -2.0f, 5, 13, 11, TOM, CLAP, COWBELL},                      // Power
-        {KICK_SOFT, KICK_DEEP, SNARE_ELECTRONIC, 0.0f, 5, 12, 11, TOM_ELECTRONIC, CLAP, COWBELL}, // Electronic
-        {KICK_DEEP, KICK_SOFT, SNARE_808, 0.0f, 6, 9, 9, TOM_808, CLAP_808, COWBELL_808},         // Analog
-        {KICK_DEEP, KICK_909, SNARE_DANCE, 0.0f, 6, 12, 10, TOM_606, CLAP, COWBELL_808},          // Dance
-        {KICK_GATED, KICK_SOFT, SNARE_TONE, 1.0f, 5, 10, 9, TOM, CLAP, COWBELL},                  // Jazz
-        {KICK_GATED, KICK_SOFT, SNARE_TONE, 0.0f, 5, 10, 9, TOM, CLAP, COWBELL},                  // Brush
-        {KICK_DEEP, KICK_SOFT, SNARE_TONE, 0.0f, 5, 9, 9, TOM, CLAP, COWBELL},                    // Orchestra
+        {KICK_LOW, KICK, SNARE_TONE, 0.0f, 5, 12, 10, TOM, CLAP, COWBELL},                         // Standard
+        {KICK_LOW, KICK_ROOM, SNARE_ROOM, 0.0f, 5, 13, 11, TOM_ROOM, CLAP, COWBELL},               // Room
+        {KICK_LOW, KICK, SNARE_HIPHOP, 0.0f, 5, 11, 10, TOM, CLAP, COWBELL},                       // HipHop
+        {KICK, KICK_SHORT, SNARE_TONE, 2.0f, 5, 11, 9, TOM_606, CLAP, COWBELL_808},                // Techno
+        {KICK, KICK_TIGHT, SNARE_TONE, -2.0f, 5, 13, 11, TOM, CLAP, COWBELL},                      // Power
+        {KICK_LOW, KICK_SHORT, SNARE_ELECTRONIC, 0.0f, 5, 12, 11, TOM_ELECTRONIC, CLAP, COWBELL},  // Electronic
+        {KICK_LOW, KICK_SOFT, SNARE_808, 0.0f, 6, 9, 9, TOM_808, CLAP_808, COWBELL_808},           // Analog
+        {KICK, KICK_TIGHT, SNARE_DANCE, 0.0f, 6, 12, 10, TOM_606, CLAP, COWBELL_808},              // Dance
+        {KICK_LOW, KICK_SOFT, SNARE_TONE, 1.0f, 5, 10, 9, TOM, CLAP, COWBELL},                     // Jazz
+        {KICK_LOW, KICK_SOFT, SNARE_TONE, 0.0f, 5, 10, 9, TOM, CLAP, COWBELL},                     // Brush
+        {KICK_LOW, KICK_SOFT, SNARE_TONE, 0.0f, 5, 9, 9, TOM, CLAP, COWBELL},                      // Orchestra
     }};
     return SOUNDS[static_cast<size_t>(kit)];
 }

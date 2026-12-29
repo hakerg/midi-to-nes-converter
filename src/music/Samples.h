@@ -40,26 +40,20 @@ inline constexpr uint8_t GUIRO_SHORT[] = {
 inline constexpr uint8_t KICK[] = {
 #embed "samples/kick.wav"
 };
-inline constexpr uint8_t KICK_909[] = {
-#embed "samples/kick_909.wav"
+inline constexpr uint8_t KICK_LOW[] = {
+#embed "samples/kick_low.wav"
 };
-inline constexpr uint8_t KICK_DEEP[] = {
-#embed "samples/kick_deep.wav"
+inline constexpr uint8_t KICK_ROOM[] = {
+#embed "samples/kick_room.wav"
 };
-inline constexpr uint8_t KICK_GATED[] = {
-#embed "samples/kick_gated.wav"
-};
-inline constexpr uint8_t KICK_HARD[] = {
-#embed "samples/kick_hard.wav"
-};
-inline constexpr uint8_t KICK_HIPHOP[] = {
-#embed "samples/kick_hiphop.wav"
+inline constexpr uint8_t KICK_SHORT[] = {
+#embed "samples/kick_short.wav"
 };
 inline constexpr uint8_t KICK_SOFT[] = {
 #embed "samples/kick_soft.wav"
 };
-inline constexpr uint8_t KICK_TECHNO[] = {
-#embed "samples/kick_techno.wav"
+inline constexpr uint8_t KICK_TIGHT[] = {
+#embed "samples/kick_tight.wav"
 };
 inline constexpr uint8_t ORCHESTRA_HIT[] = {
 #embed "samples/orchestra_hit.wav"
@@ -138,13 +132,11 @@ inline constexpr RawSound CRASH(wav::CRASH);
 inline constexpr RawSound GUIRO_LONG(wav::GUIRO_LONG);
 inline constexpr RawSound GUIRO_SHORT(wav::GUIRO_SHORT);
 inline constexpr RawSound KICK(wav::KICK);
-inline constexpr RawSound KICK_909(wav::KICK_909);
-inline constexpr RawSound KICK_DEEP(wav::KICK_DEEP);
-inline constexpr RawSound KICK_GATED(wav::KICK_GATED);
-inline constexpr RawSound KICK_HARD(wav::KICK_HARD);
-inline constexpr RawSound KICK_HIPHOP(wav::KICK_HIPHOP);
+inline constexpr RawSound KICK_LOW(wav::KICK_LOW);
+inline constexpr RawSound KICK_ROOM(wav::KICK_ROOM);
+inline constexpr RawSound KICK_SHORT(wav::KICK_SHORT);
 inline constexpr RawSound KICK_SOFT(wav::KICK_SOFT);
-inline constexpr RawSound KICK_TECHNO(wav::KICK_TECHNO);
+inline constexpr RawSound KICK_TIGHT(wav::KICK_TIGHT);
 inline constexpr RawSound ORCHESTRA_HIT(wav::ORCHESTRA_HIT);
 inline constexpr RawSound SIDE_STICK(wav::SIDE_STICK);
 inline constexpr RawSound SNARE_808(wav::SNARE_808);

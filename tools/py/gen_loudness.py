@@ -10,6 +10,9 @@ KEYS = np.arange(24, 109, 12)
 # Fony. Trojkata nie da sie sciszyc ani podglosnic. W utworach (compare_channels.py) sa cichsze niz w SCVA,
 # wiec cala reszta jest dopasowana bez zapasu; wyzsza wartosc podnosi pulse, pile i szum wzgledem nich.
 OFFSET = 0.0
+# Uderzenie moze byc najwyzej o tyle fonow glosniejsze niz w SCVA, ale nigdy nie glosniejsze w poziomie K. Same fony dawaly stopy, ktore
+# zagluszaly utwor, a bez zapasu hi-haty i stopy, ktore w SCVA sa samym dolem (808, Jazz), wychodzily w utworach za cicho.
+SPARE = 3.0
 ref, nes, out, usage = json.load(open(sys.argv[1])), {} if sys.argv[2] == '-' else json.load(open(sys.argv[2])), sys.argv[3], json.load(open(sys.argv[4]))
 table = re.findall(r'\{Wave::(\w+), (\d)', open(out + '/ProgramTable.h', encoding='utf-8').read()); path = out + '/LoudnessTable.h'
 old = {}
@@ -19,16 +22,18 @@ if os.path.exists(path):
 S = np.array([ref[str(p)] if str(p) in ref else old['PROGRAM_LOUDNESS'][p] for p in range(128)]); N = np.array([nes.get(str(p), S[p] + OFFSET) for p in range(128)]) # niezmierzone zostaja bez zmian
 gain = np.array(old.get('PROGRAM_GAIN', np.zeros((128, 8))))
 error, before = S + OFFSET - N, gain.copy()
+for p in NOISE: # jak uderzenia nizej: ani fony, ani poziom K
+    if 'K%d' % p in nes: error[p] = np.minimum(error[p] + SPARE, np.array(ref['K%d' % p]) - np.array(nes['K%d' % p]))
+    sounding = np.nonzero(S[p] > 20)[0]; error[p] = np.interp(np.arange(8), sounding, error[p][sounding]) # np. kotly nie maja w SCVA gornych oktaw
 for p in range(128):
     if str(p) in nes and (table[p][0] in ('Pulse', 'Saw') or p in NOISE): # te gra szum albo DPCM
-        g = gain[p] + np.clip(error[p], -15, 15); mid = np.median(g[1:7]); g = np.clip(g, mid - 6, mid + 6) # poza zakresem instrumentu SCVA bywa cichy
+        g = gain[p] + np.clip(error[p], -15, 15); mid = np.median(g[1:7][S[p][1:7] > 20]); g = np.clip(g, mid - 6, mid + 6) # poza zakresem instrumentu SCVA bywa cichy
         q = np.pad(g, 1, 'edge'); gain[p] = np.clip((q[:-2] + 2 * q[1:-1] + q[2:]) / 4, -20, 8)
 # Glosnosc samych fal: potrzebna, gdy instrument gra na innej niz swoja. Wzorce to brzmienia podtrzymywane.
 waves = [N[p] - before[p] for p in (56, 16, 80, 81, 38)] if '56' in nes else old['WAVE_LOUDNESS']
 # Werbel i talerze graja na szumie i DPCM naraz: pomiar i korekta obejmuja calosc, a proporcje warstw ustala DrumMap.h.
 drum = np.array(old['DRUM_GAIN'] if len(old.get('DRUM_GAIN', ())) == len(KITS) else np.zeros((len(KITS), 61)))
-# Uderzenie nie moze byc glosniejsze niz w SCVA ani w fonach, ani w poziomie K. Same fony dawaly stopy, ktore zagluszaly utwor.
-errors = {k: np.minimum(*(np.array(ref[a + str(128 + k)]) - np.array(nes[a + str(128 + k)]) for a in ('', 'K'))) for k in KITS} if nes else {}
+errors = {k: np.minimum(*(np.array(ref[a + str(128 + k)]) - np.array(nes[a + str(128 + k)]) + more for a, more in (('', SPARE), ('K', 0)))) for k in KITS} if nes else {}
 if nes: drum += [errors[k] for k in KITS]
 loud = np.clip(S, np.median(S[:, 1:7], 1)[:, None] - 12, None)
 # Waznosc: o ile instrument jest glosniejszy od przecietnego na tej samej wysokosci, tam, gdzie zwykle gra. Dzieki temu

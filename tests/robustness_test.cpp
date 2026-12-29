@@ -139,6 +139,11 @@ static bool samplesMix() {
     for (int i = 0; i < 5; i++) a.tick();
     hit(a, 62, 100), a.tick();
     ok &= size(a) == 3; // konga i ogony obu
+    ok &= std::ranges::count(a.sampleMix(), 0, &dpcm::Layer::milliseconds) == 1; // konga od poczatku, a ogony od miejsca, w ktorym sa
+    Arranger simple; // najprostszy miks w eksporcie: bez ogonow, ale nie bez uderzen
+    simple.detail = dpcm::DETAILS.back();
+    hit(simple, 36, 100), simple.tick(), hit(simple, 45, 100), simple.tick();
+    ok &= size(simple) == 1;
     hit(a, 62, 100), a.tick();
     ok &= size(a) == 3; // ten sam beben zastepuje siebie
     for (int i = 0; i < 480; i++) a.tick();
@@ -149,7 +154,7 @@ static bool samplesMix() {
     hit(loud, 45, 100), hit(soft, 45, 50), hit(low, 45, 100);
     for (Arranger* x : {&loud, &soft, &low}) x->tick();
     const dpcm::Layer l = loud.sampleMix()[0], s = soft.sampleMix()[0], w = low.sampleMix()[0];
-    ok &= s.decibels < l.decibels - 8 && w.cents == l.cents - 900;
+    ok &= s.decibels < l.decibels - 8 && w.cents == l.cents - 900 && l.milliseconds == 0;
     const auto bytes = dpcm::encode({l});
     ok &= bytes.size() % 16 == 1 && bytes.size() <= dpcm::MOST_BYTES && bytes.data() == dpcm::encode({l}).data() && bytes.data() != dpcm::encode({s}).data();
 
@@ -164,7 +169,7 @@ static bool samplesMix() {
         k.midiMessage(0xC9, static_cast<uint8_t>(program), 0), hit(k, 36, 100), k.tick();
         kicks.insert(k.sampleHit.sound ? k.sampleHit.sound->sample : nullptr);
     }
-    return ok && kicks.size() >= 7 && !kicks.contains(nullptr);
+    return ok && kicks.size() >= 5 && !kicks.contains(nullptr);
 }
 
 // Reverse Cymbal narasta do puszczenia klawisza, najwyzej 1,35 s, a werbel w tym czasie zawsze slychac.
