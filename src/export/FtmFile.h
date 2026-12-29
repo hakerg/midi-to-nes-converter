@@ -13,7 +13,8 @@ namespace ftm {
 enum Channel : int { Pulse1, Pulse2, Triangle, Noise, Dpcm, Vrc1, Vrc2, Saw, CHANNELS };
 enum Macro : int { Volume, Arpeggio, Pitch, HiPitch, Duty, MACROS };
 // Numery efektow w pliku; w nazwie litera z edytora.
-enum Effect : uint8_t { Speed = 1, Jump = 2, Skip = 3, Halt = 4, Glide = 6, Vibrato = 11, FinePitch = 13, Delay = 14, SlideUp = 20, SlideDown = 21, Cut = 23 };
+enum Effect : uint8_t { Speed = 1, Jump = 2, Skip = 3, Halt = 4, Glide = 6, Vibrato = 11, FinePitch = 13, Delay = 14, Dac = 15, SlideUp = 20, SlideDown = 21, Cut = 23 };
+inline constexpr int DPCM_REST = 64; // poziom $4011, od ktorego zaczyna sie kazda probka
 inline constexpr int NO_VOLUME = 16, NO_INSTRUMENT = 64, RELEASE = 13, HALT = 14, NOTES = 96;
 inline constexpr size_t MAX_ITEMS = 252, MAX_INSTRUMENTS = 64, MAX_FRAMES = 128, MAX_ROWS = 256, MAX_EFFECTS = 4;
 
@@ -121,7 +122,7 @@ struct Module {
                 for (int n = 0; n < NOTES; n++) {
                     const auto k = in.keys.find(n);
                     const bool has = k != in.keys.end();
-                    byte(b, has ? k->second.sample + 1 : 0), byte(b, has ? k->second.rate : 0), byte(b, has ? 64 : 255);
+                    byte(b, has ? k->second.sample + 1 : 0), byte(b, has ? k->second.rate : 0), byte(b, has ? DPCM_REST : 255);
                 }
             word(b, static_cast<int>(in.name.size()));
             for (const char c : in.name) byte(b, c);

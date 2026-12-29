@@ -79,6 +79,13 @@ void limits(const FamiTrackerExport& e, const std::string& name) {
                 check(c.instrument == ftm::NO_INSTRUMENT || c.instrument < static_cast<int>(m.instruments.size()), name + ": instrument");
                 check(c.note >= 0 && c.note <= 14 && c.octave < 8, name + ": nuta");
             }
+    for (const auto& sample : m.samples) { // kazda wraca na srodek, zeby nastepna nie zaczynala sie skokiem
+        int level = ftm::DPCM_REST;
+        for (const uint8_t b : sample.data)
+            for (int i = 0; i < 8; i++) level += b >> i & 1 ? (level < 126 ? 2 : 0) : level > 1 ? -2 : 0;
+        check(std::abs(level - ftm::DPCM_REST) <= 2, name + ": probka " + sample.name + " konczy na " + std::to_string(level));
+        check(sample.data.size() <= 4081 && sample.data.size() % 16 == 1, name + ": dlugosc probki " + sample.name);
+    }
     for (const auto& chip : m.sequences)
         for (const auto& kind : chip)
             for (const auto& s : kind) check(!s.items.empty() && s.items.size() <= ftm::MAX_ITEMS, name + ": dlugosc makra");
@@ -131,6 +138,21 @@ void modules() {
     std::filesystem::remove(long_);
     limits(*made, "dlugi utwor");
     check(made->info.lost < 5, "dlugi utwor: zgubione nuty");
+    const auto& start = made->module.patterns[ftm::Dpcm][static_cast<size_t>(made->module.frames[0][ftm::Dpcm])][0];
+    check(std::ranges::contains(start.effects, std::pair<ftm::Effect, uint8_t>(ftm::Dac, ftm::DPCM_REST)), "bez perkusji: poziom DPCM na poczatku");
+
+    Song drums; // wszystkie probki zwyklego zestawu i zestawu elektronicznego
+    drums.events.push_back({0, {0xC9, 0}});
+    for (int k = 0; k < 53; k++) drums.note(k * 96, 40, 9, 35 + k);
+    drums.events.push_back({53 * 96, {0xC9, 24}});
+    for (int k = 0; k < 53; k++) drums.note((54 + k) * 96, 40, 9, 35 + k);
+    drums.program(0, 47);
+    for (int k = 0; k < 24; k++) drums.note((108 + 2 * k) * 96, 90, 0, 36 + k);
+    const auto kit = drums.save("d");
+    const auto beats = FamiTrackerExport::make(MidiFile(kit), {});
+    std::filesystem::remove(kit);
+    limits(*beats, "perkusja");
+    check(beats->module.samples.size() > 10, "perkusja: liczba probek");
 }
 
 void program(const std::wstring& exe) {

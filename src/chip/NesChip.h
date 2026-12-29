@@ -18,6 +18,9 @@
 // ============================================================================
 class NesChip {
 public:
+    static constexpr std::array<int, 16> DMC_PERIODS = {428, 380, 340, 320, 286, 254, 226, 214,
+                                                        190, 160, 142, 128, 106, 84,  72,  54};
+
     static constexpr double CPU_CLOCK = (315.0 / 88.0) * 6.0e6 / 12.0;
 
     void init(double sampleRate, int maxFrames) {
@@ -121,8 +124,6 @@ private:
     static constexpr std::array<int, 16> NOISE_PERIODS = {4,   8,   16,  32,  64,  96,   128,  160,
                                                           202, 254, 380, 508, 762, 1016, 2034, 4068};
     static constexpr int DMC_REST = 64;
-    static constexpr std::array<int, 16> DMC_PERIODS = {428, 380, 340, 320, 286, 254, 226, 214,
-                                                        190, 160, 142, 128, 106, 84,  72,  54};
     static constexpr std::array<uint8_t, 3> DUTY_LENGTH = {1, 2, 4};
     static constexpr float VRC6_UNIT = 0.75f / 61.0f;
 

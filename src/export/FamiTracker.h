@@ -446,6 +446,31 @@ private:
     }
 
     // --- DPCM ---
+    // We wtyczce poziom DPCM wraca po probce na srodek. FamiTracker tego nie robi: poziom zostaje, gdzie skonczyl sie beben, zmienia
+    // glosnosc trojkata i szumu, a nastepne uderzenie skacze na srodek z trzaskiem. Dlatego kazda probka sama wraca lagodnie na srodek.
+    static void returnToRest(std::vector<uint8_t>& data, int rate) {
+        static constexpr double PER_SECOND = 1000.0; // jednostek $4011: najwyzej 64 ms
+        static constexpr size_t MOST = 4081;        // bajtow w probce
+        data.resize(std::min(data.size(), MOST - 160)); // miejsce na powrot
+        int level = ftm::DPCM_REST;
+        const auto step = [&](bool up) { level += up ? (level < 126 ? 2 : 0) : level > 1 ? -2 : 0; };
+        for (const uint8_t b : data)
+            for (int i = 0; i < 8; i++) step(b >> i & 1);
+        const double change = PER_SECOND * NesChip::DMC_PERIODS[static_cast<size_t>(rate)] / NesChip::CPU_CLOCK;
+        for (double wanted = level; level != ftm::DPCM_REST && data.size() < MOST;) {
+            uint8_t b = 0;
+            for (int i = 0; i < 8; i++) { // bity 1 i 0 na przemian to stala, przewaga jednych to powolny zjazd
+                wanted = wanted > ftm::DPCM_REST ? std::max<double>(ftm::DPCM_REST, wanted - change) : std::min<double>(ftm::DPCM_REST, wanted + change);
+                const bool up = level < wanted || (level == wanted && i % 2 == 0);
+                step(up);
+                b = static_cast<uint8_t>(b | up << i);
+            }
+            data.push_back(b);
+            if (wanted == ftm::DPCM_REST && std::abs(level - ftm::DPCM_REST) <= 2) break; // 8 bitow nie zmienia parzystosci krokow
+        }
+        data.resize((data.size() + 14) / 16 * 16 + 1, 0xAA);
+    }
+
     void writeSamples() {
         std::map<const uint8_t*, int> index;
         std::map<std::pair<const uint8_t*, int>, int> keyOf;
@@ -467,7 +492,7 @@ private:
             if (freshSample) {
                 ftm::Sample out{nameOf(s), {c.sample.begin(), c.sample.end()}};
                 if (s.program == 47 || s.program == 55 || out.name == "Timpani") out.name += " " + std::to_string(module.samples.size());
-                out.data.resize((out.data.size() + 14) / 16 * 16 + 1, 0xAA);
+                returnToRest(out.data, c.sampleRate);
                 module.samples.push_back(std::move(out));
             }
             const auto [key, freshKey] = keyOf.try_emplace({c.sample.data(), c.sampleRate}, 0);
@@ -490,6 +515,8 @@ private:
             place(ftm::Dpcm, row, tick, key->second, 0);
             before = tick;
         }
+        // Do pierwszego uderzenia FamiTracker trzyma poziom 0. === dlatego, ze jego odtwarzacz NSF bez zadnej nuty na poczatku zeruje poziom.
+        if (Cell& first = cells[ftm::Dpcm][0]; !first.note) first.note = ftm::RELEASE, add(first, ftm::Dac, ftm::DPCM_REST);
         if (kit.keys.empty()) return;
         const int at = static_cast<int>(module.instruments.size());
         for (Cell& c : cells[ftm::Dpcm])
