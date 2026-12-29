@@ -23,7 +23,7 @@ struct ArrangeParams {
     // Kolejnosc fraz, wszystko w dB
     float loud = 0.5f;       // ile z glosnosci frazy liczy sie do kolejnosci
     float top = 45.0f;       // fraza jest najwyzszym z glosnych glosow
-    float lead = 20.0f;       // jej partia jest najwyzsza przez caly utwor
+    float lead = 20.0f;       // jej partia jest najwyzsza przez caly utwor; nizsze glosy tej partii dostaja polowe
     float low = 30.0f;       // fraza jest basem...
     float native = 20.0f;    // ...a jej instrument sam jest trojkatem
     float second = 30.0f;     // strata drugiego glosu akordu
@@ -33,6 +33,7 @@ struct ArrangeParams {
     float crowd = 40.0f;     // ...a kazda nastepna tylko zajmuje kanal
     float quiet = 40.0f;     // fraza cichsza o tyle od najglosniejszej w tym czasie nie gra
     float echo = 3.0f;       // dB; nuta o tyle cichsza od rownoczesnej, nizszej nuty swojej partii o oktawe lub dwie tylko ja barwi, a melodia jest tamta
+    float echoKey = 48.0f;   // ponizej tej wysokosci zawsze: w oktawach lewej reki basem jest dolna nuta
     // Podzial na frazy
     float hand = 5.0f;       // poltony; dolny glos partii oddalony o tyle od reszty to osobna linia (lewa reka)
     float gap = 1.5f;       // s pauzy miedzy frazami
@@ -70,6 +71,7 @@ struct ArrangeParams {
     float arpTime = 0.15f;   // s; krotszy akord nie zdazy zabrzmiec
     float arpAlways = 0.9f;  // partia nadaje sie, gdy tyle jej czasu to co najmniej dwuglos...
     float arpChords = 0.5f;  // ...tyle to akordy...
+    float arpKey = 48.0f;    // C3, 131 Hz: nizszy dzwiek nie zdazy w jednej kolejce (1/60 s) zrobic dwoch drgan i tylko brzeczy
     float arpShare = 0.2f;   // ...a w tylu z nich zabraklo kanalu
 
     struct Entry { std::string_view name; float ArrangeParams::*field; float min, max; };
@@ -81,7 +83,7 @@ struct ArrangeParams {
             Entry{"aNet", &P::net, -40, 60}, Entry{"aUnison", &P::unison, 0, 60}, Entry{"aCrowd", &P::crowd, 0, 60}, Entry{"aQuiet", &P::quiet, 5, 60}, Entry{"aHand", &P::hand, 0, 24}, Entry{"aGap", &P::gap, 0.2f, 4},
             Entry{"aMiss", &P::miss, 0, 0.3f}, Entry{"aRun", &P::run, 0.5f, 12}, Entry{"aMove", &P::move, 0, 1}, Entry{"aChordMiss", &P::chordMiss, 0, 0.3f}, Entry{"aChordRun", &P::chordRun, 0.5f, 60},
             Entry{"aStretch", &P::stretch, 0, 1000}, Entry{"aEcho", &P::echo, 0, 100}, Entry{"aSame", &P::same, 0, 1}, Entry{"aFade", &P::fade, 4, 40}, Entry{"aBassKey", &P::bassKey, 45, 65}, Entry{"aBassLine", &P::bassLine, 1, 20}, Entry{"aBassOver", &P::bassOver, 0, 25}, Entry{"aOver", &P::over, 0, 15},
-            Entry{"aTriangle", &P::triangle, 0, 1}, Entry{"aSaw", &P::saw, 0, 1}, Entry{"live", &P::live, 0, 1}, Entry{"lWindow", &P::window, 2, 60}, Entry{"lStay", &P::stay, 0, 60}, Entry{"lForesee", &P::foresee, 0, 30}, Entry{"lMatch", &P::match, 4, 200}, Entry{"lHold", &P::hold, 0, 60}, Entry{"aDetune", &P::detune, 0, 30}, Entry{"aDetuneHz", &P::detuneHz, 0.1f, 100}, Entry{"aArpAlways", &P::arpAlways, 0, 1}, Entry{"aArpChords", &P::arpChords, 0, 1}, Entry{"aArpShare", &P::arpShare, 0, 1}, Entry{"aDetuneMin", &P::detuneMin, 0, 30}, Entry{"aDetuneOctave", &P::detuneOctave, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}};
+            Entry{"aTriangle", &P::triangle, 0, 1}, Entry{"aSaw", &P::saw, 0, 1}, Entry{"live", &P::live, 0, 1}, Entry{"lWindow", &P::window, 2, 60}, Entry{"lStay", &P::stay, 0, 60}, Entry{"lForesee", &P::foresee, 0, 30}, Entry{"lMatch", &P::match, 4, 200}, Entry{"lHold", &P::hold, 0, 60}, Entry{"aDetune", &P::detune, 0, 30}, Entry{"aDetuneHz", &P::detuneHz, 0.1f, 100}, Entry{"aArpKey", &P::arpKey, 0, 127}, Entry{"aEchoKey", &P::echoKey, 0, 127}, Entry{"aArpAlways", &P::arpAlways, 0, 1}, Entry{"aArpChords", &P::arpChords, 0, 1}, Entry{"aArpShare", &P::arpShare, 0, 1}, Entry{"aDetuneMin", &P::detuneMin, 0, 30}, Entry{"aDetuneOctave", &P::detuneOctave, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}};
         return table;
     }
 };
@@ -437,7 +439,7 @@ private:
                 notes[k].echo = std::ranges::any_of(live, [&](int o) {
                     const SongNote &n = notes[k], &m = notes[static_cast<size_t>(o)];
                     const float apart = n.pitch - m.pitch;
-                    return m.part == n.part && m.start >= start && apart > 0.5f && m.level >= n.level + p.echo && apart < 24.5f && std::abs(std::remainder(apart, 12.0f)) < 0.5f;
+                    return m.part == n.part && m.start >= start && apart > 0.5f && (m.level >= n.level + p.echo || n.pitch < p.echoKey) && apart < 24.5f && std::abs(std::remainder(apart, 12.0f)) < 0.5f;
                 });
             for (const int k : live)
                 if (const SongNote& n = notes[static_cast<size_t>(k)]; n.level > loudest - LOUD) high = std::max(high, n.echo ? -1.0f : n.pitch), deep = std::min(deep, n.pitch);
@@ -635,8 +637,9 @@ private:
         const Part& part = parts[f.part];
         if (f.bass && g.wave == Wave::Triangle) f.bassBonus += p.native;
         f.priority = p.loud * f.level + p.top * f.topShare + f.bassBonus;
-        if (f.layer == 0) f.priority += p.lead * static_cast<float>(part.top / part.time);
-        else if (!f.bass) f.priority -= inner(f.layer);
+        const float leads = p.lead * static_cast<float>(part.top / part.time);
+        if (f.layer == 0) f.priority += leads;
+        else if (!f.bass) f.priority += 0.5f * leads - inner(f.layer); // drugi glos solowki przed akordami w tle
         f.around = around;
         if (p.net != 0.0f) {
             // Samodzielnej linii siec nie moze zaszkodzic: ocena AI nie karze za jej brak, a sluchacz slyszy go od razu.
@@ -1042,11 +1045,12 @@ private:
         const SongNote& n = notes[i];
         if (n.layer != 0 || p.arp < 2.0f) return;
         int voices = 1, silent = 0;
-        eachTogether(i, [&](size_t k) { voices++, silent += notes[k].pool < 0; });
+        float lowest = n.pitch;
+        eachTogether(i, [&](size_t k) { voices++, silent += notes[k].pool < 0, lowest = std::min(lowest, notes[k].pitch); });
         Chords& c = chordsOf[n.part];
         const double time = length(n);
         c.all += time;
-        if (voices >= 2 && n.need - n.start >= p.arpTime) {
+        if (voices >= 2 && lowest >= p.arpKey && n.need - n.start >= p.arpTime) {
             c.together += time;
             c.chords += voices >= static_cast<int>(p.arp) ? time : 0.0;
             c.count++;
@@ -1078,13 +1082,13 @@ private:
                     if (notes[k].decided && notes[k].arpOf == i && !notes[k].cut) others.push_back(static_cast<int>(k));
                 eachTogether(static_cast<size_t>(i), [&](size_t k) {
                     const SongNote& m = notes[k];
-                    if (!m.decided && m.pool < 0 && m.arpOf < 0 && std::abs(m.pitch - n.pitch) < 24.5f) others.push_back(static_cast<int>(k));
+                    if (!m.decided && m.pool < 0 && m.arpOf < 0 && m.pitch >= p.arpKey && std::abs(m.pitch - n.pitch) < 24.5f) others.push_back(static_cast<int>(k));
                 });
                 others.resize(std::min(others.size(), static_cast<size_t>(p.arpSize) - 1));
                 for (const int k : others) notes[static_cast<size_t>(k)].arpOf = i;
                 for (size_t k = static_cast<size_t>(i) + 1; k < notes.size() && notes[k].start < n.need; k++) {
                     SongNote& m = notes[k];
-                    if (m.part != n.part || m.start <= n.start + CHORD || m.decided || m.pool >= 0 || m.arpOf >= 0 || std::abs(m.pitch - n.pitch) > 24.5f ||
+                    if (m.part != n.part || m.start <= n.start + CHORD || m.decided || m.pool >= 0 || m.arpOf >= 0 || m.pitch < p.arpKey || std::abs(m.pitch - n.pitch) > 24.5f ||
                         m.need > n.need + CHORD) continue;
                     const auto playing = std::ranges::count_if(others, [&](int o) { return notes[static_cast<size_t>(o)].need > m.start + CHORD; });
                     if (playing + 1 >= static_cast<int>(p.arpSize)) continue;

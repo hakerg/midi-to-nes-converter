@@ -116,6 +116,37 @@ static bool cymbalSwells() {
     return ok && a.idle();
 }
 
+// Niskie dzwieki nie graja arpeggia: w 1/60 s nie zdaza zrobic nawet dwoch drgan.
+static bool lowChordsStayWhole() {
+    const auto arpeggios = [](int key) {
+        std::vector<TestNote> notes;
+        for (int beat = 0; beat < 64; beat++) {
+            const int at = beat * 480, step = beat * 5 % 7;
+            for (const int k : {0, 7, 12}) notes.push_back({1, key + k + step, 100, at, 460});
+            for (const int k : {84, 79, 76}) notes.push_back({k == 84 ? 0 : k == 79 ? 3 : 4, k + step, 100, at, 460});
+        }
+        const Arrangement plan = arrange(notes, std::array<uint8_t, 5>{80, 48, 33, 73, 68}, ArrangeParams{});
+        return std::ranges::count_if(plan.notes, [](const auto& n) { return n.arpOf >= 0; });
+    };
+    return arpeggios(40) == 0 && arpeggios(55) > 0;
+}
+
+// W oktawach lewej reki basem jest dolna nuta: gdy brakuje kanalow, zostaje ona, a nie gorna.
+static bool lowerOctaveStays() {
+    std::vector<TestNote> notes;
+    for (int beat = 0; beat < 64; beat++) {
+        const int at = beat * 480, step = beat * 5 % 7;
+        for (const int k : {28, 40}) notes.push_back({0, k + step, 100, at, 460});
+        notes.push_back({2, 24 + (beat * 3 + 1) % 5, 100, at, 460});
+        for (const int k : {84, 79, 76}) notes.push_back({k == 84 ? 1 : k == 79 ? 3 : 4, k + step, 100, at, 460});
+    }
+    const Arrangement plan = arrange(notes, std::array<uint8_t, 5>{0, 80, 33, 73, 68}, ArrangeParams{});
+    int low = 0, high = 0;
+    for (const auto& n : plan.notes)
+        if (n.channel == 0) (n.key < 28 + 7 ? low : high) += n.voice >= 0;
+    return low == 64 && high == 0;
+}
+
 // Partia gra akordy jako arpeggio zawsze albo nigdy, a srodkowe glosy akordow nie trafiaja na trojkat, gdy bas milczy.
 static bool arpeggioIsSteady() {
     std::vector<TestNote> notes;
@@ -303,6 +334,14 @@ int main() {
     }
     if (!cymbalSwells()) {
         std::printf("reverse cymbal nie narasta do konca nuty\n");
+        failures++;
+    }
+    if (!lowChordsStayWhole()) {
+        std::printf("niskie akordy graja jako arpeggio\n");
+        failures++;
+    }
+    if (!lowerOctaveStays()) {
+        std::printf("z oktawy w basie nie zostaje dolna nuta\n");
         failures++;
     }
     if (!arpeggioIsSteady()) {
