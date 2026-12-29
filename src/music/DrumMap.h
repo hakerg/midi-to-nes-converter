@@ -230,8 +230,8 @@ inline std::optional<DrumSound> fromKey(Kit kit, int key) {
     case 82: return noise(14, 3, 0.25f, false, false, 9);
     case 71: return noise(14, 5, 0.3f, true, false, 10); // gwizdek: krotki LFSR daje tu ton 2,4 kHz
     case 72: return noise(14, 22, 0.3f, true, false, 14);
-    case 73: return dpcm(GUIRO_SHORT, 0.0f, 0.1f);
-    case 74: return dpcm(GUIRO_LONG, 0.0f, 0.1f);
+    case 73: return noise(11, 3, 0.1f, true, false, 10); // guiro: na DPCM ginelo w jego szumie
+    case 74: return noise(11, 17, 0.1f, true, false, 10);
     case 75: return dpcm(CLAVES, 0.0f, 0.105f);
     case 76: return dpcm(WOOD_BLOCK, 0.0f, 0.12f);
     case 77: return dpcm(WOOD_BLOCK, -5.0f, 0.12f);

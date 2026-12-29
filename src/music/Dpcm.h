@@ -17,12 +17,13 @@
 struct RawSound {
     const uint8_t* data = nullptr; // 8 bitow, 128 = cisza
     int size = 0, rate = 0;
+    int quietest = 0; // dB; ciszej szum DPCM, zawsze tak samo glosny, bylby glosniejszy od dzwieku
     bool low = false; // sam dol, bez niczego, co zakryloby szum DPCM
 
     constexpr RawSound() = default;
     // Plik WAV mono, 8 bitow, naglowek 44 bajty (tools/py/gen_samples.py)
-    template <size_t N> constexpr explicit RawSound(const uint8_t (&wav)[N])
-        : data(wav + 44), size(static_cast<int>(N) - 44), rate(wav[24] | wav[25] << 8 | wav[26] << 16) {
+    template <size_t N> constexpr RawSound(const uint8_t (&wav)[N], int quietest)
+        : data(wav + 44), size(static_cast<int>(N) - 44), rate(wav[24] | wav[25] << 8 | wav[26] << 16), quietest(quietest) {
         int crossings = 0;
         const int part = std::min(size, rate / 10);
         for (int i = 1; i < part; i++) crossings += (data[i] > 128) != (data[i - 1] > 128);
@@ -47,7 +48,6 @@ namespace dpcm {
 
 inline constexpr double RATE = 1789773.0 / 54; // bitow na sekunde przy najwyzszej predkosci (indeks 15); innej nie uzywamy
 inline constexpr int REST = 64, SWING = 62;    // srodek i wychylenie licznika $4011
-inline constexpr int QUIETEST = -22;          // dB; duzo cichszego dzwieku jeden bit juz nie odda i zapada cisza
 inline constexpr float CRACKLE = 4.0f;        // ogon niskiego dzwieku cichszy niz tyle krokow licznika to juz same trzaski
 inline constexpr int MOST_BYTES = 4081;     // najdluzsza probka, 0,98 s
 

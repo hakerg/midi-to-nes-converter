@@ -166,11 +166,22 @@ public:
     std::vector<dpcm::Layer> sampleMix() const {
         std::vector<dpcm::Layer> mix;
         const double now = time - step; // tick() przesunal juz zegar
-        for (const DrumHit& s : sampled) {
+        for (size_t i = 0; i < sampled.size(); i++) {
+            const DrumHit& s = sampled[i];
+            // Akord w kilku oktawach albo na kilku kanalach bywa ta sama probka o tej samej wysokosci. Kopie w fazie dodalyby sie do
+            // dwa razy wiekszej glosnosci niz rozne dzwieki, wiec gra jedna, o ich wspolnej mocy.
+            const auto copy = [&s](const DrumHit& o) { return o.sound->sample == s.sound->sample && o.sound->semitones == s.sound->semitones && o.start == s.start; };
+            if (std::any_of(sampled.begin(), sampled.begin() + static_cast<std::ptrdiff_t>(i), copy)) continue;
+            float power = 0.0f;
+            for (const DrumHit& o : sampled) power += copy(o) ? o.amplitude * o.amplitude : 0.0f;
+            const float amplitude = std::min(1.0f, std::sqrt(power));
             const auto rounded = [](double x, int unit) { return static_cast<int>(std::lround(x / unit)) * unit; };
             // Ciche uderzenia graja na najnizszym poziomie zamiast znikac, a milcza dopiero, gdy byloby to o wiele za glosno.
-            if (s.amplitude < 0.01f) continue; // -40 dB
-            const int decibels = std::max(rounded(loudness::decibels(s.amplitude), detail.decibels), s.sound->trim < 0.0f ? -100 : dpcm::QUIETEST);
+            if (amplitude < 0.01f) continue; // -40 dB
+            // Kazda probka gra tylko tak cicho, zeby bylo ja slychac ponad szumem DPCM. Druga warstwa, ktora musialaby grac ciszej, milczy: uderzenie slychac na szumie.
+            const int wanted = rounded(loudness::decibels(amplitude), detail.decibels), quietest = s.sound->sample->quietest;
+            if (s.sound->trim < 0.0f && wanted < quietest) continue;
+            const int decibels = std::max(wanted, quietest);
             const dpcm::Layer layer{s.sound->sample, static_cast<int>(std::lround(s.sound->semitones * 100.0f)), decibels,
                                     rounded(std::max(0.0, now - s.start) * 1000.0, detail.milliseconds)};
             if (now - s.start < step / 2 || layer.peak() >= detail.quietestTail) mix.push_back(layer);
@@ -300,10 +311,12 @@ private:
         n.excess = loudness::triangleExcess(*n.program, static_cast<float>(n.key), midi);
     }
     // Krzywa GM: kwadrat velocity, volume i expression, tak samo jak w Sound Canvas VA.
-    float midiGain(int velocity, const MidiChannel& c, float masterVolume) const {
+    static float midiGain(int velocity, const MidiChannel& c, float masterVolume) {
         const float x = static_cast<float>(velocity) / 100.0f * static_cast<float>(c.volume) / 100.0f * static_cast<float>(c.expression) / 127.0f * masterVolume;
-        return loudness::REFERENCE * (c.drums ? router.drumGain() : router.gain()) * x * x;
+        return loudness::REFERENCE * x * x;
     }
+    // Szum i DPCM: perkusja, a takze kotly czy orchestra hit na zwyklych kanalach.
+    float hitGain(int velocity, const MidiChannel& c, float masterVolume) const { return router.drumGain() * midiGain(velocity, c, masterVolume); }
     void updateNotes() {
         for (Note& n : notes) {
             const MidiChannel& c = midi.channels[static_cast<size_t>(n.channel)];
@@ -467,7 +480,7 @@ private:
         const Wave wave = n.voice == TRIANGLE ? Wave::Triangle : n.voice == SAW ? Wave::Saw : Wave::Pulse;
         const double held = n.releaseTime >= 0.0 ? std::min(time, n.releaseTime) : time; // puszczony klawisz przerywa narastanie
         const float accent = 1.0f + ACCENT * std::max(0.0f, 1.0f - n.age(time) / ACCENT_TIME);
-        const float amplitude = midiGain(n.velocity, c, midi.masterVolume) * Program::attack(n.age(held) + DT, c.attackMs(n.program->attackMs)) * accent *
+        const float amplitude = router.gain() * midiGain(n.velocity, c, midi.masterVolume) * Program::attack(n.age(held) + DT, c.attackMs(n.program->attackMs)) * accent *
                                 std::pow(10.0f, (envelope + loudness::gainDb(*n.program, wave, n.pitch, dutyOf(n))) / 20.0f);
         return std::min(amplitude, wave == Wave::Saw ? 1.4f : 1.0f); // pila ma zapas: 42 stopnie zamiast 30
     }
@@ -482,7 +495,7 @@ private:
 
     // Kanal szumu, jak nuty, przez caly czas slucha glosnosci kanalu MIDI. Uderzenie na DPCM ma ja z chwili, gdy sie zaczelo.
     void setAmplitude(DrumHit& s) const {
-        s.amplitude = std::min(1.0f, midiGain(s.velocity, midi.channels[static_cast<size_t>(s.channel)], midi.masterVolume) * s.gain);
+        s.amplitude = std::min(1.0f, hitGain(s.velocity, midi.channels[static_cast<size_t>(s.channel)], midi.masterVolume) * s.gain);
     }
 
     static float drumValue(const DrumSound& sound, float amplitude) { return sound.weight * (0.4f + 0.6f * std::min(1.0f, amplitude)); }
@@ -502,7 +515,7 @@ private:
         if (sound.usesSample()) return hitSample(sound, ch, key, velocity);
         DrumHit& slot = noiseHit;
         const MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
-        const float amplitude = midiGain(velocity, c, midi.masterVolume), value = drumValue(sound, amplitude);
+        const float amplitude = hitGain(velocity, c, midi.masterVolume), value = drumValue(sound, amplitude);
         if (slot.sound) {
             const float left = 1.0f - static_cast<float>(time - slot.start) / slot.sound->seconds();
             const bool sameHit = slot.channel == ch && slot.key == key && time - slot.start > 0.02;

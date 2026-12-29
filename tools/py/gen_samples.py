@@ -1,5 +1,5 @@
 """Robi src/music/samples/*.wav (mono, 8 bitow, 22050 Hz) i src/music/Samples.h.
-Uzycie: gen_samples.py <vsthost64.exe> <SOUND Canvas VA.dll> <src/music>
+Uzycie: gen_samples.py <src/music> [<vsthost64.exe> <SOUND Canvas VA.dll>]; bez Sound Canvas VA robi sam plik Samples.h
 Stopy, zwykly tom, kociol i ton werbla sa policzone tutaj, czesc perkusjonaliow nagrana z Sound Canvas VA. Pozostale pliki
 (IMPORTED) nie powstaja tym skryptem: zostaja takie, jakie sa w katalogu, a tu jest tylko ich pochodzenie."""
 import glob, os, sys, wave
@@ -8,6 +8,7 @@ import numpy as np
 from scipy.signal import resample_poly
 from vst_host import VstHost, GS_RESET
 SR, OUT, LONGEST = 48000, 22050, .98 # dluzej niz 0,98 s probka DPCM nie zagra
+CLEAN = 0 # dB(A), najmniejsza przewaga dzwieku nad szumem; przy 3 gra za duzo za glosnych uderzen (GroovaScore -0.006)
 
 def sweep(high, low, fall, seconds, decay=None):
     """Sinus, ktorego wysokosc opada z `high` do `low` Hz ze stala czasowa `fall`, a glosnosc liniowo do zera albo wykladniczo (`decay`)."""
@@ -20,7 +21,7 @@ MADE = dict(kick=sweep(260, 60, .03, .2), kick_low=sweep(260, 50, .03, .2), kick
             tom=sweep(198, 90, .04, .25), timpani=sweep(150, 87.3, .015, .35, .12), snare_tone=sweep(330, 170, .02, .09))
 # nazwa: (program zestawu, klawisz)
 RECORDED = dict(clap=(0, 39), clap_808=(25, 39), side_stick=(0, 37), claves=(0, 75), wood_block=(0, 76), cowbell=(0, 56), cowbell_808=(25, 56), crash=(0, 49), splash=(0, 55), china=(0, 52),
-                bongo=(25, 60), conga=(25, 63), timbale_high=(0, 65), timbale_low=(0, 66), guiro_short=(0, 73), guiro_long=(0, 74),
+                bongo=(25, 60), conga=(25, 63), timbale_high=(0, 65), timbale_low=(0, 66),
                 snare_electronic=(24, 40), snare_dance=(26, 38), tom_electronic=(24, 47), tom_808=(25, 47), tom_606=(28, 47))
 IMPORTED = dict(kick_room='modul FamiTrackera, RushJet1', tom_room='modul FamiTrackera, hEYDON', snare_room='gra Super Mario Bros. 3', snare_hiphop='gra Ninja Gaiden',
                 snare_808='konwerter', tom_synth='konwerter', stick='konwerter', taiko='konwerter', orchestra_hit='konwerter')
@@ -34,6 +35,20 @@ def shape(x):
 def save(path, x):
     with wave.open(path, 'wb') as w: w.setnchannels(1); w.setsampwidth(1); w.setframerate(OUT); w.writeframes(np.round(128 + 127 * x).astype('u1').tobytes())
 
+def quietest(path):
+    """Najnizszy poziom (dB), na ktorym dzwiek jest jeszcze glosniejszy od szumu DPCM, w dB(A). Koduje tak samo jak Dpcm.h, wszystkie poziomy naraz."""
+    with wave.open(path) as w: x = (np.frombuffer(w.readframes(w.getnframes()), 'u1') - 128.) / 127
+    rate = 1789773 / 54; crossings = np.count_nonzero(np.diff(x[:OUT // 10] > 0)); low = crossings * OUT < 800 * min(len(x), OUT // 10)
+    levels = np.arange(0, -25, -1); gain = 62 * 10 ** (levels / 20); quiet = np.minimum(4, .4 * gain) / gain if low else np.zeros(len(gain))
+    ends = np.array([np.nonzero(abs(x) >= q)[0][-1] + 1 for q in quiet]); at = np.arange(1, int(min(len(x) * rate / OUT, 4081 * 8))) * OUT / rate
+    wave_ = np.interp(at, np.arange(len(x)), x)[:, None] * gain * np.clip((ends - at[:, None]) / (.012 * OUT), 0, 1)
+    out = np.empty_like(wave_); level = np.zeros(len(gain))
+    for i, w in enumerate(wave_): level = np.clip(level + np.where(w > level, 2, -2), -64, 62); out[i] = level
+    f = np.maximum(np.fft.rfftfreq(len(at), 1 / rate), 10)
+    a = (12194 ** 2 * f ** 4 / ((f ** 2 + 20.6 ** 2) * np.sqrt((f ** 2 + 107.7 ** 2) * (f ** 2 + 737.9 ** 2)) * (f ** 2 + 12194 ** 2))) ** 2 * (f < 14000)
+    noise = np.where(at[:, None] < ends, out - wave_, 0); power = lambda y: (abs(np.fft.rfft(y - y.mean(0), axis=0)) ** 2 * a[:, None]).sum(0)
+    ratio = 10 * np.log10(power(wave_) / power(noise)); return int(levels[np.nonzero(ratio >= CLEAN)[0][-1]]) if (ratio >= CLEAN).any() else int(levels[ratio.argmax()])
+
 def record(host, dll):
     step, events, at = 2.0, [(0, GS_RESET)] + [(.2, [0xB9, c, v]) for c, v in ((91, 0), (93, 0), (7, 127))], {}
     for i, (name, (program, key)) in enumerate(RECORDED.items()):
@@ -43,12 +58,12 @@ def record(host, dll):
     return {n: x[int(t * SR):int((t + step - .1) * SR)] for n, t in at.items()}
 
 if __name__ == '__main__':
-    host, dll, out = sys.argv[1:4]; folder = out + '/samples'
-    for name, x in (MADE | record(host, dll)).items(): save(f'{folder}/{name}.wav', shape(x))
+    out = sys.argv[1]; folder = out + '/samples'
+    for name, x in (MADE | record(*sys.argv[2:4]) if len(sys.argv) > 2 else {}).items(): save(f'{folder}/{name}.wav', shape(x))
     names = sorted(MADE | RECORDED | IMPORTED); found = sorted(os.path.basename(p)[:-4] for p in glob.glob(folder + '/*.wav'))
     if names != found: sys.exit(f'brak: {set(names) - set(found)}, zbedne: {set(found) - set(names)}')
     with open(out + '/Samples.h', 'w', encoding='utf-8', newline='\n') as f:
         f.write('#pragma once\n// Plik generowany: tools/py/gen_samples.py. Nagrania z katalogu samples; DPCM robi z nich Dpcm.h.\n#include "Dpcm.h"\n\nnamespace samples {\nnamespace wav {\n')
         for n in names: f.write(f'inline constexpr uint8_t {n.upper()}[] = {{\n#embed "samples/{n}.wav"\n}};\n')
-        f.write('} // namespace wav\n\n' + ''.join(f'inline constexpr RawSound {n.upper()}(wav::{n.upper()});\n' for n in names) + '} // namespace samples\n')
+        f.write('} // namespace wav\n\n' + ''.join(f'inline constexpr RawSound {n.upper()}(wav::{n.upper()}, {quietest(f"{folder}/{n}.wav")});\n' for n in names) + '} // namespace samples\n')
     print(len(names), 'nagran,', sum(os.path.getsize(f'{folder}/{n}.wav') for n in names) // 1024, 'KB')

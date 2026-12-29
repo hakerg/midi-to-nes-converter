@@ -140,6 +140,11 @@ static bool samplesMix() {
     hit(a, 62, 100), a.tick();
     ok &= size(a) == 3; // konga i ogony obu
     ok &= std::ranges::count(a.sampleMix(), 0, &dpcm::Layer::milliseconds) == 1; // konga od poczatku, a ogony od miejsca, w ktorym sa
+    Arranger one, octaves; // orchestra hit w oktawach to ta sama probka: jedna, o 3 dB glosniejsza
+    for (Arranger* x : {&one, &octaves}) x->midiMessage(0xC0, 55, 0), x->midiMessage(0x90, 65, 80);
+    octaves.midiMessage(0x90, 77, 80);
+    one.tick(), octaves.tick();
+    ok &= size(one) == 1 && size(octaves) == 1 && std::abs(octaves.sampleMix()[0].decibels - one.sampleMix()[0].decibels - 3) <= 2;
     Arranger simple; // najprostszy miks w eksporcie: bez ogonow, ale nie bez uderzen
     simple.detail = dpcm::DETAILS.back();
     hit(simple, 36, 100), simple.tick(), hit(simple, 45, 100), simple.tick();
@@ -161,7 +166,7 @@ static bool samplesMix() {
     Arranger faint, silent;
     silent.midiMessage(0xB9, 7, 0);
     for (Arranger* x : {&faint, &silent}) x->midiMessage(0xC9, 25, 0), hit(*x, 36, 50), x->tick();
-    ok &= faint.sampleMix().size() == 1 && faint.sampleMix()[0].decibels == dpcm::QUIETEST && size(silent) == 0;
+    ok &= faint.sampleMix().size() == 1 && faint.sampleMix()[0].decibels == faint.sampleMix()[0].sound->quietest && size(silent) == 0;
 
     std::set<const RawSound*> kicks;
     for (const int program : {0, 8, 9, 11, 16, 24, 25, 30, 48}) {

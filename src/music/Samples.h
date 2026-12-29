@@ -31,12 +31,6 @@ inline constexpr uint8_t COWBELL_808[] = {
 inline constexpr uint8_t CRASH[] = {
 #embed "samples/crash.wav"
 };
-inline constexpr uint8_t GUIRO_LONG[] = {
-#embed "samples/guiro_long.wav"
-};
-inline constexpr uint8_t GUIRO_SHORT[] = {
-#embed "samples/guiro_short.wav"
-};
 inline constexpr uint8_t KICK[] = {
 #embed "samples/kick.wav"
 };
@@ -120,42 +114,40 @@ inline constexpr uint8_t WOOD_BLOCK[] = {
 };
 } // namespace wav
 
-inline constexpr RawSound BONGO(wav::BONGO);
-inline constexpr RawSound CHINA(wav::CHINA);
-inline constexpr RawSound CLAP(wav::CLAP);
-inline constexpr RawSound CLAP_808(wav::CLAP_808);
-inline constexpr RawSound CLAVES(wav::CLAVES);
-inline constexpr RawSound CONGA(wav::CONGA);
-inline constexpr RawSound COWBELL(wav::COWBELL);
-inline constexpr RawSound COWBELL_808(wav::COWBELL_808);
-inline constexpr RawSound CRASH(wav::CRASH);
-inline constexpr RawSound GUIRO_LONG(wav::GUIRO_LONG);
-inline constexpr RawSound GUIRO_SHORT(wav::GUIRO_SHORT);
-inline constexpr RawSound KICK(wav::KICK);
-inline constexpr RawSound KICK_LOW(wav::KICK_LOW);
-inline constexpr RawSound KICK_ROOM(wav::KICK_ROOM);
-inline constexpr RawSound KICK_SHORT(wav::KICK_SHORT);
-inline constexpr RawSound KICK_SOFT(wav::KICK_SOFT);
-inline constexpr RawSound KICK_TIGHT(wav::KICK_TIGHT);
-inline constexpr RawSound ORCHESTRA_HIT(wav::ORCHESTRA_HIT);
-inline constexpr RawSound SIDE_STICK(wav::SIDE_STICK);
-inline constexpr RawSound SNARE_808(wav::SNARE_808);
-inline constexpr RawSound SNARE_DANCE(wav::SNARE_DANCE);
-inline constexpr RawSound SNARE_ELECTRONIC(wav::SNARE_ELECTRONIC);
-inline constexpr RawSound SNARE_HIPHOP(wav::SNARE_HIPHOP);
-inline constexpr RawSound SNARE_ROOM(wav::SNARE_ROOM);
-inline constexpr RawSound SNARE_TONE(wav::SNARE_TONE);
-inline constexpr RawSound SPLASH(wav::SPLASH);
-inline constexpr RawSound STICK(wav::STICK);
-inline constexpr RawSound TAIKO(wav::TAIKO);
-inline constexpr RawSound TIMBALE_HIGH(wav::TIMBALE_HIGH);
-inline constexpr RawSound TIMBALE_LOW(wav::TIMBALE_LOW);
-inline constexpr RawSound TIMPANI(wav::TIMPANI);
-inline constexpr RawSound TOM(wav::TOM);
-inline constexpr RawSound TOM_606(wav::TOM_606);
-inline constexpr RawSound TOM_808(wav::TOM_808);
-inline constexpr RawSound TOM_ELECTRONIC(wav::TOM_ELECTRONIC);
-inline constexpr RawSound TOM_ROOM(wav::TOM_ROOM);
-inline constexpr RawSound TOM_SYNTH(wav::TOM_SYNTH);
-inline constexpr RawSound WOOD_BLOCK(wav::WOOD_BLOCK);
+inline constexpr RawSound BONGO(wav::BONGO, -23);
+inline constexpr RawSound CHINA(wav::CHINA, -18);
+inline constexpr RawSound CLAP(wav::CLAP, -18);
+inline constexpr RawSound CLAP_808(wav::CLAP_808, -23);
+inline constexpr RawSound CLAVES(wav::CLAVES, -24);
+inline constexpr RawSound CONGA(wav::CONGA, -24);
+inline constexpr RawSound COWBELL(wav::COWBELL, -22);
+inline constexpr RawSound COWBELL_808(wav::COWBELL_808, -20);
+inline constexpr RawSound CRASH(wav::CRASH, -20);
+inline constexpr RawSound KICK(wav::KICK, -21);
+inline constexpr RawSound KICK_LOW(wav::KICK_LOW, -21);
+inline constexpr RawSound KICK_ROOM(wav::KICK_ROOM, -18);
+inline constexpr RawSound KICK_SHORT(wav::KICK_SHORT, -21);
+inline constexpr RawSound KICK_SOFT(wav::KICK_SOFT, -20);
+inline constexpr RawSound KICK_TIGHT(wav::KICK_TIGHT, -23);
+inline constexpr RawSound ORCHESTRA_HIT(wav::ORCHESTRA_HIT, -17);
+inline constexpr RawSound SIDE_STICK(wav::SIDE_STICK, -16);
+inline constexpr RawSound SNARE_808(wav::SNARE_808, -13);
+inline constexpr RawSound SNARE_DANCE(wav::SNARE_DANCE, -20);
+inline constexpr RawSound SNARE_ELECTRONIC(wav::SNARE_ELECTRONIC, -17);
+inline constexpr RawSound SNARE_HIPHOP(wav::SNARE_HIPHOP, -18);
+inline constexpr RawSound SNARE_ROOM(wav::SNARE_ROOM, -21);
+inline constexpr RawSound SNARE_TONE(wav::SNARE_TONE, -24);
+inline constexpr RawSound SPLASH(wav::SPLASH, -14);
+inline constexpr RawSound STICK(wav::STICK, -20);
+inline constexpr RawSound TAIKO(wav::TAIKO, -12);
+inline constexpr RawSound TIMBALE_HIGH(wav::TIMBALE_HIGH, -19);
+inline constexpr RawSound TIMBALE_LOW(wav::TIMBALE_LOW, -17);
+inline constexpr RawSound TIMPANI(wav::TIMPANI, -15);
+inline constexpr RawSound TOM(wav::TOM, -19);
+inline constexpr RawSound TOM_606(wav::TOM_606, -23);
+inline constexpr RawSound TOM_808(wav::TOM_808, -21);
+inline constexpr RawSound TOM_ELECTRONIC(wav::TOM_ELECTRONIC, -21);
+inline constexpr RawSound TOM_ROOM(wav::TOM_ROOM, -22);
+inline constexpr RawSound TOM_SYNTH(wav::TOM_SYNTH, -21);
+inline constexpr RawSound WOOD_BLOCK(wav::WOOD_BLOCK, -20);
 } // namespace samples

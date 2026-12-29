@@ -101,7 +101,7 @@ What did matter: arpeggios (-0.008 without), a free saw for pulse parts (-0.006)
 
 ## Drums and effects
 
-**DPCM** sounds are kept as plain recordings (`src/music/samples`, 8-bit WAV) and turned into 1-bit data at the moment of the hit, which takes a fraction of a millisecond. So a hit can have any volume and pitch, and hits that sound together are mixed into one sample: a new hit starts a sample that also holds what is left of the earlier ones. Nothing on DPCM cuts anything else. Volume is the one at the start of the hit. Below -22 dB one bit is not enough, so quieter hits play at that level, and those below -40 dB are silent.
+**DPCM** sounds are kept as plain recordings (`src/music/samples`, 8-bit WAV) and turned into 1-bit data at the moment of the hit, which takes a fraction of a millisecond. So a hit can have any volume and pitch, and hits that sound together are mixed into one sample: a new hit starts a sample that also holds what is left of the earlier ones. Nothing on DPCM cuts anything else. The same sound at the same pitch twice in one chord plays once, with the power of both, because two copies in phase would be 6 dB louder instead of 3. Volume is the one at the start of the hit. Below -22 dB one bit is not enough, so quieter hits play at that level, and those below -40 dB are silent.
 
 **Noise** plays what has to be bright: hi-hats, ride, shakers, tambourine. A hit at least as important as the one still sounding always replaces it, and a less important one only if it is worth more than what is left of the old decay. Of hits within 21 ms the most valuable plays. Snares and crashes use both channels: noise, with a quieter sample under it.
 
@@ -113,7 +113,8 @@ What did matter: arpeggios (-0.008 without), a free saw for pulse parts (-0.006)
 - Noise does not replace a kick: eight kicks on the noise channel lost 0.03-0.14. Noise under a DPCM kick changes nothing, and toms or congas on noise score the same as samples.
 - Other ways of encoding (noise shaping, look-ahead search) are noisier than the simple one in the audible range.
 - Snares are noise of 0.2 s with a short tone. Playing the whole snare on DPCM loses.
-- Congas, bongos, claps, cowbells, guiros and timbales are better as samples, hi-hats, shakers and tambourines as noise. A crash is best as both (98% of songs).
+- The noise of DPCM does not get quieter with the sound, so every sample has a lowest level, where the two are equally loud in dB(A) (-12 to -24 dB, worked out by `gen_samples.py`). A quieter hit plays at that level, and a second layer that would have to be quieter is left out. Asking for 3 dB more raises twice as many hits and loses 0.006. A guiro needs a level far below its limit, so it is on noise.
+- Congas, bongos, claps, cowbells and timbales are better as samples, hi-hats, shakers and tambourines as noise. A crash is best as both (98% of songs).
 - One snare layer that the model liked was left out: a gong ringing for a second at a fixed pitch, which clashes with the music.
 
 Rare drums used to lower the score, and it was better to mute them. There were three reasons: samples had no volume, so a conga was 12 phons and a kick 10 phons louder than on Sound Canvas VA; some sounds were poor, such as a clap on metallic noise; and hits on DPCM cut each other. Now muting them no longer helps (-0.004 +-0.003).
@@ -132,7 +133,7 @@ A closed or pedal hi-hat always stops an open one. Cymbal and open hi-hat tails 
 
 The balance between instruments follows Roland Sound Canvas VA. Each GM program was measured on both synths at eight pitches with the Zwicker model (ISO 532-1), and the difference became a gain table by program and key (`LoudnessTable.h`); drums have a gain for each key of each kit, for the noise and the sample together. A drum may not be louder than on Sound Canvas VA in K-weighted level (BS.1770), nor by more than 3 phons. Phons alone are not enough: they rate a sound heard in silence, and a low kick with the same phons as a clicking one covers the bass and the melody.
 
-Only some of the notes fit on six channels, so the melody of a song is quieter than on Sound Canvas VA, usually by about 3 dB. The drums of the song are turned down by as much, calculated from its notes when it is loaded (0.81 correlation with recordings).
+Only some of the notes fit on six channels, so the melody of a song is quieter than on Sound Canvas VA, usually by about 3 dB. The drums of the song, and everything else on noise and DPCM (timpani, taiko, orchestra hit), are turned down by as much, calculated from its notes when it is loaded (0.81 correlation with recordings).
 
 Between C2 and C7 the pulse and saw instruments differ from Sound Canvas VA by 0.7-2.1 phons on average, depending on the octave. At C1 and C8 it is 6 and 3 phons, because many instruments barely sound there. Half of the drums are within 0.4 dB of that limit. Next to the melody, in 40 songs, the kick is 1.3 dB and the other drums 0.9 dB quieter than on Sound Canvas VA (median), and at most 2-3 dB louder in 90% of them. The low kicks of the 808 and Jazz kits are quieter than that, because there the phons decide.
 
@@ -184,7 +185,7 @@ Two clips of 40 s per song. Compared with the version before the last round of c
 | Script | Purpose |
 |---|---|
 | `calibrate_programs.py`, `gen_tables.py` | generate `ProgramTable.h` (waveforms, widths, first envelopes) |
-| `gen_samples.py` | synthesize or record the drum sounds in `src/music/samples` and generate `Samples.h`; lists where each one comes from |
+| `gen_samples.py` | synthesize or record the drum sounds in `src/music/samples` and generate `Samples.h` with the lowest clean level of each; lists where each one comes from |
 | `fit_envelopes.py` | fit the envelopes in `ProgramTable.h` to another VST synth, in phons |
 | `measure_loudness.py`, `usage.py`, `gen_loudness.py` | measure instrument loudness on a VST synth, find the pitches each instrument usually plays, generate `LoudnessTable.h` |
 | `compare_channels.py` | compare the balance between channels of real songs with Sound Canvas VA |
