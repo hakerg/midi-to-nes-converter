@@ -113,11 +113,12 @@ private:
         else if (!hit.sound && chip.samplePlaying())
             chip.stopSample();
         lastSample = hit.hitId;
+        if (++sinceRest >= 8) sinceRest = 0, chip.restSample(); // 30 krokow na sekunde: nie slychac
     }
 
     NesChip chip;
     DcBlocker dcBlocker;
     std::array<int, MELODIC_VOICES> periods{};
-    int lastSample = 0;
+    int lastSample = 0, sinceRest = 0;
     double framesPerTick = 0.0, untilTick = 0.0;
 };

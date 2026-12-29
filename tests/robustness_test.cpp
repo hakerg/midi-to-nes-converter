@@ -91,6 +91,44 @@ static bool everythingFollowsVolume() {
     return ok;
 }
 
+// Klawisze i glosnosci perkusji wedlug GS i XG, hi-hat, kontrolery ataku i release.
+static bool followsGsAndXg() {
+    const std::vector<uint8_t> xg{0xF0, 0x43, 0x10, 0x4C, 0, 0, 0x7E, 0, 0xF7};
+    const auto hit = [](Arranger& a, int ch, int key) { a.midiMessage(static_cast<uint8_t>(0x90 | ch), static_cast<uint8_t>(key), 100), a.tick(); };
+    const auto level = [](const Arranger& a) { return a.noise() ? a.noise()->level(a.now()) : 0.0f; };
+    Arranger gs, yamaha;
+    yamaha.sysEx(xg);
+    hit(gs, 9, 33), hit(yamaha, 9, 33);
+    bool ok = !gs.sampleHit.sound && gs.noise() && yamaha.sampleHit.sound; // metronom, a w XG stopa
+    yamaha.sysEx(std::vector<uint8_t>{0xF0, 0x43, 0x10, 0x4C, 8, 2, 7, 2, 0xF7}); // PART MODE: kanal 3 to perkusja, takze po zmianie programu
+    yamaha.midiMessage(0xC2, 0, 0);
+    hit(yamaha, 2, 31);
+    ok &= yamaha.noise() != nullptr;
+
+    Arranger soft, normal, mute;
+    for (auto [a, value] : {std::pair{&soft, 40}, std::pair{&mute, 0}})
+        for (const auto [number, v] : {std::pair{99, 0x1A}, std::pair{98, 38}, std::pair{6, value}}) a->midiMessage(0xB9, static_cast<uint8_t>(number), static_cast<uint8_t>(v));
+    for (Arranger* a : {&soft, &normal, &mute}) hit(*a, 9, 38);
+    ok &= level(normal) > 0.0f && level(soft) > 0.0f && level(soft) < 0.5f * level(normal) && level(mute) == 0.0f;
+
+    Arranger hat;
+    hit(hat, 9, 46);
+    hat.midiMessage(0x99, 42, 30); // cichy zamkniety hi-hat i tak ucina otwarty
+    hat.tick();
+    ok &= hat.noise() && hat.noise()->key == 42;
+
+    Arranger dry, wet;
+    wet.midiMessage(0xB0, 72, 96);
+    for (Arranger* a : {&dry, &wet}) {
+        a->midiMessage(0xC0, 48, 0), hit(*a, 0, 60);
+        for (int i = 0; i < 60; i++) a->tick();
+        a->midiMessage(0x80, 60, 0);
+        for (int i = 0; i < 48; i++) a->tick();
+    }
+    const auto sum = [](const Arranger& a) { float x = 0.0f; for (const Voice& v : a.voices) x += v.amplitude; return x; };
+    return ok && sum(wet) > 1.5f * sum(dry);
+}
+
 // Reverse Cymbal narasta do puszczenia klawisza, najwyzej 1,35 s, a werbel w tym czasie zawsze slychac.
 static bool cymbalSwells() {
     Arranger a;
@@ -382,6 +420,10 @@ int main() {
     }
     if (!everythingFollowsVolume()) {
         std::printf("cos nie slucha glosnosci kanalu\n");
+        failures++;
+    }
+    if (!followsGsAndXg()) {
+        std::printf("perkusja albo kontrolery niezgodne z GS lub XG\n");
         failures++;
     }
     if (!cymbalSwells()) {

@@ -33,7 +33,7 @@ public:
         dmc = {};
         vrcPulse = {};
         saw = {};
-        levels = {};
+        levels = {0.0f, TND_MIXER[DMC_REST]}; // skok do poziomu spoczynkowego nie moze strzelic
         blockPhase = 0.0;
         blip.reset();
         // Trojkat spoczywa na swoim aktualnym kroku; ustawiamy krok zerowy, zeby cisza byla zerem.
@@ -63,6 +63,11 @@ public:
         dmc.counter = dmc.reload;
     }
     void stopSample() { dmc.data = {}; }
+    // Miedzy probkami poziom DPCM (rejestr $4011) wraca po kroku na srodek. Bez tego zostawal tam, gdzie skonczyl sie ostatni beben,
+    // a od niego zalezy glosnosc trojkata i szumu (mikser jest nieliniowy) i to, czy nastepna probka zmiesci sie w zakresie.
+    void restSample() {
+        if (!dmc.active()) dmc.level += (dmc.level < DMC_REST) - (dmc.level > DMC_REST);
+    }
     bool samplePlaying() const { return !dmc.data.empty(); }
 
     // duty: 0..7, volume 0..15, period 12 bitow
@@ -97,6 +102,7 @@ public:
 private:
     static constexpr std::array<int, 16> NOISE_PERIODS = {4,   8,   16,  32,  64,  96,   128,  160,
                                                           202, 254, 380, 508, 762, 1016, 2034, 4068};
+    static constexpr int DMC_REST = 64;
     static constexpr std::array<int, 16> DMC_PERIODS = {428, 380, 340, 320, 286, 254, 226, 214,
                                                         190, 160, 142, 128, 106, 84,  72,  54};
     static constexpr std::array<uint8_t, 3> DUTY_LENGTH = {1, 2, 4};
@@ -152,7 +158,7 @@ private:
     struct Dmc {
         std::span<const uint8_t> data;
         size_t bit = 0;
-        int level = 0;
+        int level = DMC_REST;
         int reload = 54, counter = 54;
         bool active() const { return !data.empty(); }
         void clock() {

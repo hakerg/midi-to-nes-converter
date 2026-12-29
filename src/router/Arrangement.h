@@ -316,8 +316,8 @@ private:
     }
 
     // Jedno wzmocnienie na utwor. Trojkat gra zawsze tak samo glosno, wiec to reszta dopasowuje sie do niego: cicho zapisany
-    // utwor inaczej mialby huczacy bas. Trojkat zostaje srednio 3 fony pod Sound Canvas VA, bo reszta
-    // ma wtedy wiecej stopni glosnosci (GroovaScore +0.006). Najglosniejsze nuty zostaja miedzy polowa a pelnia skali. Przed rozdaniem kanalow
+    // utwor inaczej mialby huczacy bas. Trojkat zostaje srednio 5 fonow pod Sound Canvas VA: reszta ma
+    // wtedy wiecej stopni glosnosci, a GroovaScore chcialoby jeszcze ciszej (-3: -0.006, -9: +0.007). Najglosniejsze nuty zostaja miedzy polowa a pelnia skali. Przed rozdaniem kanalow
     // liczy sie to, co moze zagrac trojkat, a potem to, co naprawde gra.
     void balance() {
         double time = 0.0, excess = 0.0;
@@ -340,7 +340,7 @@ private:
         size_t i = 0;
         while (i + 1 < rest.size() && (louder += rest[i].second) < 0.02 * all) i++;
         const float peak = rest[i].first;
-        const float wanted = time > 0.02 * all ? static_cast<float>(excess / time) + 3.0f : -3.0f - peak;
+        const float wanted = time > 0.02 * all ? static_cast<float>(excess / time) + 5.0f : -3.0f - peak;
         gain = std::clamp(wanted, -6.0f - peak, 0.0f - peak);
     }
 

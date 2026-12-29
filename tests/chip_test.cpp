@@ -21,10 +21,11 @@ static std::vector<double> reference(const std::function<void(APU&, VRC6Audio&)>
     vrc.setSettings(settings);
     apu.triangle.seqPos = 15; // NesChip zaczyna od ciszy, a emulator od szczytu trojkata
     apu.writeData(0x4015, 0x0F, false);
+    apu.writeData(0x4011, 64, false); // NesChip::DMC_REST: poziom DPCM przycisza trojkat i szum
     setup(apu, vrc);
     BlipBuffer blip; // ten sam resampler co w NesChip, wiec porownujemy sama logike kanalow
     blip.prepare(RATE * SECONDS);
-    float level = 0.0f;
+    float level = apu.getOutputSample();
     size_t byte = 0;
     const long cycles = static_cast<long>(NesChip::CPU_CLOCK * SECONDS) - 1;
     for (long c = 0; c < cycles; c++) {
