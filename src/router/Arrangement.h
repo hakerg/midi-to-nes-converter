@@ -37,6 +37,7 @@ struct ArrangeParams {
     float echoKey = 48.0f;   // ponizej tej wysokosci zawsze: w oktawach lewej reki basem jest dolna nuta
     // Podzial na frazy
     float hand = 5.0f;       // poltony; dolny glos partii oddalony o tyle od reszty to osobna linia (lewa reka)
+    float ring = 0.5f;       // partia, ktorej tyle nut wchodzi pojedynczo i brzmi jeszcze przy nastepnych (szarpane struny), gra jedna linie, a nie akordy; 1 = nigdy
     float gap = 1.5f;       // s pauzy miedzy frazami
     float miss = 0.1f;       // tyle nut frazy moze sie nie zmiescic, zanim zostanie podzielona albo pominieta
     float run = 2.0f;        // s; krotszego kawalka frazy nie warto grac
@@ -82,7 +83,7 @@ struct ArrangeParams {
         static const std::array table = {
             Entry{"vrc6", &P::vrc6, 0, 1}, Entry{"plan", &P::plan, 0, 1}, Entry{"aLoud", &P::loud, 0.2f, 1.5f}, Entry{"aTop", &P::top, 0, 60}, Entry{"aLead", &P::lead, 0, 40},
             Entry{"aLow", &P::low, 0, 60}, Entry{"aNative", &P::native, 0, 20}, Entry{"aSecond", &P::second, 0, 50}, Entry{"aFurther", &P::further, 0, 30},
-            Entry{"aNet", &P::net, -40, 60}, Entry{"aUnison", &P::unison, 0, 60}, Entry{"aCrowd", &P::crowd, 0, 60}, Entry{"aQuiet", &P::quiet, 5, 60}, Entry{"aHand", &P::hand, 0, 24}, Entry{"aGap", &P::gap, 0.2f, 4},
+            Entry{"aNet", &P::net, -40, 60}, Entry{"aUnison", &P::unison, 0, 60}, Entry{"aCrowd", &P::crowd, 0, 60}, Entry{"aQuiet", &P::quiet, 5, 60}, Entry{"aHand", &P::hand, 0, 24}, Entry{"aRing", &P::ring, 0, 1}, Entry{"aGap", &P::gap, 0.2f, 4},
             Entry{"aMiss", &P::miss, 0, 0.3f}, Entry{"aRun", &P::run, 0.5f, 12}, Entry{"aMove", &P::move, 0, 1}, Entry{"aChordMiss", &P::chordMiss, 0, 0.3f}, Entry{"aChordRun", &P::chordRun, 0.5f, 60},
             Entry{"aStretch", &P::stretch, 0, 1000}, Entry{"aEcho", &P::echo, 0, 100}, Entry{"aSame", &P::same, 0, 1}, Entry{"aFade", &P::fade, 4, 40}, Entry{"aBassKey", &P::bassKey, 45, 65}, Entry{"aBassLine", &P::bassLine, 1, 20}, Entry{"aBassAll", &P::bassAll, 0, 1}, Entry{"aBassOver", &P::bassOver, 0, 25}, Entry{"aOver", &P::over, 0, 15},
             Entry{"aTriangle", &P::triangle, 0, 1}, Entry{"aSaw", &P::saw, 0, 1}, Entry{"live", &P::live, 0, 1}, Entry{"lWindow", &P::window, 2, 60}, Entry{"lStay", &P::stay, 0, 60}, Entry{"lForesee", &P::foresee, 0, 30}, Entry{"lMatch", &P::match, 4, 200}, Entry{"lHold", &P::hold, 0, 60}, Entry{"aDetune", &P::detune, 0, 30}, Entry{"aDetuneHz", &P::detuneHz, 0.1f, 100}, Entry{"aArpKey", &P::arpKey, 0, 127}, Entry{"aEchoKey", &P::echoKey, 0, 127}, Entry{"aArpAlways", &P::arpAlways, 0, 1}, Entry{"aArpChords", &P::arpChords, 0, 1}, Entry{"aArpShare", &P::arpShare, 0, 1}, Entry{"aDetuneMin", &P::detuneMin, 0, 30}, Entry{"aDetuneOctave", &P::detuneOctave, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}};
@@ -113,12 +114,13 @@ public:
     struct SongNote {
         double start = 0.0, end = 1e9; // end: puszczenie klawisza
         double need = 0.0;             // do kiedy musi miec kanal: puszczona albo juz wybrzmiala
+        double rings = 0.0;            // do kiedy moze brzmiec, jesli jest wolny kanal
         int channel = 0, key = 0, velocity = 0, part = 0, layer = 0, above = 0; // above: ile glosow partii jest wyzej
         const Program* program = nullptr;
         float level = 0.0f, pitch = 0.0f, excess = 0.0f;
         bool top = false, low = false, echo = false, deep = false; // deep: najnizszy i niski dzwiek swojej partii
         float crowd = 0.0f, louder = 0.0f, voices = 0.0f, nearest = 24.0f; // otoczenie w chwili ataku
-        bool unison = false, octave = false, together = false;
+        bool unison = false, octave = false, together = false, ringing = false; // ringing: zaczyna sie sama, a brzmi jeszcze przy nastepnym dzwieku swojej partii
         int8_t pool = -1, voice = -1;
         double natural = 1e9;          // kiedy wybrzmi sama
         bool decided = false, held = false, cut = false; // na biezaco: juz rozstrzygnieta; brzmi i zachowuje kanal
@@ -139,6 +141,7 @@ public:
         }
         if (notes.empty()) return;
         for (SongNote& n : notes) n.end = std::min(n.end, file.duration + 0.1), findNeed(n);
+        findLines();
         findRoles();
         makePhrases();
         const auto before = phrases;
@@ -152,6 +155,7 @@ public:
             placePhrases();
             arpeggiate();
         }
+        letRing();
         assignVoices();
         for (size_t i = 0; i < notes.size(); i++) index[static_cast<size_t>(notes[i].channel * 128 + notes[i].key)].push_back(static_cast<int>(i));
     }
@@ -182,10 +186,12 @@ public:
                 n.arpOf = -1;
             }
         }
+        findLines();
         findRoles();
         makePhrases();
         placePhrases(now);
         arpeggiate();
+        letRing();
         assignVoices();
     }
 
@@ -290,11 +296,14 @@ private:
 
     struct Part {
         double time = 0.0, top = 0.0;
+        int count = 0, ringing = 0;
         std::array<int, BOTTOM + 1> deep{}; // ile najnizszych dzwiekow gra kazdy z glosow
         void add(const SongNote& n, double length) {
             time += length;
             top += n.top ? length : 0.0;
             deep[static_cast<size_t>(n.layer)] += n.deep;
+            count++;
+            ringing += n.ringing;
         }
         // Ten glos jest dolna linia partii, a nie tylko bywa jej najnizszym dzwiekiem.
         bool bassLine(int layer, float share) const {
@@ -350,7 +359,7 @@ private:
 
     void findNeed(SongNote& n) const {
         const double end = std::min(n.end, n.natural);
-        n.need = std::max(n.start + 0.03, end - std::min<double>(OVERLAP, 0.2 * (end - n.start))); // legato to nie dwuglos
+        n.need = n.rings = std::max(n.start + 0.03, end - std::min<double>(OVERLAP, 0.2 * (end - n.start))); // legato to nie dwuglos
     }
 
 public:
@@ -439,6 +448,42 @@ public:
 
 private:
     double length(const SongNote& n) const { return std::clamp(n.need - n.start, 0.03, 2.0); }
+
+    // Szarpane struny wybrzmiewaja jedna na druga, ale to jedna linia: kanal jest potrzebny tylko do nastepnego dzwieku.
+    void findLines() {
+        struct Line { int count = 0, ringing = 0; std::vector<std::pair<int, double>> next; };
+        std::map<int, Line> lines;
+        std::map<int, double> following, chord; // partia -> poczatek nastepnego akordu i tego, do ktorego nalezy nuta
+        for (size_t i = notes.size(); i-- > 0;) {
+            SongNote& n = notes[i];
+            auto [c, first] = chord.try_emplace(n.part, n.start);
+            if (!first && c->second > n.start + CHORD) following[n.part] = c->second, c->second = n.start;
+            Line& line = lines[n.part];
+            line.count++;
+            const auto f = following.find(n.part);
+            const bool over = f != following.end() && n.need > f->second + 0.03;
+            bool alone = true;
+            eachTogether(i, [&](size_t) { alone = false; });
+            n.ringing = over && alone;
+            line.ringing += n.ringing;
+            if (over) line.next.emplace_back(static_cast<int>(i), f->second);
+        }
+        for (const auto& [part, line] : lines) {
+            const auto before = gone.find(part);
+            const int count = line.count + (before == gone.end() ? 0 : before->second.count), ringing = line.ringing + (before == gone.end() ? 0 : before->second.ringing);
+            if (count >= 8 && static_cast<float>(ringing) > p.ring * static_cast<float>(count))
+                for (const auto& [i, next] : line.next) notes[static_cast<size_t>(i)].need = next;
+        }
+    }
+
+    // Gdy wszystko juz ma swoje miejsce, struny wybrzmiewaja dalej na kanalach, ktore zostaly wolne.
+    void letRing() {
+        for (SongNote& n : notes) {
+            if (n.pool < 0 || n.decided || n.rings <= n.need) continue;
+            auto& b = busy[static_cast<size_t>(n.pool)];
+            for (size_t t = std::max(cell(n.start) + 1, cell(n.need)), last = cell(n.rings); t < last && t < b.size() && b[t] < slots[static_cast<size_t>(n.pool)]; t++) b[t]++, n.need = origin + static_cast<double>(t + 1) * STEP;
+        }
+    }
 
     // Miejsce kazdej nuty: skrajna w calym utworze, ktory glos swojej partii.
     void findRoles() {

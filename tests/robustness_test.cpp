@@ -185,6 +185,26 @@ static bool triangleIsSteady() {
     return onTriangle(true) == 0 && onTriangle(false) == 64;
 }
 
+// Szarpane struny, ktore wybrzmiewaja jedna na druga, to jedna linia: slychac kazdy dzwiek, takze gdy inne partie zajmuja
+// prawie wszystkie kanaly. Bez nich struny brzmia dalej na wolnych.
+static bool stringsAreOneLine() {
+    const auto pluck = [](bool crowded) {
+        std::vector<TestNote> notes;
+        for (int i = 0; i < 128; i++) {
+            const int at = i * 120, bar = i / 16 * 5 % 7;
+            notes.push_back({0, std::array{69, 48, 55, 60, 64, 60, 55, 72}[static_cast<size_t>(i % 8)] + bar, 100, at, 460});
+            if (crowded && i % 16 == 0)
+                for (const int ch : {1, 2, 3, 4}) notes.push_back({ch, 74 + 3 * ch + bar, 100, at, 1900});
+        }
+        return arrange(notes, std::array<uint8_t, 5>{24, 73, 68, 71, 80}, ArrangeParams{});
+    };
+    int heard = 0, ringing = 0;
+    for (const auto& n : pluck(true).notes) heard += n.channel == 0 && n.voice >= 0;
+    const Arrangement alone = pluck(false);
+    for (size_t i = 0; i + 1 < alone.notes.size(); i++) ringing += alone.notes[i].voice >= 0 && alone.notes[i].need > alone.notes[i + 1].start + 0.05;
+    return heard == 128 && ringing > 100;
+}
+
 // W oktawach lewej reki basem jest dolna nuta: gdy brakuje kanalow, zostaje ona, a nie gorna.
 static bool lowerOctaveStays() {
     std::vector<TestNote> notes;
@@ -400,6 +420,10 @@ int main() {
     }
     if (!triangleIsSteady()) {
         std::printf("trojkat gra przypadkowe nuty albo gubi bas\n");
+        failures++;
+    }
+    if (!stringsAreOneLine()) {
+        std::printf("szarpana linia gubi dzwieki albo nie wybrzmiewa\n");
         failures++;
     }
     if (!lowerOctaveStays()) {
