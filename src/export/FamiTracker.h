@@ -5,6 +5,7 @@
 #include "Take.h"
 #include <limits>
 #include <numeric>
+#include <span>
 #include <tuple>
 
 // ============================================================================
@@ -448,35 +449,88 @@ private:
     // --- DPCM ---
     // We wtyczce poziom DPCM wraca po probce na srodek. FamiTracker tego nie robi: poziom zostaje, gdzie skonczyl sie beben, zmienia
     // glosnosc trojkata i szumu, a nastepne uderzenie skacze na srodek z trzaskiem. Dlatego kazda probka sama wraca lagodnie na srodek.
-    static void returnToRest(std::vector<uint8_t>& data, int rate) {
-        static constexpr double PER_SECOND = 1000.0; // jednostek $4011: najwyzej 64 ms
-        static constexpr size_t MOST = 4081;        // bajtow w probce
-        data.resize(std::min(data.size(), MOST - 160)); // miejsce na powrot
-        int level = ftm::DPCM_REST;
-        const auto step = [&](bool up) { level += up ? (level < 126 ? 2 : 0) : level > 1 ? -2 : 0; };
-        for (const uint8_t b : data)
-            for (int i = 0; i < 8; i++) step(b >> i & 1);
+    // Uderzenie, ktore przerywa inne, gra druga wersje probki: zaczyna od obecnego poziomu, bez skoku, a na srodek trafia z kazdego.
+    static constexpr size_t MOST_BYTES = 4081; // w probce
+    static int stepped(int level, bool up) { return up ? level + (level < 126 ? 2 : 0) : level - (level > 1 ? 2 : 0); }
+
+    // `anyStart`: dowolny poziom poczatkowy (parzysty, jak wszystkie na tej drodze), inaczej srodek.
+    static std::vector<uint8_t> returning(std::span<const uint8_t> sample, int rate, bool anyStart) {
+        static constexpr double PER_SECOND = 1000.0; // jednostek $4011; szybciej byloby slychac
         const double change = PER_SECOND * NesChip::DMC_PERIODS[static_cast<size_t>(rate)] / NesChip::CPU_CLOCK;
-        for (double wanted = level; level != ftm::DPCM_REST && data.size() < MOST;) {
-            uint8_t b = 0;
-            for (int i = 0; i < 8; i++) { // bity 1 i 0 na przemian to stala, przewaga jednych to powolny zjazd
-                wanted = wanted > ftm::DPCM_REST ? std::max<double>(ftm::DPCM_REST, wanted - change) : std::min<double>(ftm::DPCM_REST, wanted + change);
-                const bool up = level < wanted || (level == wanted && i % 2 == 0);
-                step(up);
-                b = static_cast<uint8_t>(b | up << i);
+        for (size_t kept = std::min(sample.size(), MOST_BYTES);; kept -= 32) { // za dluga: skracamy koniec
+            std::vector<uint8_t> data(sample.begin(), sample.begin() + static_cast<long long>(kept));
+            int low = anyStart ? 0 : ftm::DPCM_REST, high = anyStart ? 126 : ftm::DPCM_REST; // najnizszy i najwyzszy z mozliwych poziomow
+            const auto step = [&](bool up) { low = stepped(low, up), high = stepped(high, up); };
+            for (const uint8_t b : data)
+                for (int i = 0; i < 8; i++) step(b >> i & 1);
+            // Najpierw do blizszego kranca, gdzie wszystkie poziomy sie schodza, potem na srodek.
+            const bool down = low + high <= 2 * ftm::DPCM_REST;
+            double wanted = down ? high : low;
+            while (data.size() < MOST_BYTES) {
+                uint8_t b = 0;
+                for (int i = 0; i < 8; i++) { // bity 1 i 0 na przemian to stala, przewaga jednych to powolny zjazd
+                    const double goal = low != high ? (down ? 0.0 : 126.0) : ftm::DPCM_REST;
+                    wanted = wanted > goal ? std::max(goal, wanted - change) : std::min(goal, wanted + change);
+                    const int level = down ? high : low;
+                    const bool up = low != high && wanted == goal ? !down : level < wanted || (level == wanted && i % 2 == 0);
+                    step(up);
+                    b = static_cast<uint8_t>(b | up << i);
+                }
+                data.push_back(b);
+                if (low == high && std::abs(low - ftm::DPCM_REST) <= 2 && std::abs(wanted - ftm::DPCM_REST) <= 2.0) break; // 8 bitow nie zmienia parzystosci krokow
             }
-            data.push_back(b);
-            if (wanted == ftm::DPCM_REST && std::abs(level - ftm::DPCM_REST) <= 2) break; // 8 bitow nie zmienia parzystosci krokow
+            if (data.size() >= MOST_BYTES && kept > 64) continue;
+            data.resize((data.size() + 14) / 16 * 16 + 1, 0xAA);
+            return data;
         }
-        data.resize((data.size() + 14) / 16 * 16 + 1, 0xAA);
     }
 
+    struct Level { // poziom DPCM w module
+        const std::vector<uint8_t>* data = nullptr;
+        double from = 0.0, perTick = 0.0; // takt poczatku, bitow na takt
+        size_t bit = 0;
+        int value = ftm::DPCM_REST;
+        void play(const std::vector<uint8_t>& sample, long tick, double bits, bool reset) {
+            data = &sample, from = static_cast<double>(tick), perTick = bits, bit = 0;
+            if (reset) value = ftm::DPCM_REST;
+        }
+        int at(long tick) {
+            if (!data) return value;
+            const auto end = std::min(data->size() * 8, static_cast<size_t>(std::max(0.0, (static_cast<double>(tick) - from) * perTick)));
+            for (; bit < end; bit++) value = stepped(value, (*data)[bit >> 3] >> (bit & 7) & 1);
+            return value;
+        }
+        bool playing() const { return data && bit < data->size() * 8; }
+        void stop(long tick) { at(tick), data = nullptr; }
+    };
+
     void writeSamples() {
-        std::map<const uint8_t*, int> index;
-        std::map<std::pair<const uint8_t*, int>, int> keyOf;
+        static constexpr int SMALL_JUMP = 4;
+        std::map<std::tuple<const uint8_t*, int, bool>, int> keyOf; // probka, predkosc, bez skoku
+        std::map<int, std::vector<uint8_t>> played;                 // klawisz -> bajty; adresy sie nie zmieniaja
+        std::map<const uint8_t*, std::string> names;
         ftm::Instrument kit;
         kit.name = "DPCM drums";
+        Level level;
         long before = -1;
+        const auto hit = [&](size_t row, long tick, const ChipState& c, const DrumSound& s) {
+            const bool joins = std::abs(level.at(tick) - ftm::DPCM_REST) > SMALL_JUMP || level.playing(); // fala moze akurat mijac srodek
+            const auto [key, fresh] = keyOf.try_emplace({c.sample.data(), c.sampleRate, joins}, 0);
+            if (fresh) { // klawisz perkusji GM (wersja bez skoku trzy oktawy wyzej), a gdy zajety, nastepny wolny
+                int k = std::clamp((s.program >= 0 ? s.key : s.setupKey ? s.setupKey : s.key) - 24 + (joins ? 36 : 0), 0, ftm::NOTES - 1);
+                for (int tries = 0; kit.keys.contains(k) && tries < ftm::NOTES; tries++) k = (k + 1) % ftm::NOTES;
+                key->second = k;
+                const auto [name, unnamed] = names.try_emplace(c.sample.data(), nameOf(s));
+                if (unnamed && (s.program == 47 || s.program == 55 || name->second == "Timpani")) name->second += " " + std::to_string(names.size() - 1);
+                ftm::Sample out{name->second + (joins ? " (joined)" : ""), returning(c.sample, c.sampleRate, joins)};
+                played[k] = out.data;
+                const auto same = std::ranges::find_if(module.samples, [&](const ftm::Sample& x) { return x.data == out.data; });
+                kit.keys[k] = {static_cast<int>(same - module.samples.begin()), c.sampleRate, joins ? -1 : ftm::DPCM_REST};
+                if (same == module.samples.end()) module.samples.push_back(std::move(out));
+            }
+            place(ftm::Dpcm, row, tick, key->second, 0);
+            level.play(played[key->second], tick, NesChip::CPU_CLOCK / NesChip::DMC_PERIODS[static_cast<size_t>(c.sampleRate)] / grid.hz, !joins);
+        };
         for (size_t t = 0; t < take.chip.size(); t++) {
             const ChipState& c = take.chip[t];
             if (c.dpcm != ChipState::Dpcm::Play && c.dpcm != ChipState::Dpcm::Stop) continue;
@@ -484,35 +538,18 @@ private:
             const size_t row = grid.rowAt(tick);
             Cell& cell = cells[ftm::Dpcm][row];
             if (c.dpcm == ChipState::Dpcm::Stop) {
-                if (cell.empty()) cell.note = ftm::RELEASE;
+                if (cell.empty()) cell.note = ftm::RELEASE, level.stop(grid.rows[row].tick);
                 continue;
             }
             const DrumSound& s = take.hits[static_cast<size_t>(take.ticks[t].sample)].sound;
-            const auto [sample, freshSample] = index.try_emplace(c.sample.data(), static_cast<int>(module.samples.size()));
-            if (freshSample) {
-                ftm::Sample out{nameOf(s), {c.sample.begin(), c.sample.end()}};
-                if (s.program == 47 || s.program == 55 || out.name == "Timpani") out.name += " " + std::to_string(module.samples.size());
-                returnToRest(out.data, c.sampleRate);
-                module.samples.push_back(std::move(out));
-            }
-            const auto [key, freshKey] = keyOf.try_emplace({c.sample.data(), c.sampleRate}, 0);
-            if (freshKey) { // klawisz perkusji GM, a gdy zajety, nastepny wolny
-                int k = std::clamp((s.program >= 0 ? s.key : s.setupKey ? s.setupKey : s.key) - 24, 0, ftm::NOTES - 1);
-                for (int tries = 0; kit.keys.contains(k) && tries < ftm::NOTES; tries++) k = (k + 1) % ftm::NOTES;
-                kit.keys[k] = {sample->second, c.sampleRate};
-                key->second = k;
-            }
             info.notes++;
             if (cell.note && cell.note < ftm::RELEASE) { // dwa uderzenia w rzedzie: drugie na nastepnym, gdy blizej
                 const bool later = row + 2 < grid.rows.size() && grid.rows[row + 1].tick - tick < tick - before;
-                if (!later) {
-                    info.lost++;
-                    continue;
-                }
-                place(ftm::Dpcm, row + 1, grid.rows[row + 1].tick, key->second, 0);
+                if (later) hit(row + 1, grid.rows[row + 1].tick, c, s);
+                else info.lost++;
                 continue;
             }
-            place(ftm::Dpcm, row, tick, key->second, 0);
+            hit(row, tick, c, s);
             before = tick;
         }
         // Do pierwszego uderzenia FamiTracker trzyma poziom 0. === dlatego, ze jego odtwarzacz NSF bez zadnej nuty na poczatku zeruje poziom.

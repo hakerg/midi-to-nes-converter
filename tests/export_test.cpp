@@ -79,13 +79,18 @@ void limits(const FamiTrackerExport& e, const std::string& name) {
                 check(c.instrument == ftm::NO_INSTRUMENT || c.instrument < static_cast<int>(m.instruments.size()), name + ": instrument");
                 check(c.note >= 0 && c.note <= 14 && c.octave < 8, name + ": nuta");
             }
-    for (const auto& sample : m.samples) { // kazda wraca na srodek, zeby nastepna nie zaczynala sie skokiem
-        int level = ftm::DPCM_REST;
-        for (const uint8_t b : sample.data)
-            for (int i = 0; i < 8; i++) level += b >> i & 1 ? (level < 126 ? 2 : 0) : level > 1 ? -2 : 0;
-        check(std::abs(level - ftm::DPCM_REST) <= 2, name + ": probka " + sample.name + " konczy na " + std::to_string(level));
-        check(sample.data.size() <= 4081 && sample.data.size() % 16 == 1, name + ": dlugosc probki " + sample.name);
-    }
+    for (const auto& in : m.instruments) // kazda probka wraca na srodek, a ta bez skoku na poczatku z kazdego poziomu
+        for (const auto& [key, k] : in.keys) {
+            const auto& sample = m.samples[static_cast<size_t>(k.sample)];
+            for (int start = k.level < 0 ? 0 : k.level; start <= (k.level < 0 ? 126 : k.level); start += 2) {
+                int level = start;
+                for (const uint8_t b : sample.data)
+                    for (int i = 0; i < 8; i++) level += b >> i & 1 ? (level < 126 ? 2 : 0) : level > 1 ? -2 : 0;
+                check(std::abs(level - ftm::DPCM_REST) <= 2, name + ": probka " + sample.name + " od " + std::to_string(start) + " konczy na " + std::to_string(level));
+            }
+            check(sample.data.size() <= 4081 && sample.data.size() % 16 == 1, name + ": dlugosc probki " + sample.name);
+        }
+    check(m.samples.size() <= 64, name + ": liczba probek");
     for (const auto& chip : m.sequences)
         for (const auto& kind : chip)
             for (const auto& s : kind) check(!s.items.empty() && s.items.size() <= ftm::MAX_ITEMS, name + ": dlugosc makra");
@@ -146,6 +151,7 @@ void modules() {
     for (int k = 0; k < 53; k++) drums.note(k * 96, 40, 9, 35 + k);
     drums.events.push_back({53 * 96, {0xC9, 24}});
     for (int k = 0; k < 53; k++) drums.note((54 + k) * 96, 40, 9, 35 + k);
+    for (int k = 0; k < 40; k++) drums.note(166 * 96 + k * 12, 10, 9, k % 3 ? 36 : 45); // przerywaja sie nawzajem
     drums.program(0, 47);
     for (int k = 0; k < 24; k++) drums.note((108 + 2 * k) * 96, 90, 0, 36 + k);
     const auto kit = drums.save("d");
@@ -153,6 +159,7 @@ void modules() {
     std::filesystem::remove(kit);
     limits(*beats, "perkusja");
     check(beats->module.samples.size() > 10, "perkusja: liczba probek");
+    check(std::ranges::any_of(beats->module.instruments.back().keys, [](const auto& k) { return k.second.level < 0; }), "perkusja: uderzenia bez skoku");
 }
 
 void program(const std::wstring& exe) {

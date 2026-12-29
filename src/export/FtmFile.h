@@ -25,7 +25,7 @@ struct Sequence {
 };
 
 struct Instrument {
-    struct Key { int sample = -1, rate = 15; };
+    struct Key { int sample = -1, rate = 15, level = DPCM_REST; }; // level -1: probka zaczyna od obecnego poziomu
     std::string name;
     bool vrc6 = false;
     std::array<int, MACROS> macros = {-1, -1, -1, -1, -1};
@@ -122,7 +122,7 @@ struct Module {
                 for (int n = 0; n < NOTES; n++) {
                     const auto k = in.keys.find(n);
                     const bool has = k != in.keys.end();
-                    byte(b, has ? k->second.sample + 1 : 0), byte(b, has ? k->second.rate : 0), byte(b, has ? DPCM_REST : 255);
+                    byte(b, has ? k->second.sample + 1 : 0), byte(b, has ? k->second.rate : 0), byte(b, has ? k->second.level : 255);
                 }
             word(b, static_cast<int>(in.name.size()));
             for (const char c : in.name) byte(b, c);
