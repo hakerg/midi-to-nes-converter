@@ -23,6 +23,35 @@ The plugin has a window (in foobar2000: the *Configure* button next to the playe
 | VRC6 expansion | on | two more pulses and a sawtooth; off: only the channels of the NES itself (from the next song) |
 | Detune equal tones | on | when several channels play the same tone, each is tuned slightly apart, so they do not cancel each other |
 
+## Export
+
+`build/release/NesVrc6Export.exe` saves songs as files, arranged and played by the same engine. Without options it opens a window (files can also be dropped on it or on the program); with options it works from the command line, see `--help`:
+
+```
+NesVrc6Export -f ftm,nes --rate 120 -o exported song.mid folder_with_songs
+```
+
+| Format | What it is |
+|---|---|
+| wav, mp3, flac, ogg | Sound, mono, by default raised to a peak of -1 dB. All but wav need `ffmpeg.exe` in the PATH or next to the program. |
+| ftm | FamiTracker module, made to be edited (below). |
+| nsf | Music file with its own player. The chip gets the same register values as in the plugin. |
+| nes | Cartridge with mapper 24 (VRC6), up to 256 KB. Optional: a piano roll with a keyboard, channel levels and time; control with the pad (Start pauses, left and right jump, Select picks a channel, A mutes it, B plays it alone). |
+
+The tick rate, 240 per second by default, is how often volume and pitch change; the plugin always uses 240. In AI score 120 costs 0.001 and 60 costs 0.012-0.020. A cartridge counts ticks from the picture, so there 60 means 60.1. A song that does not fit in a cartridge is saved at a lower rate and the program says so; at 240 this happened to one song in 300. Notes start on the nearest tick, which is the only difference from the plugin.
+
+**FamiTracker modules.** The song is laid out first and then played by the engine on FamiTracker's own clock, so the module follows the plugin closely. Exported by Dn-FamiTracker to NSF and played in an emulator, 24 songs (some at 60 ticks, some without VRC6) have about 98% of the sounding time of each channel in common with the plugin, and the volume differs by 0.5 dB on average.
+
+- A row is always the same part of a beat. By default it is the longest on which the notes still fall (1/16 in two songs of three). Patterns are whole bars, about 64 rows, and start where the bar starts, also after a change of metre.
+- The tempo is the BPM of the song when a row is a 1/16 (speed 6). Tempo changes are written as Fxx in the DPCM channel, only when they exceed 1.5%.
+- A note between two rows gets Gxx. With exact timing off every note starts on a row.
+- A song of more than 128 patterns gets longer patterns, or two patterns in which every other row is empty become one at half the speed.
+- There is one instrument for each program and pulse width, with the usual envelope of its notes as a volume macro. The volume column changes in the middle of a note only when the note departs from it. Arpeggios are instruments too, one for each chord shape.
+- Pitch bend is Qxx, Rxx and Pxx, portamento 3xx, vibrato 4xx, detune Pxx. The DPCM drums lie on their General MIDI keys.
+- When two notes of a channel start in the same row one of them is lost. If that happens to more than 2.5% of the notes, denser rows are tried. The program reports the number.
+
+Vibrato and arpeggios start at another phase than in the plugin, and FamiTracker's vibrato at 240 ticks can only be 3.75 or 7.5 Hz instead of 5.5.
+
 ## The song file
 
 A VST2 plugin only sees events as they are played. The patch in `foo_midi/` makes foo_midi pass the path of the song to its plugin host in the environment variable `FOO_MIDI_FILE`, and the plugin reads that file at start. Another host can do the same before it loads the plugin. Nothing is stored on disk, and there is no delay.
@@ -121,8 +150,8 @@ Two clips of 40 s per song. Compared with the version before the last round of c
 
 ## Tests
 
-- `ctest --test-dir build/release` after building `robustness_test`, `plugin_test` and `chip_test`. The first feeds random MIDI and checks single rules, GS and XG. The second loads the DLL as a host does and checks settings and the window, which stays hidden; with a song and a file name it also saves a picture of the window. The third compares every channel with the NitroNES classes and needs that repository next to this one.
-- `python tests/host_test.py <vsthost64.exe> <NesVrc6.dll> <render.exe> <song.mid>` plays a song through foo_midi's own plugin host and checks that the result equals `render`. With `HOST_TEST_SHOW=<picture>` it also opens the window in a second host process, as foo_midi does.
+- `ctest --test-dir build/release` after building `robustness_test`, `plugin_test`, `chip_test`, `export_test` and `cartridge_test`. The first feeds random MIDI and checks single rules, GS and XG. The second loads the DLL as a host does and checks settings and the window, which stays hidden; with a song and a file name it also saves a picture of the window. The third compares every channel with the NitroNES classes and needs that repository next to this one. `export_test` checks FamiTracker modules and the export program. `cartridge_test` plays NSF and .nes files in the NitroNES emulator and compares the registers with the engine after every tick.
+- `python tests/host_test.py <vsthost64.exe> <NesVrc6.dll> <NesVrc6Export.exe> <song.mid>` plays a song through foo_midi's own plugin host and checks that the result equals `NesVrc6Export --live`. With `HOST_TEST_SHOW=<picture>` it also opens the window in a second host process, as foo_midi does.
 
 ## Retuning
 
@@ -135,6 +164,7 @@ Two clips of 40 s per song. Compared with the version before the last round of c
 | `measure_loudness.py`, `usage.py`, `gen_loudness.py` | measure instrument loudness on a VST synth, find the pitches each instrument usually plays, generate `LoudnessTable.h` |
 | `compare_channels.py` | compare the balance between channels of real songs with Sound Canvas VA |
 | `audio_check.py` | compare with a soundfont render |
+| `gen_player.py` | assemble the NSF and cartridge player (`src/export/player`, needs cc65) into `PlayerCode.h` |
 
 They need Python with numpy, scipy, matplotlib, mido, torch and mosqito, and BASS/BASSMIDI and `vsthost64.exe` from foo_midi. Never run more than one `vsthost64.exe` with Sound Canvas VA at a time: it fails with "Parameter File1 Read Error".
 

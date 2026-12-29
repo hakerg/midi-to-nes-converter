@@ -1,4 +1,5 @@
 #pragma once
+#include "../ui/Canvas.h"
 #include "Settings.h"
 #include "Status.h"
 #include <functional>
@@ -8,10 +9,10 @@
 // Okno wtyczki: stan granego utworu, zajetosc kanalow i ustawienia. Samo GDI, bez dodatkowych bibliotek.
 // Mysz: przeciaganie, kolko, podwojne klikniecie przywraca wartosc domyslna. Klawiatura: gora/dol wybiera, lewo/prawo zmienia.
 // ============================================================================
-class Editor {
+class Editor : Canvas {
 public:
     using Change = std::function<void(int32_t id, float value)>;
-    Editor(const Settings& settings, Change change) : settings(settings), change(std::move(change)), dpi(systemDpi()) {}
+    Editor(const Settings& settings, Change change) : settings(settings), change(std::move(change)) {}
     ~Editor() { close(); }
     Editor(const Editor&) = delete;
     Editor& operator=(const Editor&) = delete;
@@ -29,9 +30,7 @@ public:
         c.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
         c.lpszClassName = CLASS;
         RegisterClassExW(&c); // drugi raz zawodzi, bo klasa juz jest
-        for (size_t i = 0; i < fonts.size(); i++)
-            fonts[i] = CreateFontW(-px(FONT_SIZE[i]), 0, 0, 0, i == Title || i == Strong ? FW_SEMIBOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                                   CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        makeFonts();
         window = CreateWindowExW(0, CLASS, L"NES VRC6", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, width(), height(), parent, nullptr, module(), this);
         if (window) SetTimer(window, 1, 100, nullptr);
         return window != nullptr;
@@ -40,10 +39,7 @@ public:
     void close() {
         if (window) DestroyWindow(window);
         window = nullptr;
-        for (HFONT& f : fonts) {
-            if (f) DeleteObject(f);
-            f = nullptr;
-        }
+        freeFonts();
     }
 
     void refresh() {
@@ -55,10 +51,6 @@ private:
     static constexpr int WIDTH = 460, HEIGHT = 400, MARGIN = 18;
     static constexpr int FILE_Y = 52, BARS_Y = 146, BARS_H = 44, ROWS_Y = 236, ROW_H = 36, HINT_Y = 354;
     static constexpr int TRACK_X = 150, TRACK_W = 220;
-    enum Font { Title, Strong, Body, Small };
-    static constexpr std::array<int, 4> FONT_SIZE = {20, 14, 13, 12};
-    static constexpr COLORREF BACK = RGB(26, 27, 32), PANEL = RGB(37, 39, 46), LINE = RGB(66, 69, 80), TEXT = RGB(236, 237, 241), DIM = RGB(163, 167, 180), ACCENT = RGB(229, 79, 71),
-                              GOOD = RGB(98, 196, 126), WARN = RGB(233, 180, 76);
 
     struct Row {
         Settings::Id id;
@@ -71,41 +63,15 @@ private:
     }};
     static constexpr std::array<const wchar_t*, status::CHANNELS> CHANNEL_NAMES = {L"Pulse 1", L"Pulse 2", L"VRC 1", L"VRC 2", L"Saw", L"Triangle", L"Noise", L"DPCM"};
 
-    static int systemDpi() {
-        const HDC dc = GetDC(nullptr);
-        const int d = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
-        if (dc) ReleaseDC(nullptr, dc);
-        return std::clamp(d, 96, 384);
-    }
     static HINSTANCE module() {
         HMODULE m = nullptr;
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&procedure), &m);
         return m;
     }
-    int px(int v) const { return MulDiv(v, dpi, 96); }
     static int rowY(size_t row) { return ROWS_Y + static_cast<int>(row) * ROW_H; }
     static const Settings::Info& info(size_t row) { return Settings::INFO[ROWS[row].id]; }
 
     // --- rysowanie ---
-    void fill(HDC dc, int x, int y, int w, int h, COLORREF color) const {
-        const RECT r{px(x), px(y), px(x + w), px(y + h)};
-        SetDCBrushColor(dc, color);
-        FillRect(dc, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-    }
-    void round(HDC dc, int x, int y, int w, int h, int radius, COLORREF color) const {
-        SelectObject(dc, GetStockObject(DC_BRUSH));
-        SelectObject(dc, GetStockObject(DC_PEN));
-        SetDCBrushColor(dc, color);
-        SetDCPenColor(dc, color);
-        RoundRect(dc, px(x), px(y), px(x + w), px(y + h), px(radius * 2), px(radius * 2));
-    }
-    void write(HDC dc, const std::wstring& text, int x, int y, int w, int h, Font font, COLORREF color, UINT format = DT_LEFT | DT_VCENTER | DT_SINGLELINE) const {
-        RECT r{px(x), px(y), px(x + w), px(y + h)};
-        SelectObject(dc, fonts[font]);
-        SetTextColor(dc, color);
-        DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &r, format | DT_NOPREFIX | DT_END_ELLIPSIS);
-    }
-
     struct Message {
         COLORREF color;
         std::wstring headline, detail;
@@ -131,10 +97,9 @@ private:
     }
 
     void draw(HDC dc) const {
-        SetBkMode(dc, TRANSPARENT);
         fill(dc, 0, 0, WIDTH + 1, HEIGHT + 1, BACK);
         write(dc, L"NES VRC6", MARGIN, 12, 200, 30, Title, TEXT);
-        write(dc, settings.on(Settings::Vrc6) ? L"2A03 + VRC6" : L"2A03", WIDTH - MARGIN - 200, 12, 200, 30, Small, DIM, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        write(dc, settings.on(Settings::Vrc6) ? L"2A03 + VRC6" : L"2A03", WIDTH - MARGIN - 200, 12, 200, 30, Small, DIM, RIGHT);
 
         const auto now = status::board().latest();
         const Message m = describe(now);
@@ -152,8 +117,8 @@ private:
             fill(dc, x, BARS_Y, bar, BARS_H, PANEL);
             fill(dc, x, BARS_Y + BARS_H - h, bar, h, ACCENT);
             const bool absent = i >= 2 && i <= 4 && busy == 0.0f && !settings.on(Settings::Vrc6);
-            write(dc, CHANNEL_NAMES[i], x - 4, BARS_Y + BARS_H + 3, bar + 8, 16, Small, absent ? LINE : DIM, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            write(dc, now && !absent ? std::to_wstring(std::lround(busy * 100.0f)) + L"%" : L"-", x - 4, BARS_Y + BARS_H + 18, bar + 8, 16, Small, absent ? LINE : TEXT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            write(dc, CHANNEL_NAMES[i], x - 4, BARS_Y + BARS_H + 3, bar + 8, 16, Small, absent ? LINE : DIM, CENTER);
+            write(dc, now && !absent ? std::to_wstring(std::lround(busy * 100.0f)) + L"%" : L"-", x - 4, BARS_Y + BARS_H + 18, bar + 8, 16, Small, absent ? LINE : TEXT, CENTER);
         }
 
         for (size_t i = 0; i < ROWS.size(); i++) {
@@ -171,25 +136,14 @@ private:
                 if (at > 3) round(dc, TRACK_X, y + ROW_H / 2 - 2, at, 4, 2, ACCENT);
                 round(dc, TRACK_X + at - 7, y + ROW_H / 2 - 7, 14, 14, 7, TEXT);
                 const std::string value = settings.text(id) + " " + info(i).unit;
-                write(dc, std::wstring(value.begin(), value.end()), TRACK_X + TRACK_W + 10, y, WIDTH - MARGIN - TRACK_X - TRACK_W - 10, ROW_H, Body, TEXT, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                write(dc, std::wstring(value.begin(), value.end()), TRACK_X + TRACK_W + 10, y, WIDTH - MARGIN - TRACK_X - TRACK_W - 10, ROW_H, Body, TEXT, RIGHT);
             }
         }
         const std::wstring hint = hovered < ROWS.size() ? ROWS[hovered].hint : now && now->own ? L"" : L"Changes apply from the next song.";
         write(dc, hint, MARGIN, HINT_Y, WIDTH - 2 * MARGIN, HEIGHT - HINT_Y - 6, Small, DIM, DT_LEFT | DT_WORDBREAK);
     }
 
-    void paint(HDC target) const {
-        const HDC dc = CreateCompatibleDC(target);
-        const HBITMAP bitmap = CreateCompatibleBitmap(target, width(), height());
-        const HGDIOBJ old = SelectObject(dc, bitmap);
-        const int state = SaveDC(dc);
-        draw(dc);
-        RestoreDC(dc, state);
-        BitBlt(target, 0, 0, width(), height(), dc, 0, 0, SRCCOPY);
-        SelectObject(dc, old);
-        DeleteObject(bitmap);
-        DeleteDC(dc);
-    }
+    void paint(HDC target) const { buffered(target, width(), height(), [this](HDC dc) { draw(dc); }); }
 
     // --- obsluga ---
     size_t rowAt(int y) const {
@@ -296,9 +250,7 @@ private:
 
     const Settings& settings;
     Change change;
-    int dpi;
     HWND window = nullptr;
-    std::array<HFONT, 4> fonts{};
     size_t selected = 0, hovered = Settings::COUNT;
     bool dragging = false;
 };

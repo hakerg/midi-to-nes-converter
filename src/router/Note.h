@@ -20,6 +20,7 @@ struct Note {
 
     // Aktualizowane co takt silnika
     float pitch = 0.0f;    // klawisz z pitch bendem i strojeniem
+    float vibrato = 0.0f;  // glebokosc w poltonach
     float glide = 0.0f;    // portamento: ile poltonow brakuje jeszcze do `pitch`
     float detune = 0.0f;   // centy, obecnie
     float detuneTo = 0.0f; // centy, dokad plynnie zmierza

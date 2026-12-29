@@ -1,5 +1,5 @@
 #pragma once
-#include "../../src/Arranger.h"
+#include "../Arranger.h"
 #include <filesystem>
 #include <fstream>
 #include <string>

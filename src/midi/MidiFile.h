@@ -27,7 +27,6 @@ public:
     struct Meter { double beat = 0.0; int numerator = 4, denominator = 4; double bar() const { return 4.0 * numerator / denominator; } };
     std::vector<Tempo> tempos{{}};
     std::vector<Meter> meters{{}};
-    std::string title;
 
     std::set<int> ports; // porty, na ktorych graja nuty poza perkusja (kanal 10)
 
@@ -36,10 +35,10 @@ public:
         data.assign(std::istreambuf_iterator<char>(in), {});
         size_t p = 0;
         if (data.size() < 14 || data[0] != 'M' || data[1] != 'T')
-            throw std::runtime_error("to nie jest plik MIDI");
+            throw std::runtime_error("not a MIDI file");
         const int division = data[12] << 8 | data[13];
         if (division == 0 || (division & 0x8000 && (division & 0xFF) == 0))
-            throw std::runtime_error("zly podzial czasu w pliku MIDI");
+            throw std::runtime_error("the MIDI file has a wrong time division");
         p = 8 + be32(4);
         std::vector<Raw> raw;
         while (p + 8 <= data.size()) {
@@ -124,8 +123,6 @@ private:
                     out.push_back({tick, static_cast<uint32_t>(data[p] << 16 | data[p + 1] << 8 | data[p + 2]), {}});
                 if (type == 0x58 && n >= 2 && p + 2 <= end && data[p] && data[p] <= 32 && data[p + 1] <= 5)
                     out.push_back({tick, 0, {}, data[p], 1 << data[p + 1]});
-                if (type == 0x03 && title.empty() && p + n <= end)
-                    title.assign(data.begin() + static_cast<long long>(p), data.begin() + static_cast<long long>(p + n));
                 if (type == 0x21 && n >= 1 && p < end)
                     port = data[p];
                 p += n;

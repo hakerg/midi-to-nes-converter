@@ -23,7 +23,12 @@ struct Voice {
     int key = 0;
     const Program* program = nullptr;
     bool sounding = true;   // klawisz albo pedal
-    bool arpeggio = false;
+    float steady = 0.0f, glide = 0.0f, vibrato = 0.0f; // `pitch` bez vibrato i portamento, ile brakuje portamento, glebokosc vibrato
+    struct Chord { // arpeggio: wszystkie nuty kanalu od najnizszej
+        std::array<int8_t, 4> keys{};
+        int size = 0, newest = 0; // newest: numer ostatniej nuty, rozroznia powtorzony akord
+        bool operator==(const Chord&) const = default;
+    } chord;
 };
 
 struct DrumHit {
@@ -56,6 +61,7 @@ struct DrumHit {
 class Arranger {
 public:
     static constexpr int TICK_RATE = 240;
+    static constexpr float VIBRATO_HZ = 5.5f;
     static constexpr double CHORD = 0.0208; // s; tyle rozjezdzaja sie akordy, dalej sa juz osobne szybkie nuty
 
     SongRouter router;
@@ -287,8 +293,9 @@ private:
             n.pitch = static_cast<float>(n.key) + c.pitchOffset();
             if (n.glide != 0.0f)
                 n.glide = std::copysign(std::max(0.0f, std::abs(n.glide) - c.glideRate() * DT), n.glide);
-            if (c.modulation > 0) // GM2: 50 centow przy pelnej modulacji
-                n.pitch += 0.5f * static_cast<float>(c.modulation) / 127.0f * std::sin(6.2832f * 5.5f * age);
+            n.vibrato = 0.5f * static_cast<float>(c.modulation) / 127.0f; // GM2: 50 centow przy pelnej modulacji
+            if (c.modulation > 0)
+                n.pitch += n.vibrato * std::sin(6.2832f * VIBRATO_HZ * age);
             n.envelope = n.program->envelopeDb(age, n.key);
             if (n.releaseTime >= 0.0 && time > n.releaseTime)
                 n.envelope -= midi.channels[static_cast<size_t>(n.channel)].releaseRate(n.program->releaseRate) * static_cast<float>(time - n.releaseTime);
@@ -320,7 +327,10 @@ private:
             v.key = n.key;
             v.program = n.program;
             v.sounding = n.sounding;
-            v.arpeggio = n.arpeggio;
+            v.chord = chordOf(n);
+            v.steady = static_cast<float>(n.key) + midi.channels[static_cast<size_t>(n.channel)].pitchOffset();
+            v.glide = n.glide;
+            v.vibrato = n.vibrato;
             v.duty = dutyOf(n);
             v.pitch = n.pitch + n.glide;
             v.detune = n.detune;
@@ -411,6 +421,21 @@ private:
                 count++;
             }
         return !shared || static_cast<int>(time * 60.0 + 0.01) % count == place;
+    }
+
+    // Nuty, ktore dziela kanal z ta; puste, gdy gra sama.
+    Voice::Chord chordOf(const Note& n) const {
+        Voice::Chord c;
+        bool shared = false;
+        for (const Note& o : notes) {
+            if (o.voice != n.voice || c.size >= static_cast<int>(c.keys.size())) continue;
+            shared |= o.arpeggio;
+            c.keys[static_cast<size_t>(c.size++)] = static_cast<int8_t>(o.key);
+            c.newest = std::max(c.newest, o.id);
+        }
+        if (!shared || c.size < 2) return {};
+        std::ranges::sort(c.keys.begin(), c.keys.begin() + c.size);
+        return c;
     }
 
     // Krzywa GM, proporcje instrumentow i wysokosci z Sound Canvas VA, do tego obwiednia instrumentu.

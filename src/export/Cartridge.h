@@ -20,6 +20,8 @@ struct Options {
     bool screen = true, pad = true; // tylko .nes
 };
 
+struct TooBig : std::runtime_error { using std::runtime_error::runtime_error; };
+
 struct Info {
     size_t bytes = 0, songBytes = 0, sampleBytes = 0;
     int chapters = 0;
@@ -98,7 +100,7 @@ public:
             if (needed <= room) return;
             if (length > total) break;
         }
-        throw std::runtime_error("the song needs " + std::to_string(needed / 1024) + " KB and the cartridge holds 256 KB; choose a lower tick rate");
+        throw TooBig("the song needs " + std::to_string(needed / 1024) + " KB and " + (nsf ? "an NSF file holds 1024 KB" : "the cartridge holds 256 KB") + "; choose a lower tick rate");
     }
 
     std::vector<uint8_t> nsfFile() const {

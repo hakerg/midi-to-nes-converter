@@ -1,6 +1,6 @@
 """Test calosciowy: laduje plugin prawdziwym hostem foo_midi (vsthost64.exe), gra MIDI po tym samym
-protokole potokowym co foobar2000 i porownuje dzwiek z narzedziem `render`.
-Uzycie: host_test.py <vsthost64.exe> <NesVrc6.dll> <render.exe> <plik.mid> [sekundy] [wynik.wav]
+protokole potokowym co foobar2000 i porownuje dzwiek z `NesVrc6Export --live`.
+Uzycie: host_test.py <vsthost64.exe> <NesVrc6.dll> <NesVrc6Export.exe> <plik.mid> [sekundy] [wynik.wav]
 Zapisane ustawienia wracaja do hosta przed graniem, a okno wtyczki musi byc zgloszone.
 HOST_TEST_SHOW=<obraz.bmp>: po zagraniu otwiera okno w DRUGIM procesie hosta, jak robi to foo_midi, i zapisuje jego obraz."""
 import os, struct, subprocess, sys, tempfile, time
@@ -63,9 +63,9 @@ if os.environ.get('HOST_TEST_SHOW'): show(os.environ['HOST_TEST_SHOW'])
 send(0); code = p.wait(10)
 x = np.concatenate(out); assert len(x) == total and np.isfinite(x).all() and (x[:, 0] == x[:, 1]).all()
 w = os.path.join(tempfile.gettempdir(), 'host_test_%d.wav' % os.getpid())
-subprocess.run([render, midi, w, str(total / SR), str(SR)], check=True, stdout=subprocess.DEVNULL); r = wavfile.read(w)[1]; os.remove(w)
+subprocess.run([render, '--live', '-y', '-o', w, '--seconds', str(total / SR), midi], check=True, stdout=subprocess.DEVNULL); r = wavfile.read(w)[1] / 2**31; os.remove(w)
 k = min(len(r), total); err = float(np.abs(r[:k] - x[:k, 0]).max()); c = float(np.corrcoef(r[:k], x[:k, 0])[0, 1])
-print('zagrane %.1f s, szczyt %.2f, najwolniejszy blok %.2f ms, korelacja z render %.6f, max roznica %.4f, kod wyjscia %s' % (total / SR, np.abs(x).max(), slow * 1000, c, err, code))
+print('zagrane %.1f s, szczyt %.2f, najwolniejszy blok %.2f ms, korelacja z eksportem %.6f, max roznica %.4f, kod wyjscia %s' % (total / SR, np.abs(x).max(), slow * 1000, c, err, code))
 if len(sys.argv) > 6: wavfile.write(sys.argv[6], SR, x)
-assert np.abs(x).max() > .05 and c > .98, 'dzwiek z hosta rozni sie od render'
+assert np.abs(x).max() > .05 and c > .98, 'dzwiek z hosta rozni sie od eksportu'
 print('OK')

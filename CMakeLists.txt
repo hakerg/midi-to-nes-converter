@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(NesVrc6Vsti LANGUAGES CXX)
+project(NesVrc6Vsti LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # Wszystko statycznie: host foobara nie znajdzie bibliotek MinGW.
-add_compile_options(-Wall -Wextra -O2)
+add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall$<SEMICOLON>-Wextra$<SEMICOLON>-O2>)
 add_link_options(-static -static-libgcc -static-libstdc++)
 
 if(EXISTS ${CMAKE_SOURCE_DIR}/src/vst/Plugin.cpp)
@@ -18,8 +18,11 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/src/vst/Plugin.cpp)
     target_link_libraries(NesVrc6 PRIVATE gdi32 user32)
 endif()
 
-add_executable(render tools/render.cpp)
-target_link_options(render PRIVATE -municode)
+# Eksport do plikow: okno albo wiersz polecen
+add_executable(NesVrc6Export src/app/main.cpp src/app/app.rc)
+target_link_options(NesVrc6Export PRIVATE -municode)
+target_link_libraries(NesVrc6Export PRIVATE gdi32 user32 ole32 uuid shell32 dwmapi)
+
 enable_testing()
 add_executable(robustness_test EXCLUDE_FROM_ALL tests/robustness_test.cpp)
 target_compile_definitions(robustness_test PRIVATE _GLIBCXX_ASSERTIONS)
@@ -29,6 +32,9 @@ add_executable(plugin_test EXCLUDE_FROM_ALL tests/plugin_test.cpp)
 target_link_options(plugin_test PRIVATE -municode)
 target_link_libraries(plugin_test PRIVATE gdi32 user32)
 add_test(NAME plugin COMMAND plugin_test $<TARGET_FILE:NesVrc6>)
+add_executable(export_test EXCLUDE_FROM_ALL tests/export_test.cpp)
+target_link_options(export_test PRIVATE -municode)
+add_test(NAME export COMMAND export_test $<TARGET_FILE:NesVrc6Export>)
 
 # Testy z emulatorem NitroNES: zgodnosc ukladu oraz wyeksportowanych plikow NSF i .nes
 set(NITRONES_DIR "${CMAKE_SOURCE_DIR}/../NitroNES" CACHE PATH "Repozytorium NitroNES")
