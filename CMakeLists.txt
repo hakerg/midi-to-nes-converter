@@ -30,10 +30,15 @@ target_link_options(plugin_test PRIVATE -municode)
 target_link_libraries(plugin_test PRIVATE gdi32 user32)
 add_test(NAME plugin COMMAND plugin_test $<TARGET_FILE:NesVrc6>)
 
-# Test zgodnosci ukladu z emulatorem, z ktorego pochodzi
+# Testy z emulatorem NitroNES: zgodnosc ukladu oraz wyeksportowanych plikow NSF i .nes
 set(NITRONES_DIR "${CMAKE_SOURCE_DIR}/../NitroNES" CACHE PATH "Repozytorium NitroNES")
 if(EXISTS ${NITRONES_DIR}/src/core/APU.h)
     add_executable(chip_test EXCLUDE_FROM_ALL tests/chip_test.cpp)
     target_include_directories(chip_test SYSTEM PRIVATE ${NITRONES_DIR}/src)
     add_test(NAME chip COMMAND chip_test)
+    add_executable(cartridge_test EXCLUDE_FROM_ALL tests/cartridge_test.cpp ${NITRONES_DIR}/src/core/NESSystem.cpp)
+    target_include_directories(cartridge_test SYSTEM PRIVATE ${NITRONES_DIR} ${NITRONES_DIR}/src)
+    target_link_options(cartridge_test PRIVATE -municode)
+    set_source_files_properties(${NITRONES_DIR}/src/core/NESSystem.cpp PROPERTIES COMPILE_OPTIONS -w)
+    add_test(NAME cartridge COMMAND cartridge_test)
 endif()

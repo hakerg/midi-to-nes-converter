@@ -1,0 +1,114 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Obraz kartridza: kafelki (8 KB CHR), nieruchoma czesc ekranu i paleta. Uklad ekranu opisuje player/cartridge.s.
+namespace screen {
+
+// Czcionka 5x7, kolumnami od lewej, najmlodszy bit u gory; znaki 0x20-0x5F.
+inline constexpr std::array<std::array<uint8_t, 5>, 64> FONT = {{
+    {0x00, 0x00, 0x00, 0x00, 0x00}, {0x00, 0x00, 0x5F, 0x00, 0x00}, {0x00, 0x07, 0x00, 0x07, 0x00}, {0x14, 0x7F, 0x14, 0x7F, 0x14},
+    {0x24, 0x2A, 0x7F, 0x2A, 0x12}, {0x23, 0x13, 0x08, 0x64, 0x62}, {0x36, 0x49, 0x55, 0x22, 0x50}, {0x00, 0x05, 0x03, 0x00, 0x00},
+    {0x00, 0x1C, 0x22, 0x41, 0x00}, {0x00, 0x41, 0x22, 0x1C, 0x00}, {0x14, 0x08, 0x3E, 0x08, 0x14}, {0x08, 0x08, 0x3E, 0x08, 0x08},
+    {0x00, 0x50, 0x30, 0x00, 0x00}, {0x08, 0x08, 0x08, 0x08, 0x08}, {0x00, 0x60, 0x60, 0x00, 0x00}, {0x20, 0x10, 0x08, 0x04, 0x02},
+    {0x3E, 0x51, 0x49, 0x45, 0x3E}, {0x00, 0x42, 0x7F, 0x40, 0x00}, {0x42, 0x61, 0x51, 0x49, 0x46}, {0x21, 0x41, 0x45, 0x4B, 0x31},
+    {0x18, 0x14, 0x12, 0x7F, 0x10}, {0x27, 0x45, 0x45, 0x45, 0x39}, {0x3C, 0x4A, 0x49, 0x49, 0x30}, {0x01, 0x71, 0x09, 0x05, 0x03},
+    {0x36, 0x49, 0x49, 0x49, 0x36}, {0x06, 0x49, 0x49, 0x29, 0x1E}, {0x00, 0x36, 0x36, 0x00, 0x00}, {0x00, 0x56, 0x36, 0x00, 0x00},
+    {0x08, 0x14, 0x22, 0x41, 0x00}, {0x14, 0x14, 0x14, 0x14, 0x14}, {0x00, 0x41, 0x22, 0x14, 0x08}, {0x02, 0x01, 0x51, 0x09, 0x06},
+    {0x32, 0x49, 0x79, 0x41, 0x3E}, {0x7E, 0x11, 0x11, 0x11, 0x7E}, {0x7F, 0x49, 0x49, 0x49, 0x36}, {0x3E, 0x41, 0x41, 0x41, 0x22},
+    {0x7F, 0x41, 0x41, 0x22, 0x1C}, {0x7F, 0x49, 0x49, 0x49, 0x41}, {0x7F, 0x09, 0x09, 0x09, 0x01}, {0x3E, 0x41, 0x49, 0x49, 0x7A},
+    {0x7F, 0x08, 0x08, 0x08, 0x7F}, {0x00, 0x41, 0x7F, 0x41, 0x00}, {0x20, 0x40, 0x41, 0x3F, 0x01}, {0x7F, 0x08, 0x14, 0x22, 0x41},
+    {0x7F, 0x40, 0x40, 0x40, 0x40}, {0x7F, 0x02, 0x0C, 0x02, 0x7F}, {0x7F, 0x04, 0x08, 0x10, 0x7F}, {0x3E, 0x41, 0x41, 0x41, 0x3E},
+    {0x7F, 0x09, 0x09, 0x09, 0x06}, {0x3E, 0x41, 0x51, 0x21, 0x5E}, {0x7F, 0x09, 0x19, 0x29, 0x46}, {0x46, 0x49, 0x49, 0x49, 0x31},
+    {0x01, 0x01, 0x7F, 0x01, 0x01}, {0x3F, 0x40, 0x40, 0x40, 0x3F}, {0x1F, 0x20, 0x40, 0x20, 0x1F}, {0x3F, 0x40, 0x38, 0x40, 0x3F},
+    {0x63, 0x14, 0x08, 0x14, 0x63}, {0x07, 0x08, 0x70, 0x08, 0x07}, {0x61, 0x51, 0x49, 0x45, 0x43}, {0x00, 0x7F, 0x41, 0x41, 0x00},
+    {0x02, 0x04, 0x08, 0x10, 0x20}, {0x00, 0x41, 0x41, 0x7F, 0x00}, {0x04, 0x02, 0x01, 0x02, 0x04}, {0x40, 0x40, 0x40, 0x40, 0x40},
+}};
+
+inline constexpr std::array<uint8_t, 32> PALETTE = {
+    0x0F, 0x2C, 0x27, 0x2A, 0x0F, 0x00, 0x10, 0x30, 0x0F, 0x00, 0x30, 0x2C, 0x0F, 0x00, 0x30, 0x2C,  // rolka, klawisze, napisy
+    0x0F, 0x2C, 0x2C, 0x2C, 0x0F, 0x27, 0x27, 0x27, 0x0F, 0x2A, 0x2A, 0x2A, 0x0F, 0x16, 0x16, 0x26}; // duszki: pulse, pila, trojkat, znaki
+
+using Tile = std::array<std::array<uint8_t, 8>, 8>; // [wiersz][kolumna], kolor 0..3
+
+class Builder {
+public:
+    std::array<uint8_t, 0x2000> chr{};
+    std::array<uint8_t, 0x400> names{};
+
+    // `base`: klawisz MIDI pierwszej kolumny rolki.
+    Builder(std::string_view title, int seconds, int base, bool pad) {
+        for (int i = 0; i < 256; i++) store(i, rollTile(i));
+        for (int level = 0; level <= 8; level++) store(256 + METER + level, tile([&](int y, int x) { return y < 1 || y > 6 ? 0 : x < level ? 3 : 1; }));
+        for (int d = 0; d <= 10; d++) store(256 + DIGIT + d, letter(static_cast<char>('0' + d), 2)); // 10 = dwukropek
+        store(256 + KEY, tile([](int, int x) { return x < 3 ? 1 : 0; }));
+        store(256 + CURSOR, tile([](int y, int) { return y == 7 ? 3 : 0; }));
+        store(256 + CROSS, tile([](int y, int x) { return y < 7 && (x == y || x == 6 - y) ? 1 : 0; }));
+        for (int y = 0; y < 3; y++)
+            for (int x = 0; x < 32; x++) put(23 + y, x, tile([&](int ty, int tx) { return keyboard(y * 8 + ty, x * 8 + tx, base); }));
+        text(26, 1, title.substr(0, 19), 2);
+        text(26, 26, "/" + time(seconds), 1);
+        const std::array<const char*, 8> channels = {"P1", "P2", "TR", "NS", "DM", "V1", "V2", "SW"};
+        for (int c = 0; c < 8; c++) text(27, c * 4, channels[static_cast<size_t>(c)], 2);
+        if (pad) text(28, 1, "START PLAY <> JUMP SEL A B MUTE", 1);
+        for (size_t i = 0; i < 64; i++) names[0x3C0 + i] = i >= 56 ? 0xAA : i >= 48 ? 0xA5 : 0x55; // napisy od wiersza 26, wyzej klawiatura
+    }
+
+private:
+    enum : int { METER = 1, DIGIT = 10, KEY = 24, CURSOR = 25, CROSS = 26, FREE = 32 };
+    int used = FREE;
+
+    static std::string time(int s) {
+        const auto two = [](int v) { return std::string{static_cast<char>('0' + v / 10 % 10), static_cast<char>('0' + v % 10)}; };
+        return two(s / 60) + ":" + two(s % 60);
+    }
+    template <class F> static Tile tile(F color) {
+        Tile t{};
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 8; x++) t[static_cast<size_t>(y)][static_cast<size_t>(x)] = static_cast<uint8_t>(color(y, x));
+        return t;
+    }
+    static Tile letter(char c, int color) {
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 32);
+        const auto& glyph = FONT[c < 0x20 || c > 0x5F ? 0 : static_cast<size_t>(c - 0x20)];
+        return tile([&](int y, int x) { return x >= 1 && x <= 5 && y < 7 && glyph[static_cast<size_t>(x - 1)] >> y & 1 ? color : 0; });
+    }
+    static Tile rollTile(int i) { // po dwa bity: lewa gora, prawa gora, lewy dol, prawy dol
+        return tile([&](int y, int x) { return x % 4 == 3 ? 0 : i >> ((y / 4 * 2 + x / 4) * 2) & 3; });
+    }
+    static int keyboard(int y, int x, int base) {
+        if (y < 3) return 0;
+        const auto black = [](int key) { return (1 << ((key % 12 + 12) % 12) & 0b010101001010) != 0; };
+        const int key = base + x / 4, inside = x % 4;
+        if (y < 15 && black(key)) return inside == 3 ? 0 : 1;
+        // Bialy klawisz konczy sie w polowie czarnego albo tam, gdzie styka sie z nastepnym bialym.
+        const bool edge = black(key) ? inside == 1 && y >= 15 : inside == 3 && !black(key + 1);
+        return edge ? 1 : y >= 22 ? 2 : 3;
+    }
+    void store(int at, const Tile& t) {
+        for (size_t y = 0; y < 8; y++)
+            for (size_t x = 0; x < 8; x++) {
+                chr[static_cast<size_t>(at) * 16 + y] |= static_cast<uint8_t>((t[y][x] & 1) << (7 - x));
+                chr[static_cast<size_t>(at) * 16 + 8 + y] |= static_cast<uint8_t>((t[y][x] >> 1) << (7 - x));
+            }
+    }
+    void put(int row, int column, const Tile& t) {
+        const size_t at = static_cast<size_t>(256 + used) * 16;
+        store(256 + used, t);
+        const auto equal = [&](int i) { return std::equal(chr.begin() + 0x1000 + i * 16, chr.begin() + 0x1010 + i * 16, chr.begin() + static_cast<long long>(at)); };
+        int same = equal(0) ? 0 : FREE;
+        while (!equal(same)) same++;
+        if (same == used) used++;
+        else std::fill_n(chr.begin() + static_cast<long long>(at), 16, uint8_t{0});
+        names[static_cast<size_t>(row * 32 + column)] = static_cast<uint8_t>(same);
+    }
+    void text(int row, int column, std::string_view s, int color) {
+        for (const char c : s)
+            if (column < 32) put(row, column++, letter(c, color));
+    }
+};
+
+} // namespace screen

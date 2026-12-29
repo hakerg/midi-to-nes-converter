@@ -19,6 +19,11 @@ struct Voice {
     int duty = 3;         // skala VRC6
     int muteTicks = 0;    // krotka przerwa rozdzielajaca powtorzone dzwieki
     float detune = 0.0f;  // centy
+    // Skad ta wysokosc; dla eksportu, ktory zapisuje nuty zamiast rejestrow.
+    int key = 0;
+    const Program* program = nullptr;
+    bool sounding = true;   // klawisz albo pedal
+    bool arpeggio = false;
 };
 
 struct DrumHit {
@@ -33,7 +38,7 @@ struct DrumHit {
     bool keyDown = true;       // tylko dzwieki trwajace
     double releasedAt = 1e18;
 
-    int frame(double now) const { return static_cast<int>((std::min(now, releasedAt) - start) * 60.0); }
+    int frame(double now) const { return static_cast<int>((std::min(now, releasedAt) - start) * 60.0 + 0.01); }
     float envelope(double now) const { // kanal szumu
         const float after = now <= releasedAt ? 0.0f : static_cast<float>((now - releasedAt) * 60.0);
         return sound->envelope(frame(now)) * (after <= 0.0f ? 1.0f : std::max(0.0f, 1.0f - after / static_cast<float>(std::max(1, sound->releaseFrames))));
@@ -45,13 +50,13 @@ struct DrumHit {
 
 // ============================================================================
 // Zamienia strumien MIDI na stan kanalow NES. Nie wytwarza dzwieku.
-// 240 Hz zamiast 60: przydzial jest rownie dobry, a atak spoznia sie najwyzej o 4 ms, nie o 17.
+// 240 taktow na sekunde zamiast 60: atak spoznia sie najwyzej o 4 ms, nie o 17. Ocena AI spada o 0,018, gdy nuty wchodza
+// co 1/60 s; przy 120 Hz nie traci nic. Inny takt wybiera tylko eksport.
 // ============================================================================
 class Arranger {
 public:
     static constexpr int TICK_RATE = 240;
-    static constexpr float DT = 1.0f / TICK_RATE;
-    static constexpr double CHORD = 5.0 / TICK_RATE; // 21 ms: tyle rozjezdzaja sie akordy, dalej sa juz osobne szybkie nuty
+    static constexpr double CHORD = 0.0208; // s; tyle rozjezdzaja sie akordy, dalej sa juz osobne szybkie nuty
 
     SongRouter router;
     MidiState midi;
@@ -70,6 +75,8 @@ public:
         time = 0.0;
         dirty = false;
     }
+
+    void setTickRate(double hz) { DT = static_cast<float>(1.0 / hz), step = 1.0 / hz, muteTicks = std::max(1, static_cast<int>(std::lround(hz / 120.0))); }
 
     void midiMessage(uint8_t status, uint8_t d1, uint8_t d2) {
         const int ch = status & 0x0F;
@@ -135,7 +142,7 @@ public:
         std::erase_if(held, [this](const DrumHit& s) { return s.over(time); });
         for (DrumHit& s : held) setAmplitude(s);
         if (noiseHit.sound) setAmplitude(noiseHit);
-        time += DT;
+        time += step;
     }
 
     bool idle() const { return notes.empty() && !noiseHit.sound && !sampleHit.sound && held.empty(); }
@@ -306,10 +313,14 @@ private:
             used[static_cast<size_t>(n.voice)] = true;
             const float amplitude = n.amplitude;
             if (v.noteId != n.id) {
-                v.muteTicks = v.amplitude > 0.0f && n.glide == 0.0f && std::abs(v.pitch - n.pitch) < 0.5f ? 2 : 0;
+                v.muteTicks = v.amplitude > 0.0f && n.glide == 0.0f && std::abs(v.pitch - n.pitch) < 0.5f ? muteTicks : 0;
                 v.noteId = n.id;
                 v.channel = n.channel;
             }
+            v.key = n.key;
+            v.program = n.program;
+            v.sounding = n.sounding;
+            v.arpeggio = n.arpeggio;
             v.duty = dutyOf(n);
             v.pitch = n.pitch + n.glide;
             v.detune = n.detune;
@@ -463,6 +474,9 @@ private:
     std::vector<Note> notes;
     std::vector<DrumHit> held; // dzwieki kanalu szumu, ktore trwaja do puszczenia klawisza
     double time = 0.0;
+    double step = 1.0 / TICK_RATE; // s, jeden takt
+    float DT = 1.0f / TICK_RATE;
+    int muteTicks = 2; // 8 ms
     int lastId = 0;
     bool dirty = false;
 };

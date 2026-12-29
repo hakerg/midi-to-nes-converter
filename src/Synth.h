@@ -12,8 +12,11 @@ public:
     Arranger arranger;
     float gain = 0.7f;
 
-    void init(double rate) {
-        framesPerTick = rate / Arranger::TICK_RATE;
+    // `ticks` to liczba taktow silnika na sekunde; wtyczka gra zawsze 240.
+    void init(double rate, double ticks = Arranger::TICK_RATE) {
+        tickRate = ticks;
+        arranger.setTickRate(ticks);
+        framesPerTick = rate / ticks;
         chip.init(rate, static_cast<int>(framesPerTick) + 2);
         dcBlocker.init(rate);
         reset();
@@ -25,23 +28,30 @@ public:
         dcBlocker.reset();
         periods.fill(0);
         lastSample = 0;
+        sinceRest = 0.0;
         untilTick = 0.0;
     }
 
     int period(size_t voice) const { return periods[voice]; }
+    int sampleLevel() const { return chip.sampleLevel(); }
 
     void midiMessage(uint8_t status, uint8_t d1, uint8_t d2) { arranger.midiMessage(status, d1, d2); }
     void sysEx(std::span<const uint8_t> data) { arranger.sysEx(data); }
 
     // Gra `frames` probek mono. Przed kazdym taktem wola `events(probka)`, by przyjac (midiMessage,
-    // sysEx) zdarzenia, ktore do tej chwili nadeszly.
+    // sysEx) zdarzenia, ktore do tej chwili nadeszly, a po takcie `ticked(stan ukladu)`.
     template <class Events> void render(float* out, int frames, Events&& events) {
+        render(out, frames, events, [](const ChipState&) {});
+    }
+    template <class Events, class Ticked> void render(float* out, int frames, Events&& events, Ticked&& ticked) {
         int done = 0;
         while (done < frames) {
             if (untilTick < 1.0) {
                 events(done);
                 arranger.tick();
-                writeRegisters();
+                const ChipState state = nextState();
+                chip.write(state);
+                ticked(state);
                 untilTick += framesPerTick;
             }
             const int run = std::min(frames - done, static_cast<int>(untilTick));
@@ -64,61 +74,74 @@ private:
         return std::max(0.0, p);
     }
 
-    static int volumeOf(float amplitude) { // cicha nuta gra najcichszym stopniem, zamiast znikac
-        return amplitude <= 0.0f ? 0 : std::clamp(static_cast<int>(std::lround(amplitude * 15.0f)), 1, 15);
+    static uint8_t volumeOf(float amplitude) { // cicha nuta gra najcichszym stopniem, zamiast znikac
+        return static_cast<uint8_t>(amplitude <= 0.0f ? 0 : std::clamp(static_cast<int>(std::lround(amplitude * 15.0f)), 1, 15));
     }
 
-    void writeRegisters() {
+    ChipState nextState() {
+        ChipState out;
         for (size_t i = 0; i < MELODIC_VOICES; i++) {
             const Voice& v = arranger.voices[i];
             if (v.noteId == 0)
                 continue;
             const double clock = i == SAW ? SAW_CLOCK : i == TRIANGLE ? TRIANGLE_CLOCK : PULSE_CLOCK;
             const int longest = i == PULSE1 || i == PULSE2 || i == TRIANGLE ? 0x7FF : 0xFFF;
-            periods[i] = std::min(longest, static_cast<int>(std::lround(periodFor(clock, v.pitch + v.detune / 100.0f, longest))));
+            periods[i] = static_cast<uint16_t>(std::min(longest, static_cast<int>(std::lround(periodFor(clock, v.pitch + v.detune / 100.0f, longest)))));
         }
-
-        for (int i = 0; i < 2; i++) {
-            const Voice& v = arranger.voices[static_cast<size_t>(PULSE1 + i)];
-            chip.setPulse(i, v.duty >= 6 ? 2 : v.duty >= 3 ? 1 : 0, volumeOf(v.amplitude), periods[static_cast<size_t>(PULSE1 + i)]);
+        for (size_t i = 0; i < 2; i++) {
+            const Voice& v = arranger.voices[PULSE1 + i];
+            const uint16_t period = periods[PULSE1 + i];
+            out.pulse[i] = {.duty = static_cast<uint8_t>(v.duty >= 6 ? 2 : v.duty >= 3 ? 1 : 0), .volume = volumeOf(period < 8 ? 0.0f : v.amplitude), .period = period};
             // Pulse VRC6 jest w mikserze o 24% glosniejszy od pulse 2A03.
-            const Voice& w = arranger.voices[static_cast<size_t>(VRC_PULSE1 + i)];
-            chip.setVrcPulse(i, w.duty, volumeOf(w.amplitude * 0.87f), periods[static_cast<size_t>(VRC_PULSE1 + i)]);
+            const Voice& w = arranger.voices[VRC_PULSE1 + i];
+            out.vrcPulse[i] = {.duty = static_cast<uint8_t>(w.duty), .volume = volumeOf(w.amplitude * 0.87f), .period = periods[VRC_PULSE1 + i]};
         }
         const float saw = arranger.voices[SAW].amplitude;
-        chip.setSaw(saw <= 0.0f ? 0 : std::clamp(static_cast<int>(std::lround(saw * 30.0f)), 2, 42), periods[SAW]);
-        chip.setTriangle(arranger.voices[TRIANGLE].amplitude > 0.0f, periods[TRIANGLE]);
-        writeNoise();
-        writeSample();
+        out.saw = {.rate = static_cast<uint8_t>(saw <= 0.0f ? 0 : std::clamp(static_cast<int>(std::lround(saw * 30.0f)), 2, 42)), .period = periods[SAW]};
+        out.triangle = {.on = arranger.voices[TRIANGLE].amplitude > 0.0f && periods[TRIANGLE] >= 2, .period = periods[TRIANGLE]};
+        out.noise = noiseState();
+        sampleState(out);
+        return out;
     }
 
-    void writeNoise() {
+    ChipState::Noise noiseState() const {
         const DrumHit* hit = arranger.noise();
-        if (!hit) {
-            chip.setNoise(0, 0, false);
-            return;
-        }
+        if (!hit) return {};
         const DrumSound& s = *hit->sound;
         const int frame = hit->frame(arranger.now());
         const int drop = s.pitchDrop ? (frame < 2 ? 2 : frame < 4 ? 1 : 0) : 0;
         const int volume = s.held() ? static_cast<int>(std::lround(hit->envelope(arranger.now()) * static_cast<float>(volumeOf(hit->peak())))) // od ciszy
                                     : volumeOf(hit->level(arranger.now()));
-        chip.setNoise(volume, std::min(15, s.noisePeriod + drop), s.shortMode);
+        return {.volume = static_cast<uint8_t>(volume), .period = static_cast<uint8_t>(std::min(15, s.noisePeriod + drop)), .shortMode = s.shortMode};
     }
 
-    void writeSample() {
+    void sampleState(ChipState& out) {
         const DrumHit& hit = arranger.sampleHit;
-        if (hit.hitId != lastSample && hit.sound)
-            chip.playSample(hit.sound->sample, hit.sound->rate);
-        else if (!hit.sound && chip.samplePlaying())
-            chip.stopSample();
+        out.level = static_cast<uint8_t>(chip.sampleLevel());
+        if (hit.hitId != lastSample && hit.sound) {
+            out.dpcm = ChipState::Dpcm::Play;
+            out.sample = hit.sound->sample;
+            out.sampleRate = static_cast<uint8_t>(hit.sound->rate);
+        } else if (!hit.sound && chip.samplePlaying()) {
+            out.dpcm = ChipState::Dpcm::Stop;
+        }
         lastSample = hit.hitId;
-        if (++sinceRest >= 8) sinceRest = 0, chip.restSample(); // 30 krokow na sekunde: nie slychac
+        // Miedzy probkami poziom wraca na srodek o jeden krok 30 razy na sekunde: nie slychac.
+        sinceRest += REST_STEPS / tickRate;
+        if (sinceRest < 1.0 || out.dpcm == ChipState::Dpcm::Play) return;
+        sinceRest -= 1.0;
+        if (const int level = chip.restedLevel(); out.dpcm == ChipState::Dpcm::None && level != chip.sampleLevel()) {
+            out.dpcm = ChipState::Dpcm::Level;
+            out.level = static_cast<uint8_t>(level);
+        }
     }
 
+    static constexpr double REST_STEPS = 30.0;
     NesChip chip;
     DcBlocker dcBlocker;
-    std::array<int, MELODIC_VOICES> periods{};
-    int lastSample = 0, sinceRest = 0;
+    std::array<uint16_t, MELODIC_VOICES> periods{};
+    int lastSample = 0;
+    double sinceRest = 0.0;
+    double tickRate = Arranger::TICK_RATE;
     double framesPerTick = 0.0, untilTick = 0.0;
 };

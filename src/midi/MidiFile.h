@@ -6,11 +6,13 @@
 #include <iterator>
 #include <set>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 // Czytnik Standard MIDI File: splaszcza sciezki do jednej listy z czasem w sekundach.
 struct MidiFileEvent {
     double seconds = 0.0;
+    double beat = 0.0; // cwiercnuty od poczatku
     uint8_t status = 0, d1 = 0, d2 = 0;
     int port = -1;              // -1 = wszystkie
     std::vector<uint8_t> sysex; // z bajtem F0
@@ -20,6 +22,13 @@ class MidiFile {
 public:
     std::vector<MidiFileEvent> events;
     double duration = 0.0;
+    // Zmiany tempa i metrum, zawsze z wpisem na poczatku. Beat to cwiercnuta.
+    struct Tempo { double beat = 0.0, seconds = 0.0, bpm = 120.0; };
+    struct Meter { double beat = 0.0; int numerator = 4, denominator = 4; double bar() const { return 4.0 * numerator / denominator; } };
+    std::vector<Tempo> tempos{{}};
+    std::vector<Meter> meters{{}};
+    std::string title;
+
     std::set<int> ports; // porty, na ktorych graja nuty poza perkusja (kanal 10)
 
     explicit MidiFile(const std::filesystem::path& path) {
@@ -42,17 +51,29 @@ public:
             p = end;
         }
         std::ranges::stable_sort(raw, {}, &Raw::tick);
+        const double ticksPerBeat = division & 0x8000 ? 0.5 * (256 - (division >> 8)) * (division & 0xFF) : division;
         double seconds = 0.0, tickSeconds = division & 0x8000 ? 1.0 / ((256 - (division >> 8)) * (division & 0xFF)) : 0.5 / division;
         uint64_t last = 0;
         for (Raw& r : raw) {
             seconds += static_cast<double>(r.tick - last) * tickSeconds;
             last = r.tick;
             if (r.tempo) {
-                if (!(division & 0x8000))
+                if (!(division & 0x8000)) {
                     tickSeconds = r.tempo * 1e-6 / division;
+                    const double beat = static_cast<double>(r.tick) / ticksPerBeat;
+                    if (tempos.back().beat >= beat) tempos.pop_back();
+                    tempos.push_back({beat, seconds, 6e7 / r.tempo});
+                }
+                continue;
+            }
+            if (r.numerator) {
+                const double beat = static_cast<double>(r.tick) / ticksPerBeat;
+                if (meters.back().beat >= beat) meters.pop_back();
+                meters.push_back({beat, r.numerator, r.denominator});
                 continue;
             }
             r.event.seconds = seconds;
+            r.event.beat = static_cast<double>(r.tick) / ticksPerBeat;
             events.push_back(std::move(r.event));
         }
         duration = seconds;
@@ -64,6 +85,7 @@ private:
         uint64_t tick = 0;
         uint32_t tempo = 0;
         MidiFileEvent event;
+        int numerator = 0, denominator = 4;
     };
     std::vector<uint8_t> data;
 
@@ -100,6 +122,10 @@ private:
                 const uint32_t n = vlq(p, end);
                 if (type == 0x51 && n >= 3 && p + 3 <= end)
                     out.push_back({tick, static_cast<uint32_t>(data[p] << 16 | data[p + 1] << 8 | data[p + 2]), {}});
+                if (type == 0x58 && n >= 2 && p + 2 <= end && data[p] && data[p] <= 32 && data[p + 1] <= 5)
+                    out.push_back({tick, 0, {}, data[p], 1 << data[p + 1]});
+                if (type == 0x03 && title.empty() && p + n <= end)
+                    title.assign(data.begin() + static_cast<long long>(p), data.begin() + static_cast<long long>(p + n));
                 if (type == 0x21 && n >= 1 && p < end)
                     port = data[p];
                 p += n;

@@ -1,5 +1,6 @@
 #pragma once
 #include "BlipBuffer.h"
+#include "ChipState.h"
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -63,11 +64,11 @@ public:
         dmc.counter = dmc.reload;
     }
     void stopSample() { dmc.data = {}; }
+    void setSampleLevel(int level) { dmc.level = level; }
+    int sampleLevel() const { return dmc.level; }
     // Miedzy probkami poziom DPCM (rejestr $4011) wraca po kroku na srodek. Bez tego zostawal tam, gdzie skonczyl sie ostatni beben,
     // a od niego zalezy glosnosc trojkata i szumu (mikser jest nieliniowy) i to, czy nastepna probka zmiesci sie w zakresie.
-    void restSample() {
-        if (!dmc.active()) dmc.level += (dmc.level < DMC_REST) - (dmc.level > DMC_REST);
-    }
+    int restedLevel() const { return dmc.active() ? dmc.level : dmc.level + (dmc.level < DMC_REST) - (dmc.level > DMC_REST); }
     bool samplePlaying() const { return !dmc.data.empty(); }
 
     // duty: 0..7, volume 0..15, period 12 bitow
@@ -81,6 +82,23 @@ public:
     void setSaw(int rate, int period) {
         saw.rate = static_cast<uint8_t>(rate);
         saw.reload = period + 1;
+    }
+
+    void write(const ChipState& s) {
+        for (int i = 0; i < 2; i++) {
+            const auto &p = s.pulse[static_cast<size_t>(i)], &v = s.vrcPulse[static_cast<size_t>(i)];
+            setPulse(i, p.duty, p.volume, p.period);
+            setVrcPulse(i, v.duty, v.volume, v.period);
+        }
+        setSaw(s.saw.rate, s.saw.period);
+        setTriangle(s.triangle.on, s.triangle.period);
+        setNoise(s.noise.volume, s.noise.period, s.noise.shortMode);
+        switch (s.dpcm) {
+        case ChipState::Dpcm::Play: playSample(s.sample, s.sampleRate); break;
+        case ChipState::Dpcm::Stop: stopSample(); break;
+        case ChipState::Dpcm::Level: setSampleLevel(s.level); break;
+        case ChipState::Dpcm::None: break;
+        }
     }
 
     void render(float* out, int frames, float gain) {

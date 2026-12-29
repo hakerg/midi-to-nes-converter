@@ -15,10 +15,14 @@ public:
     using Song = std::vector<Arrangement>;
     std::shared_ptr<const Song> song;
     bool vrc6 = true;
+    bool fromStart = false; // silnik gra plik od poczatku, wiec miejsce jest znane; tak dziala eksport
     int planned = 0, guessed = 0; // ile nut z planu, ile spoza pliku
 
     // Wzmocnienie utworu; poza znanym miejscem srednie, jakie wychodzi w utworach.
-    float gain() const { return std::pow(10.0f, (places.empty() ? 1.0f : places.back().plan->gain) / 20.0f); }
+    float gain() const {
+        const Arrangement* plan = fromStart && song && !song->empty() ? &song->front() : places.empty() ? nullptr : places.back().plan;
+        return std::pow(10.0f, (plan ? plan->gain : 1.0f) / 20.0f);
+    }
 
     void reset() {
         places.clear();
@@ -68,6 +72,11 @@ private:
     }
 
     Found lookUp(const Note& n) const {
+        if (fromStart && song) {
+            for (const Arrangement& plan : *song)
+                if (const int i = plan.find(n.channel, n.key, n.start); i >= 0) return {&plan, i};
+            return {};
+        }
         for (size_t k = places.size(); k-- > 0;)
             if (places[k].from <= n.start + 0.013) {
                 const int i = places[k].plan->find(n.channel, n.key, n.start + places[k].offset);
@@ -78,6 +87,7 @@ private:
 
     // Upewnia sie, ze wiadomo, gdzie w utworze sa te nuty. false = nie wiadomo.
     bool follow(const std::vector<Note>& notes, double now) {
+        if (fromStart) return true;
         std::vector<const Note*> fresh, lost;
         for (const Note& n : notes)
             if (!n.decided) fresh.push_back(&n);
