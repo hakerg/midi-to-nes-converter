@@ -175,6 +175,7 @@ public:
                                     rounded(std::max(0.0, now - s.start) * 1000.0, detail.milliseconds)};
             if (now - s.start < step / 2 || layer.peak() >= detail.quietestTail) mix.push_back(layer);
         }
+        if (detail.single && mix.size() > 1) mix = {*std::ranges::max_element(mix, {}, &dpcm::Layer::peak)};
         return mix;
     }
 

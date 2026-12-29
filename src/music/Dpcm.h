@@ -76,8 +76,9 @@ struct Layer {
 struct Detail {
     int decibels = 1, milliseconds = 1; // zaokraglenie glosnosci i polozenia ogona
     float quietestTail = 1.0f / 31.0f;  // cichszych ogonow nie ma w miksie; 1/31 to jeden krok licznika
+    bool single = false;                // z uderzen w jednej chwili tylko najglosniejsze
 };
-inline constexpr std::array DETAILS = {Detail{}, Detail{2, 8, 0.06f}, Detail{3, 16, 0.12f}, Detail{4, 33, 0.25f}, Detail{4, 1, 9.0f}, Detail{8, 1, 9.0f}};
+inline constexpr std::array DETAILS = {Detail{}, Detail{2, 8, 0.06f}, Detail{3, 16, 0.12f}, Detail{4, 33, 0.25f}, Detail{4, 1, 9.0f}, Detail{8, 1, 9.0f}, Detail{8, 1, 9.0f, true}, Detail{16, 1, 9.0f, true}};
 
 inline std::vector<uint8_t> convert(const std::vector<Layer>& layers) {
     struct Voice { const RawSound* sound; double at, step, end; float gain; };
