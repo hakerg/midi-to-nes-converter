@@ -379,7 +379,7 @@ private:
                 const Note& m = *order[o].second;
                 if (m.voice == n.voice) continue; // arpeggio
                 const float apart = std::abs(m.pitch - n.pitch);
-                const bool same = apart < 0.3f || (defaultArrange.detuneOctave >= 0.5f && std::abs(std::remainder(apart, 12.0f)) < 0.3f);
+                const bool same = std::abs(std::remainder(apart, 12.0f)) < 0.3f;
                 taken |= same && std::abs(m.detuneTo - cents) < 0.3f * std::max(0.5f, unit); // w innej oktawie granica daje inne centy
             }
             if (taken) continue;

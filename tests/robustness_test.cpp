@@ -346,7 +346,7 @@ static bool effectsUseFreePulse() {
 
 // Dwa razy ten sam fragment, za drugim razem z dodatkowa partia: tlo ma grac tak samo, a melodia zawsze.
 // Zwraca liczbe nut zagranych za drugim razem inaczej, a przy braku melodii -1.
-static int repeatedDifferently(float same) {
+static int repeatedDifferently() {
     std::vector<TestNote> notes;
     const auto note = [&](int ch, int key, int at, int length) { notes.push_back({ch, key, 100, at, length}); };
     constexpr int BEAT = 480, SECTION = 40 * BEAT;
@@ -359,7 +359,6 @@ static int repeatedDifferently(float same) {
             if (part == 1 && beat >= 8 && beat < 24) note(3, 76 + step, at, BEAT - 20), note(4, 79 + step, at, BEAT - 20);
         }
     ArrangeParams params;
-    params.same = same;
     params.arp = 0.0f; // akordy maja walczyc o kanaly
     const Arrangement plan = arrange(notes, std::array<uint8_t, 5>{80, 48, 33, 73, 68}, params);
     int different = 0;
@@ -429,8 +428,8 @@ int main() {
         std::printf("ptaki lub telefon graja nie tam, gdzie powinny\n");
         failures++;
     }
-    if (const int together = repeatedDifferently(1.0f), apart = repeatedDifferently(0.0f); together != 0 || apart <= 0) { // bez wspolnej decyzji test ma cos wykryc
-        std::printf("powtorki: %d nut inaczej, a bez wspolnej decyzji %d\n", together, apart);
+    if (const int different = repeatedDifferently(); different != 0) {
+        std::printf("powtorki: %d nut inaczej\n", different);
         failures++;
     }
     for (unsigned seed = 1; seed <= 24; seed++) {
