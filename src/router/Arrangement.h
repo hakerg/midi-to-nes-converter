@@ -50,6 +50,7 @@ struct ArrangeParams {
     // Fala
     float bassKey = 65.0f;   // do tej sredniej wysokosci bas gra trojkat
     float bassLine = 4.0f;   // od tylu nut obcy instrument jest linia basu, a nie przypadkowym niskim dzwiekiem
+    float bassAll = 0.8f;    // linia obcego instrumentu, na ktora sklada sie tyle najnizszych dzwiekow jego partii; inaczej trojkat gralby co ktorys
     float bassOver = 5.0f;   // fony, o ktore trojkat moze zagrac bas za glosno
     float triangle = 0.0f;   // wolny trojkat przyjmuje cudze barwy: 1 = kazda fraze, 0.5 = tylko samodzielne linie, 0 = nic
     float over = 5.0f;       // to samo dla pozostalych partii
@@ -83,7 +84,7 @@ struct ArrangeParams {
             Entry{"aLow", &P::low, 0, 60}, Entry{"aNative", &P::native, 0, 20}, Entry{"aSecond", &P::second, 0, 50}, Entry{"aFurther", &P::further, 0, 30},
             Entry{"aNet", &P::net, -40, 60}, Entry{"aUnison", &P::unison, 0, 60}, Entry{"aCrowd", &P::crowd, 0, 60}, Entry{"aQuiet", &P::quiet, 5, 60}, Entry{"aHand", &P::hand, 0, 24}, Entry{"aGap", &P::gap, 0.2f, 4},
             Entry{"aMiss", &P::miss, 0, 0.3f}, Entry{"aRun", &P::run, 0.5f, 12}, Entry{"aMove", &P::move, 0, 1}, Entry{"aChordMiss", &P::chordMiss, 0, 0.3f}, Entry{"aChordRun", &P::chordRun, 0.5f, 60},
-            Entry{"aStretch", &P::stretch, 0, 1000}, Entry{"aEcho", &P::echo, 0, 100}, Entry{"aSame", &P::same, 0, 1}, Entry{"aFade", &P::fade, 4, 40}, Entry{"aBassKey", &P::bassKey, 45, 65}, Entry{"aBassLine", &P::bassLine, 1, 20}, Entry{"aBassOver", &P::bassOver, 0, 25}, Entry{"aOver", &P::over, 0, 15},
+            Entry{"aStretch", &P::stretch, 0, 1000}, Entry{"aEcho", &P::echo, 0, 100}, Entry{"aSame", &P::same, 0, 1}, Entry{"aFade", &P::fade, 4, 40}, Entry{"aBassKey", &P::bassKey, 45, 65}, Entry{"aBassLine", &P::bassLine, 1, 20}, Entry{"aBassAll", &P::bassAll, 0, 1}, Entry{"aBassOver", &P::bassOver, 0, 25}, Entry{"aOver", &P::over, 0, 15},
             Entry{"aTriangle", &P::triangle, 0, 1}, Entry{"aSaw", &P::saw, 0, 1}, Entry{"live", &P::live, 0, 1}, Entry{"lWindow", &P::window, 2, 60}, Entry{"lStay", &P::stay, 0, 60}, Entry{"lForesee", &P::foresee, 0, 30}, Entry{"lMatch", &P::match, 4, 200}, Entry{"lHold", &P::hold, 0, 60}, Entry{"aDetune", &P::detune, 0, 30}, Entry{"aDetuneHz", &P::detuneHz, 0.1f, 100}, Entry{"aArpKey", &P::arpKey, 0, 127}, Entry{"aEchoKey", &P::echoKey, 0, 127}, Entry{"aArpAlways", &P::arpAlways, 0, 1}, Entry{"aArpChords", &P::arpChords, 0, 1}, Entry{"aArpShare", &P::arpShare, 0, 1}, Entry{"aDetuneMin", &P::detuneMin, 0, 30}, Entry{"aDetuneOctave", &P::detuneOctave, 0, 1}, Entry{"aArp", &P::arp, 0, 6}, Entry{"aArpSize", &P::arpSize, 2, 6}, Entry{"aArpTime", &P::arpTime, 0.03f, 1}};
         return table;
     }
@@ -112,10 +113,10 @@ public:
     struct SongNote {
         double start = 0.0, end = 1e9; // end: puszczenie klawisza
         double need = 0.0;             // do kiedy musi miec kanal: puszczona albo juz wybrzmiala
-        int channel = 0, key = 0, velocity = 0, part = 0, layer = 0;
+        int channel = 0, key = 0, velocity = 0, part = 0, layer = 0, above = 0; // above: ile glosow partii jest wyzej
         const Program* program = nullptr;
         float level = 0.0f, pitch = 0.0f, excess = 0.0f;
-        bool top = false, low = false, echo = false;
+        bool top = false, low = false, echo = false, deep = false; // deep: najnizszy i niski dzwiek swojej partii
         float crowd = 0.0f, louder = 0.0f, voices = 0.0f, nearest = 24.0f; // otoczenie w chwili ataku
         bool unison = false, octave = false, together = false;
         int8_t pool = -1, voice = -1;
@@ -159,9 +160,7 @@ public:
     void replan(double now) {
         size_t old = 0;
         while (old < notes.size() && (notes[old].start < now - p.window || notes.size() - old > CROWD)) {
-            Part& part = gone[notes[old].part];
-            part.time += length(notes[old]);
-            part.top += notes[old].top ? length(notes[old]) : 0.0;
+            gone[notes[old].part].add(notes[old], length(notes[old]));
             old++;
         }
         if (old > notes.size() / 4 || notes.size() > CROWD) forget(old);
@@ -289,7 +288,19 @@ private:
     static constexpr int BOTTOM = 7; // glos lewej reki; pozostale licza sie od gory: 0, 1, 2...
     static constexpr float LOUD = 13.0f;
 
-    struct Part { double time = 0.0, top = 0.0; };
+    struct Part {
+        double time = 0.0, top = 0.0;
+        std::array<int, BOTTOM + 1> deep{}; // ile najnizszych dzwiekow gra kazdy z glosow
+        void add(const SongNote& n, double length) {
+            time += length;
+            top += n.top ? length : 0.0;
+            deep[static_cast<size_t>(n.layer)] += n.deep;
+        }
+        // Ten glos jest dolna linia partii, a nie tylko bywa jej najnizszym dzwiekiem.
+        bool bassLine(int layer, float share) const {
+            return static_cast<float>(deep[static_cast<size_t>(layer)]) >= share * static_cast<float>(std::accumulate(deep.begin(), deep.end(), 0));
+        }
+    };
     struct Phrase {
         int part = 0, layer = 0;
         std::vector<int> notes, todo; // todo: jeszcze nierozstrzygniete
@@ -461,7 +472,9 @@ private:
                     below += m.pitch < n.pitch;
                     if (m.pitch >= n.pitch) apart = std::min(apart, m.pitch - n.pitch);
                 }
-                n.layer = above == 0 ? 0 : below == 0 && !n.echo && apart >= p.hand && n.pitch < 60.0f ? BOTTOM : std::min(above, BOTTOM - 1);
+                n.above = std::min(above, BOTTOM - 1);
+                n.deep = below == 0 && !n.echo && n.pitch < 60.0f;
+                n.layer = above > 0 && n.deep && apart >= p.hand ? BOTTOM : n.above;
                 for (const int o : live) {
                     const SongNote& m = notes[static_cast<size_t>(o)];
                     if (&m == &n) continue;
@@ -477,11 +490,11 @@ private:
                 }
                 n.top = !n.echo && n.level > loudest - LOUD && n.pitch >= high - 0.5f;
                 n.low = n.level > loudest - LOUD && n.pitch <= deep + 0.5f;
-                Part& part = parts[n.part];
-                part.time += length(n);
-                part.top += n.top ? length(n) : 0.0;
+                parts[n.part].add(n, length(n));
             }
         }
+        for (SongNote& n : notes) // lewa reka, ktora gra na przemian bas i akordy, nie ma osobnej dolnej linii
+            if (n.layer == BOTTOM && n.program->wave != Wave::Triangle && !parts[n.part].bassLine(BOTTOM, p.bassAll)) n.layer = n.above;
     }
 
     void makePhrases() {
@@ -803,7 +816,7 @@ private:
         const bool tri = excess < (f.bass ? p.bassOver : p.over);
         std::vector<Pool> list;
         // Linia basu to osobna linia albo lewa reka, a nie srodkowy glos akordu, pod ktorym bas akurat milczy.
-        if (tri && (g.wave == Wave::Triangle || (f.bass && (f.layer == 0 || f.layer == BOTTOM) && static_cast<float>(f.notes.size()) >= p.bassLine))) list.push_back(Tri);
+        if (tri && (g.wave == Wave::Triangle || (f.bass && (f.layer == 0 || f.layer == BOTTOM) && parts.at(f.part).bassLine(f.layer, p.bassAll) && static_cast<float>(f.notes.size()) >= p.bassLine))) list.push_back(Tri);
         if (g.wave == Wave::Saw && slots[Saw]) list.push_back(Saw);
         list.push_back(Pulse);
         if (g.wave != Wave::Saw && slots[Saw] && p.saw >= (f.layer == 0 && !copy ? 0.5f : 1.0f)) list.push_back(Saw);

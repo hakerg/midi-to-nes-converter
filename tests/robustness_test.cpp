@@ -168,6 +168,23 @@ static bool lowChordsStayWhole() {
     return arpeggios(40) == 0 && arpeggios(55) > 0;
 }
 
+// Trojkat gra dolna linie partii od poczatku do konca albo wcale: lewa reka, ktora gra na przemian bas i akord, nie daje mu co ktorejs nuty.
+static bool triangleIsSteady() {
+    const auto onTriangle = [](bool stride) {
+        std::vector<TestNote> notes;
+        for (int beat = 0; beat < 64; beat++) {
+            const int at = beat * 480, step = beat / 8 * 5 % 7;
+            notes.push_back({0, 76 + beat * 3 % 8, 100, at, 460});
+            if (!stride || beat % 2 == 0) notes.push_back({1, 36 + step, 100, at, 460});
+            if (!stride || beat % 2 == 1)
+                for (const int k : {50, 57}) notes.push_back({1, k + step, 100, at, 460});
+        }
+        const Arrangement plan = arrange(notes, std::array<uint8_t, 2>{0, 0}, ArrangeParams{});
+        return std::ranges::count_if(plan.notes, [](const auto& n) { return n.voice == TRIANGLE; });
+    };
+    return onTriangle(true) == 0 && onTriangle(false) == 64;
+}
+
 // W oktawach lewej reki basem jest dolna nuta: gdy brakuje kanalow, zostaje ona, a nie gorna.
 static bool lowerOctaveStays() {
     std::vector<TestNote> notes;
@@ -379,6 +396,10 @@ int main() {
     }
     if (!lowChordsStayWhole()) {
         std::printf("niskie akordy graja jako arpeggio\n");
+        failures++;
+    }
+    if (!triangleIsSteady()) {
+        std::printf("trojkat gra przypadkowe nuty albo gubi bas\n");
         failures++;
     }
     if (!lowerOctaveStays()) {
