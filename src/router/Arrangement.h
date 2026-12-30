@@ -28,7 +28,7 @@ struct ArrangeParams {
     float native = 20.0f;    // ...a jej instrument sam jest trojkatem
     float second = 30.0f;     // strata drugiego glosu akordu
     float further = 10.0f;   // i kazdego nastepnego
-    float copy = 40.0f;      // strata frazy, ktorej dzwieki graja juz w innej partii: inaczej kopie wypychaja z kanalow inne nuty
+    float copy = 10.0f;      // strata frazy, ktorej dzwieki graja juz w innej partii: inaczej kopie wypychaja z kanalow inne nuty
     float echo = 3.0f;       // dB; nuta o tyle cichsza od rownoczesnej, nizszej nuty swojej partii o oktawe lub dwie tylko ja barwi, a melodia jest tamta
     float echoKey = 48.0f;   // ponizej tej wysokosci zawsze: w oktawach lewej reki basem jest dolna nuta
     // Podzial na frazy
@@ -86,7 +86,7 @@ inline ArrangeParams defaultArrange;
 //                 Inaczej gra tylko te dluzsze kawalki, ktore mieszcza sie bez ciecia, albo wcale
 //   4. obsada:    kazdy glos partii jest jedna fraza: gra zawsze na tej samej fali, a powtorzone
 //                 fragmenty tak samo. Co nie miesci sie w kazdym powtorzeniu, nie gra, oprocz dlugich odcinkow samodzielnych linii
-//   5. kopie:     fraza, ktorej nuty graja juz w innej partii, spada na koniec kolejki
+//   5. kopie:     fraza, ktorej nuty graja juz w innej partii, spada w kolejce
 //   6. reszta:    co zostalo, gra tam, gdzie kanaly sa wolne przynajmniej przez sekunde
 //   7. arpeggio:  nuty akordu w tle, dla ktorych zabraklo kanalu, graja na przemian z jego gornym glosem
 // ============================================================================
@@ -349,9 +349,6 @@ private:
         gain = std::clamp(wanted, -6.0f - peak, 0.0f - peak);
     }
 
-    // Poprawka do ponizszego rachunku, zmierzona w utworach: fale NES maja przy tych samych fonach mniej decybeli niz instrumenty
-    // Sound Canvas VA. Rachunek i pomiar maja korelacje 0,81, a blad to 2 dB.
-    static constexpr float THINNER = -2.0f;
     // Na szesciu kanalach miesci sie tylko czesc nut, wiec melodia jest cichsza niz w Sound Canvas VA. O tyle samo cichsza musi byc
     // perkusja, bo inaczej zagluszy utwor.
     void compareLoudness() {
@@ -370,7 +367,7 @@ private:
             }
             played += (n.arpOf >= 0 ? 0.0 : t) * std::pow(10.0, level / 10.0);
         }
-        if (wanted > 0.0 && played > 0.0) drumGain = std::clamp(static_cast<float>(10.0 * std::log10(played / wanted)) + THINNER, -12.0f, 0.0f);
+        if (wanted > 0.0 && played > 0.0) drumGain = std::clamp(static_cast<float>(10.0 * std::log10(played / wanted)), -12.0f, 3.0f);
     }
 
     // Miejsce kazdej nuty: skrajna w calym utworze, ktory glos swojej partii.

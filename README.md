@@ -1,4 +1,4 @@
-# NesVrc6: MIDI to NES converter
+# MIDI to NES converter
 
 NesVrc6Export turns any General MIDI, GS or XG song into music for the NES: a FamiTracker module to edit, an NSF file, a `.nes` cartridge that runs on an emulator or a console, or a sound file. It writes for the NES sound chip (2A03) with the Konami VRC6 expansion: 4 pulses, sawtooth, triangle, noise and DPCM samples.
 
@@ -49,7 +49,7 @@ Vibrato and arpeggios start at another phase than in the plugin, and FamiTracker
 2. **Order.** The top line comes first, above all that of a part that is on top for most of the song. Then the bass, then the rest by loudness. The second and further voices of a chord wait behind other parts.
 3. **Channels.** Each voice in turn takes a waveform with room for all of it. Parts that alternate can share a channel. If up to 10% of the notes between two pauses do not fit, only those are dropped. If a part's top voice fits nowhere, the voices in its way move to another waveform they are allowed, whole and unshortened, when that makes room. Otherwise only stretches of at least 2 s are played. A top voice that finds no pulse may use a free saw. The four pulses sound alike and form one pool, so the pulse number may change.
 4. **Repeats.** Where the part plays the same thing again (at least 8 chords with equal keys and rhythm, or everything between two pauses), it is played the same way: what does not fit in every repeat is left out, except stretches of at least 8 s of a top voice.
-5. **Copies and leftovers.** A voice whose notes another part already plays (over 80% of them) goes to the end of the queue. When every voice has had its turn, what is still silent is played wherever a channel stays free for at least 1 s in every repeat, on the waveform the voice already has.
+5. **Copies and leftovers.** A voice whose notes another part already plays (over 80% of them) moves down the queue. When every voice has had its turn, what is still silent is played wherever a channel stays free for at least 1 s in every repeat, on the waveform the voice already has.
 6. **Arpeggio.** The notes of a chord share one channel and alternate at 60 Hz. This sounds like a different instrument, so all chords of a part are arpeggios, or none. A part qualifies if it plays at least two notes at once for 90% of its time and at least three for half of it, each for 0.15 s or longer, and more than 20% of these chords would lose notes for lack of channels. Chords with a note below C3 (131 Hz) do not count: a turn of 1/60 s is too short for two periods of the tone, so only a buzz is left.
 
 **Triangle.** Besides parts whose own instrument is the triangle, only a bass line may use it: the top voice of a part or a left hand, not an inner chord voice that is the lowest note only because the bass rests. The line must be steady: it needs at least 80% of the lowest notes of its part (below C4), otherwise the triangle leaves the part alone. Without this rule a ragtime left hand put its bass notes on a pulse and a few chord notes on the triangle, which sounded random.
@@ -70,7 +70,7 @@ Vibrato and arpeggios start at another phase than in the plugin, and FamiTracker
 
 A rule stays only if it raises the AI score, saves melody notes, or fixes something a listener heard. Each was switched off on 200 songs. These changed nothing and are gone: silence for very quiet phrases, separate limits for chord voices, a shortest length for a bass line, a neural network that adjusted the order, and separate ratings of each phrase before they were averaged. Without them 2.05% of the time of the highest notes is silent instead of 2.45% (900 songs), and the AI score is +0.003 +-0.002 and +0.001 +-0.002 on two sets.
 
-The penalty for copies was removed with them and had to come back: averages hid that in some songs copies pushed other notes out ("VS Susie" from Deltarune lost 42% of its notes instead of 25%). With it and step 5, in 25 Deltarune songs the notes that sound nowhere fell from 23% to 19%, and in 250 other songs the silent highest notes from 1.2% to 0.7%. The AI score does not hear this (-0.007 +-0.004); a listener did.
+The penalty for copies was removed with them and had to come back: averages hid that in some songs copies pushed other notes out ("VS Susie" from Deltarune lost 42% of its notes instead of 25%). With it and step 5, in 25 Deltarune songs the notes that sound nowhere fell from 23% to 21%, and in 250 other songs the silent highest notes from 1.2% to 0.8%. A stronger penalty saves another 2% but costs 0.003 in AI score. Together with drums 2 phons louder, which brought them to the Sound Canvas VA balance, the AI score rose by 0.004 +-0.0015 (500 songs).
 
 What did matter: arpeggios (-0.008 without), a free saw for pulse parts (-0.006), stretches of 8 s rather than 2 s (-0.003).
 
@@ -109,7 +109,7 @@ A closed or pedal hi-hat always stops an open one. Cymbal and open hi-hat tails 
 
 The balance between instruments follows Roland Sound Canvas VA. Each GM program was measured on both synths at eight pitches with the Zwicker model (ISO 532-1), and the difference became a gain table by program and key (`LoudnessTable.h`); drums have a gain for each key of each kit, for the noise and the sample together. A drum gets the phons it has on Sound Canvas VA, but at most 3 dB more K-weighted level (BS.1770). Without that limit a pure low sound, which has few phons for its energy, would cover the bass and the melody.
 
-Only some of the notes fit on six channels, so the melody of a song is quieter than on Sound Canvas VA, usually by about 3 dB. The drums of the song, and everything else on noise and DPCM (timpani, taiko, orchestra hit), are turned down by as much, calculated from its notes when it is loaded (0.81 correlation with recordings).
+Only some of the notes fit on six channels, so the melody of a song is quieter than on Sound Canvas VA, usually by about 3 dB. The drums of the song, and everything else on noise and DPCM (timpani, taiko, orchestra hit), are turned down by as much, calculated from its notes when it is loaded.
 
 Between C2 and C7 the pulse and saw instruments differ from Sound Canvas VA by 0.7-2.1 phons on average, depending on the octave. At C1 and C8 it is 6 and 3 phons, because many instruments barely sound there. Drums differ by less than 1 phon in most groups and kits; toms of the Techno and Power kits, and the Orchestra kit, are 2-4 phons too quiet. The timpani is about 5 phons too quiet: it is a pure low sound, and the 3 dB limit holds it back so that it does not rumble.
 
