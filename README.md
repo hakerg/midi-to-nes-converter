@@ -52,7 +52,7 @@ Vibrato starts at another phase than in the plugin, and FamiTracker's vibrato at
 3. **Importance.** The top line comes first, above all that of a part that is on top for most of the song. Then the bass, then the rest by loudness. The second and further voices of a chord wait behind other parts.
 4. **Waveform.** Starting with the most important, each voice takes the waveform on which the voices before it leave the most room, out of those it may use: the triangle for basses, the saw for saw instruments and for top voices without a free pulse, a pulse for everything except saws and basses that fit elsewhere. The four pulses sound alike and form one pool, so the pulse number may change.
 5. **Notes.** One pass through the song. When all channels of a waveform are busy, a new note replaces the least important one, and a note that is sounding loses 120 dB of importance per second. So new notes usually win and old ones end early, but a note of the melody (the highest loud voice at that moment) is cut only by the next note of that melody.
-6. **Whole or nothing.** A line full of holes sounds worse than no line. In each kind of section a top voice is left out when less than 85% of it fits, and an inner voice when less than 50% does; the melody always plays, and the lines that stay go ahead of everything else. So a section that comes back plays the same way. What is left out frees channels, so step 5 is done once more, and whatever still has holes is left out for good.
+6. **Whole or nothing.** A line full of holes sounds worse than no line. In each kind of section a top voice is left out when less than 85% of it fits, and an inner voice when less than 50% does; the melody always plays, and the lines that stay go ahead of everything else. So a section that comes back plays the same way. What is left out frees channels, so voices left out come back where at least 85% of them fits on free channels, the most important first. Then step 5 is done once more, and whatever still has holes is left out for good.
 
 **Triangle.** Besides parts whose own instrument is the triangle, only a bass line may use it: the top voice of a part or a left hand, not an inner chord voice that is the lowest note only because the bass rests. The line must be steady: it needs at least 80% of the lowest notes of its part (below C4), otherwise the triangle leaves the part alone. Without this rule a ragtime left hand put its bass notes on a pulse and a few chord notes on the triangle, which sounded random.
 
@@ -98,6 +98,8 @@ The score is the mean of three listening models (GroovaScore, Audiobox Aesthetic
 - No sections at all: no difference in the score (-0.002 on 340 songs), but lines start and stop 10-60% more often. Not adopted.
 - A chord as one event, instead of looking for its notes again in every rule: no difference in the score, less code.
 - Voices that copy another one (a fifth of all notes) moved to the end of the queue: -0.015 for all copies; unisons and octaves alone -0.06 and -0.10 on the 23 songs from Deltarune, echoes no difference. Not adopted.
+- Room left by muted voices given to others: no difference in the score (+0.000 on 300 songs), but channels no longer stand empty while a theme is silent.
+- The importance of bass only for one of several equal bass lines: about zero on 330 songs, -0.086 on the 23 songs from Deltarune, where the lines get ragged. Not adopted.
 - A strict order (melody, bass, lines, inner notes) instead of the weights of step 3: first +0.015, on 300 new songs +0.001, with nearly twice as many silent highest notes. Not adopted.
 - No difference: a shorter tolerance for the notes of a chord (now 21 ms), also one that depends on the attack, a limit of voices for a part, a minimum time before a note can be replaced, a penalty for notes doubled by another part.
 
@@ -124,7 +126,7 @@ Rare drums used to lower the score, and it was better to mute them. There were t
 
 The new drums against the old: +0.064 +-0.006 on 150 songs, better in 81%. An earlier version with drums up to 8 dB too loud next to the melody scored 0.012 more.
 
-Hi-hats play 4 dB louder than on Sound Canvas VA. It is the only group of drums on which all three models agree: +0.025 +-0.003 on 185 songs, +0.036 on Deltarune and +0.032 without VRC6. The score keeps rising up to at least +11 dB, so it does not show where to stop; 4 dB is a cautious choice. A snare 4 dB louder pleases one model and displeases another; kicks, toms and cymbals change little.
+Hi-hats play 8 dB louder than on Sound Canvas VA. It is the only group of drums on which all three models agree: +0.047 +-0.006 on 185 songs, +0.077 on Deltarune and +0.062 without VRC6. The score keeps rising up to at least +11 dB, so it does not show where to stop; the listener decides. A snare 4 dB louder pleases one model and displeases another; kicks, toms and cymbals change little.
 
 A closed or pedal hi-hat always stops an open one. Cymbal and open hi-hat tails are about half as long as on Sound Canvas VA, on purpose: full-length tails hid other hits and lowered the AI score by 0.011 +-0.002.
 

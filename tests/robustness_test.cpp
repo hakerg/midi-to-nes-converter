@@ -71,6 +71,24 @@ static bool melodyOutlastsItsAccompaniment() {
     return whole == 16;
 }
 
+// Dol gitary, ktory gra to samo co bas, zajmuje kanal i milknie razem z jej gora. Na zwolnione miejsce ma wejsc inny glos.
+static bool freedChannelIsUsed() {
+    std::vector<TestNote> notes;
+    for (int beat = 0; beat < 64; beat++) {
+        const int at = beat * 480, step = beat * 5 % 7;
+        notes.push_back({0, 79 + step, 110, at, 460});
+        notes.push_back({1, 33 + step, 100, at, 460});
+        for (const int k : {33, 37, 40}) notes.push_back({2, k + step, 100, at, 460});
+        notes.push_back({3, 57 + step, 100, at, 460});
+    }
+    ArrangeParams params;
+    params.vrc6 = false;
+    const Arrangement plan = arrange(notes, std::array<uint8_t, 4>{80, 33, 30, 7}, params);
+    int pulses = 0;
+    for (const auto& n : plan.notes) pulses += n.voice == PULSE1 || n.voice == PULSE2;
+    return pulses == 128;
+}
+
 // Glos, ktory schodzi ponizej zasiegu pulse 2A03, trzyma jedna oktawe: na VRC6 zapisana, a bez niego o jedna wyzsza.
 static bool lowVoiceKeepsItsOctave() {
     std::vector<TestNote> notes;
@@ -575,6 +593,10 @@ int main() {
     }
     if (!melodyOutlastsItsAccompaniment()) {
         std::printf("akompaniament przerywa melodie\n");
+        failures++;
+    }
+    if (!freedChannelIsUsed()) {
+        std::printf("zwolniony kanal stoi pusty\n");
         failures++;
     }
     if (!linesStayWhole()) {

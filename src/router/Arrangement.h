@@ -72,7 +72,8 @@ inline ArrangeParams defaultArrange;
 //   2. fala:    jedna dla glosu na caly utwor. Od najwazniejszego, kazdy bierze te z dozwolonych, na ktorej wazniejsze zostawiaja mu najwiecej miejsca
 //   3. nuty:    po kolei. Gdy wszystkie kanaly fali graja, nowa nuta zastepuje najmniej wazna, a kazda brzmiaca z czasem
 //               traci na waznosci. Melodie przerywa tylko jej nastepna nuta
-//   4. calosc:  glos gra w calym rodzaju sekcji albo wcale, wiec powtorzone sekcje graja tak samo
+//   4. calosc:  glos gra w calym rodzaju sekcji albo wcale, wiec powtorzone sekcje graja tak samo.
+//               Na zwolnione miejsca wchodza te, ktore zmieszcza sie prawie w calosci
 // ============================================================================
 class Arrangement {
 public:
@@ -492,7 +493,7 @@ private:
 
     std::array<std::vector<uint8_t>, POOLS> emptyGrid() const { // ile nut naraz gra na kazdej fali, co STEP
         double end = 0.0;
-        for (const SongNote& n : notes) end = std::max(end, n.need);
+        for (const SongNote& n : notes) end = std::max(end, n.rings);
         std::array<std::vector<uint8_t>, POOLS> grid;
         for (auto& g : grid) g.assign(cell(end) + 2, 0);
         return grid;
@@ -512,7 +513,8 @@ private:
             for (const int k : f.notes) priority[static_cast<size_t>(k)] = f.priority;
         chooseWaves();
         play();
-        keepWhole(); // wyciszone zwalniaja kanaly innym
+        keepWhole();
+        fillGaps();
         play();
         keepWhole();
         for (size_t i = 0; i < notes.size(); i++)
@@ -615,6 +617,34 @@ private:
             if (muted[static_cast<size_t>(chord.front())])
                 for (const int k : chord)
                     if (notes[static_cast<size_t>(k)].layer != BOTTOM) muted[static_cast<size_t>(k)] = true;
+    }
+
+    // Wyciszone glosy zostawiaja miejsce, na ktorym inne zmieszcza sie prawie w calosci. Od najwazniejszego.
+    void fillGaps() {
+        auto busy = emptyGrid();
+        const auto cells = [&](int k) { // kiedy nuta chce grac
+            const size_t from = cell(notes[static_cast<size_t>(k)].start);
+            return std::pair(from, std::max(from + 1, cell(needs[static_cast<size_t>(k)])));
+        };
+        const auto occupy = [&](int k, Pool pool) {
+            for (auto [t, to] = cells(k); t < to; t++) busy[static_cast<size_t>(pool)][t]++;
+        };
+        for (size_t i = 0; i < notes.size(); i++)
+            if (!muted[i] && notes[i].pool >= 0) occupy(static_cast<int>(i), static_cast<Pool>(notes[i].pool));
+        for (const Phrase& f : phrases) {
+            const auto first = static_cast<size_t>(f.notes.front());
+            if (!muted[first]) continue;
+            const Pool pool = voices[static_cast<size_t>(voiceOf[first])].pool;
+            const auto fits = std::ranges::count_if(f.notes, [&](int k) {
+                const auto& chord = chords[static_cast<size_t>(notes[static_cast<size_t>(k)].chord)];
+                if (f.layer != 0 && f.layer != BOTTOM && muted[static_cast<size_t>(chord.front())]) return false; // bez swojej gornej nuty
+                const auto [from, to] = cells(k);
+                const auto& b = busy[static_cast<size_t>(pool)];
+                return std::all_of(b.begin() + static_cast<std::ptrdiff_t>(from), b.begin() + static_cast<std::ptrdiff_t>(to), [&](int n) { return n < slots[static_cast<size_t>(pool)]; });
+            });
+            if (static_cast<float>(fits) < p.whole * static_cast<float>(f.notes.size())) continue;
+            for (const int k : f.notes) muted[static_cast<size_t>(k)] = false, occupy(k, pool);
+        }
     }
 
     static bool tooLow(float pitch, int voice) {

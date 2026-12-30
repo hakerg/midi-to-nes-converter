@@ -367,7 +367,8 @@ inline int factoryLevel(int key) {
 }
 inline bool isHat(int key) { return key == 42 || key == 44 || key == 46; }
 inline bool sameHat(int a, int b) { return isHat(a) && isHat(b); } // otwarty hi-hat zamyka sie pod kazdym innym
-// dB ponad Sound Canvas VA. Zwykle gra na stopniach 1-5 z 15 i ginie w utworze: glosniejszy wola kazdy z trzech modeli.
-inline constexpr float HAT_GAIN = 4.0f;
+// dB ponad Sound Canvas VA. Zwykle gra na stopniach 1-5 z 15 i ginie w utworze: glosniejszy wola kazdy z trzech modeli,
+// a ocena rosnie co najmniej do 11 dB, wiec o tym, ile wystarczy, decyduje ucho.
+inline constexpr float HAT_GAIN = 8.0f;
 
 } // namespace drums
