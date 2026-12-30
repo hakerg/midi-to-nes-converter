@@ -109,6 +109,9 @@ inline constexpr uint8_t TOM_ROOM[] = {
 inline constexpr uint8_t TOM_SYNTH[] = {
 #embed "samples/tom_synth.wav"
 };
+inline constexpr uint8_t WOOD[] = {
+#embed "samples/wood.wav"
+};
 inline constexpr uint8_t WOOD_BLOCK[] = {
 #embed "samples/wood_block.wav"
 };
@@ -129,25 +132,26 @@ inline constexpr RawSound KICK_ROOM(wav::KICK_ROOM, -18);
 inline constexpr RawSound KICK_SHORT(wav::KICK_SHORT, -21);
 inline constexpr RawSound KICK_SOFT(wav::KICK_SOFT, -20);
 inline constexpr RawSound KICK_TIGHT(wav::KICK_TIGHT, -23);
-inline constexpr RawSound ORCHESTRA_HIT(wav::ORCHESTRA_HIT, -17);
+inline constexpr RawSound ORCHESTRA_HIT(wav::ORCHESTRA_HIT, -22);
 inline constexpr RawSound SIDE_STICK(wav::SIDE_STICK, -16);
-inline constexpr RawSound SNARE_808(wav::SNARE_808, -13);
+inline constexpr RawSound SNARE_808(wav::SNARE_808, -17);
 inline constexpr RawSound SNARE_DANCE(wav::SNARE_DANCE, -20);
 inline constexpr RawSound SNARE_ELECTRONIC(wav::SNARE_ELECTRONIC, -17);
 inline constexpr RawSound SNARE_HIPHOP(wav::SNARE_HIPHOP, -18);
 inline constexpr RawSound SNARE_ROOM(wav::SNARE_ROOM, -21);
 inline constexpr RawSound SNARE_TONE(wav::SNARE_TONE, -24);
 inline constexpr RawSound SPLASH(wav::SPLASH, -14);
-inline constexpr RawSound STICK(wav::STICK, -20);
-inline constexpr RawSound TAIKO(wav::TAIKO, -12);
+inline constexpr RawSound STICK(wav::STICK, -14);
+inline constexpr RawSound TAIKO(wav::TAIKO, -17);
 inline constexpr RawSound TIMBALE_HIGH(wav::TIMBALE_HIGH, -19);
 inline constexpr RawSound TIMBALE_LOW(wav::TIMBALE_LOW, -17);
 inline constexpr RawSound TIMPANI(wav::TIMPANI, -15);
-inline constexpr RawSound TOM(wav::TOM, -19);
+inline constexpr RawSound TOM(wav::TOM, -17);
 inline constexpr RawSound TOM_606(wav::TOM_606, -23);
 inline constexpr RawSound TOM_808(wav::TOM_808, -21);
 inline constexpr RawSound TOM_ELECTRONIC(wav::TOM_ELECTRONIC, -21);
 inline constexpr RawSound TOM_ROOM(wav::TOM_ROOM, -22);
-inline constexpr RawSound TOM_SYNTH(wav::TOM_SYNTH, -21);
+inline constexpr RawSound TOM_SYNTH(wav::TOM_SYNTH, -23);
+inline constexpr RawSound WOOD(wav::WOOD, -21);
 inline constexpr RawSound WOOD_BLOCK(wav::WOOD_BLOCK, -20);
 } // namespace samples

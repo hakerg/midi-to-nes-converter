@@ -305,7 +305,7 @@ inline std::optional<DrumSound> programSound(int program, int key) {
     case 47: return pitched(TIMPANI, 41, 33, 57, key, 0.51f);
     case 55: return pitched(ORCHESTRA_HIT, 65, 60, 72, key, 0.95f);
     case 113: return noise(12, 5, 0.35f, true);
-    case 115: return single(STICK, key, 0.12f);
+    case 115: return single(WOOD, key, 0.12f);
     case 116: return single(TAIKO, key, 0.51f);
     case 117: return single(TOM, key, 0.42f);
     case 118: return single(TOM_SYNTH, key, 0.42f);

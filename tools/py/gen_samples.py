@@ -1,6 +1,6 @@
 """Robi src/music/samples/*.wav (mono, 8 bitow, 22050 Hz) i src/music/Samples.h.
 Uzycie: gen_samples.py <src/music> [<vsthost64.exe> <SOUND Canvas VA.dll>]; bez Sound Canvas VA robi sam plik Samples.h
-Stopy, zwykly tom, kociol i ton werbla sa policzone tutaj, czesc perkusjonaliow nagrana z Sound Canvas VA. Pozostale pliki
+Stopy, kociol i ton werbla sa policzone tutaj, czesc perkusjonaliow nagrana z Sound Canvas VA. Pozostale pliki
 (IMPORTED) nie powstaja tym skryptem: zostaja takie, jakie sa w katalogu, a tu jest tylko ich pochodzenie."""
 import glob, os, sys, wave
 from fractions import Fraction
@@ -18,15 +18,17 @@ def sweep(high, low, fall, seconds, decay=None):
 # Niskie dzwieki musza byc krotkie i czyste. Szum DPCM jest zawsze tak samo glosny, wiec w dlugim, cichym ogonie slychac same trzaski,
 # a szybko powtarzane uderzenia zlewaja sie w pomruk. GroovaScore tez je woli: kociol +0.04, stopa +0.02 wobec nagran. Sinus dluzszy niz 0,3 s brzmi sztucznie.
 MADE = dict(kick=sweep(260, 60, .03, .2), kick_low=sweep(260, 50, .03, .2), kick_short=sweep(260, 60, .03, .17), kick_tight=sweep(300, 60, .03, .15), kick_soft=sweep(230, 55, .03, .17),
-            tom=sweep(198, 90, .04, .25), timpani=sweep(150, 87.3, .015, .35, .12), snare_tone=sweep(330, 170, .02, .09))
+            timpani=sweep(150, 87.3, .015, .35, .12), snare_tone=sweep(330, 170, .02, .09))
 # nazwa: (program zestawu, klawisz)
 RECORDED = dict(clap=(0, 39), clap_808=(25, 39), side_stick=(0, 37), claves=(0, 75), wood_block=(0, 76), cowbell=(0, 56), cowbell_808=(25, 56), crash=(0, 49), splash=(0, 55), china=(0, 52),
                 bongo=(25, 60), conga=(25, 63), timbale_high=(0, 65), timbale_low=(0, 66),
-                snare_electronic=(24, 40), snare_dance=(26, 38), tom_electronic=(24, 47), tom_808=(25, 47), tom_606=(28, 47))
-IMPORTED = dict(kick_room='modul FamiTrackera, RushJet1', tom_room='modul FamiTrackera, hEYDON', snare_room='gra Super Mario Bros. 3', snare_hiphop='gra Ninja Gaiden',
-                snare_808='konwerter', tom_synth='konwerter', stick='konwerter', taiko='konwerter', orchestra_hit='konwerter')
+                snare_electronic=(24, 40), snare_dance=(26, 38), tom_electronic=(24, 47), tom_808=(25, 47), tom_606=(28, 47), snare_808=(25, 38), stick=(0, 31), tom=(0, 47))
+SHORT = dict(tom=(.25, .17)) # s: dlugosc i wyciszenie. Tom ma alikwoty, ktorych brak sinusowi: przy tej samej energii jest 9 fonow glosniejszy
+MELODIC = dict(wood=(115, 60), orchestra_hit=(55, 65), taiko=(116, 60), tom_synth=(118, 60)) # (program, klawisz) na zwyklym kanale
+IMPORTED = dict(kick_room='modul FamiTrackera, RushJet1', tom_room='modul FamiTrackera, hEYDON', snare_room='gra Super Mario Bros. 3', snare_hiphop='gra Ninja Gaiden')
 
-def shape(x):
+def shape(x, short=None):
+    if short: x = x[np.nonzero(abs(x) > .02 * abs(x).max())[0][0]:][:int(short[0] * SR)].copy(); n = int(short[1] * SR); x[-n:] *= np.linspace(1, 0, n) ** 1.5
     ratio = Fraction(OUT, SR); x = resample_poly(np.asarray(x, float), ratio.numerator, ratio.denominator); x /= abs(x).max()
     x = x[max(0, np.nonzero(abs(x) > .02)[0][0] - 8):][:int(LONGEST * OUT)]
     x = x[:np.nonzero(abs(x) > .012)[0][-1] + 60]; fade = min(300, len(x) // 4); x[-fade:] *= np.linspace(1, 0, fade)
@@ -50,17 +52,17 @@ def quietest(path):
     ratio = 10 * np.log10(power(wave_) / power(noise)); return int(levels[np.nonzero(ratio >= CLEAN)[0][-1]]) if (ratio >= CLEAN).any() else int(levels[ratio.argmax()])
 
 def record(host, dll):
-    step, events, at = 2.0, [(0, GS_RESET)] + [(.2, [0xB9, c, v]) for c, v in ((91, 0), (93, 0), (7, 127))], {}
-    for i, (name, (program, key)) in enumerate(RECORDED.items()):
-        t = .5 + i * step; at[name] = t
-        events += [(t - .1, [0xC9, program]), (t, [0x99, key, 100]), (t + 1.2, [0x89, key, 0])]
+    step, events, at = 2.0, [(0, GS_RESET)] + [(.2, [0xB0 | ch, c, v]) for ch in (0, 9) for c, v in ((91, 0), (93, 0), (7, 127))], {}
+    for i, (name, (program, key)) in enumerate((RECORDED | MELODIC).items()):
+        t = .5 + i * step; at[name] = t; ch = 0 if name in MELODIC else 9
+        events += [(t - .1, [0xC0 | ch, program]), (t, [0x90 | ch, key, 100]), (t + 1.2, [0x80 | ch, key, 0])]
     with VstHost(os.path.abspath(host), os.path.abspath(dll), SR, timeout=300) as h: x = h.play(events, .5 + len(at) * step).mean(1)
     return {n: x[int(t * SR):int((t + step - .1) * SR)] for n, t in at.items()}
 
 if __name__ == '__main__':
     out = sys.argv[1]; folder = out + '/samples'
-    for name, x in (MADE | record(*sys.argv[2:4]) if len(sys.argv) > 2 else {}).items(): save(f'{folder}/{name}.wav', shape(x))
-    names = sorted(MADE | RECORDED | IMPORTED); found = sorted(os.path.basename(p)[:-4] for p in glob.glob(folder + '/*.wav'))
+    for name, x in (MADE | record(*sys.argv[2:4]) if len(sys.argv) > 2 else {}).items(): save(f'{folder}/{name}.wav', shape(x, SHORT.get(name)))
+    names = sorted(MADE | RECORDED | MELODIC | IMPORTED); found = sorted(os.path.basename(p)[:-4] for p in glob.glob(folder + '/*.wav'))
     if names != found: sys.exit(f'brak: {set(names) - set(found)}, zbedne: {set(found) - set(names)}')
     with open(out + '/Samples.h', 'w', encoding='utf-8', newline='\n') as f:
         f.write('#pragma once\n// Plik generowany: tools/py/gen_samples.py. Nagrania z katalogu samples; DPCM robi z nich Dpcm.h.\n#include "Dpcm.h"\n\nnamespace samples {\nnamespace wav {\n')

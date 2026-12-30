@@ -159,7 +159,7 @@ static bool samplesMix() {
     hit(loud, 45, 100), hit(soft, 45, 50), hit(low, 45, 100);
     for (Arranger* x : {&loud, &soft, &low}) x->tick();
     const dpcm::Layer l = loud.sampleMix()[0], s = soft.sampleMix()[0], w = low.sampleMix()[0];
-    ok &= s.decibels < l.decibels - 8 && w.cents == l.cents - 900 && l.milliseconds == 0;
+    ok &= std::abs(s.decibels - std::max(l.decibels - 12, s.sound->quietest)) <= 1 && w.cents == l.cents - 900 && l.milliseconds == 0;
     const auto bytes = dpcm::encode({l});
     ok &= bytes.size() % 16 == 1 && bytes.size() <= dpcm::MOST_BYTES && bytes.data() == dpcm::encode({l}).data() && bytes.data() != dpcm::encode({s}).data();
 
