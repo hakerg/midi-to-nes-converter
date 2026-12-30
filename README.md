@@ -1,35 +1,21 @@
-# NES VRC6 VSTi
+# NesVrc6: MIDI to NES converter
 
-A VST2 instrument that plays any General MIDI, GS or XG song on an emulated NES sound chip (2A03) with the Konami VRC6 expansion: 4 pulses, sawtooth, triangle, noise and DPCM. It reads the whole song when it loads and decides which notes are worth playing and on which channel. There is nothing to configure per song.
+NesVrc6Export turns any General MIDI, GS or XG song into music for the NES: a FamiTracker module to edit, an NSF file, a `.nes` cartridge that runs on an emulator or a console, or a sound file. It writes for the NES sound chip (2A03) with the Konami VRC6 expansion: 4 pulses, sawtooth, triangle, noise and DPCM samples.
 
-Built for foobar2000 with [foo_midi](https://github.com/stuerp/foo_midi). Instruments and part of the drum mapping come from MidiToFamiTrackerConverter, the sound chip from NitroNES, the drum sounds from several places (see Drums and effects).
+A MIDI file often has 20 or more notes at a time and this chip plays six. The converter reads the whole song first and decides which notes are worth playing and on which channel, so that the melody and the bass stay whole. There is nothing to configure per song. It is written in C++23 without any libraries; the sound chip comes from my emulator [NitroNES](https://github.com/hakerg/NitroNES), the first instrument tables from my older [Midi-to-FamiTracker-converter](https://github.com/hakerg/Midi-to-FamiTracker-converter).
 
-## Install
+## Quick start
 
-1. `cmake --preset release` and `cmake --build --preset release` (CMake, Ninja, MinGW-w64 g++).
-2. Copy `build/release/NesVrc6.dll` into the VST folder set in foobar2000 under *Preferences > Playback > Decoding > MIDI*.
-3. Select **NES VRC6** as the player on the same page.
-4. Install the patched foo_midi ("The song file" below).
-
-The DLL is 64-bit and has no dependencies.
-
-## Settings
-
-The plugin has a window (in foobar2000: the *Configure* button next to the player). It shows the song being played, whether it was arranged and how long that took, how many notes found a channel, and how busy each NES channel has been. foo_midi opens the window in a separate process, so the playing one passes this through shared memory (`Status.h`); nothing is written to disk. There, changes apply from the next song.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| Volume | 50% | |
-| VRC6 expansion | on | two more pulses and a sawtooth; off: only the channels of the NES itself (from the next song) |
-| Detune equal tones | on | when several channels play the same tone, each is tuned slightly apart, so they do not cancel each other |
-
-## Export
-
-`build/release/NesVrc6Export.exe` saves songs as files, arranged and played by the same engine. Without options it opens a window (files can also be dropped on it or on the program); with options it works from the command line, see `--help`:
+1. Build it: `cmake --preset release` and `cmake --build --preset release` (Windows, CMake 3.25, Ninja, MinGW-w64 GCC 15 or newer). The program is `build/release/NesVrc6Export.exe`, a single file without dependencies.
+2. Start it and drop MIDI files on the window, choose the formats and press Export. Or use the command line:
 
 ```
 NesVrc6Export -f ftm,nes --rate 120 -o exported song.mid folder_with_songs
 ```
+
+`NesVrc6Export --help` lists all options.
+
+## Formats
 
 | Format | What it is |
 |---|---|
@@ -54,20 +40,6 @@ The tick rate, 240 per second by default, is how often volume and pitch change; 
 - When two notes of a channel start in the same row one of them is lost. If that happens to more than 2.5% of the notes, denser rows are tried. The program reports the number.
 
 Vibrato and arpeggios start at another phase than in the plugin, and FamiTracker's vibrato at 240 ticks can only be 3.75 or 7.5 Hz instead of 5.5.
-
-## The song file
-
-A VST2 plugin only sees events as they are played. The patch in `foo_midi/` makes foo_midi pass the path of the song to its plugin host in the environment variable `FOO_MIDI_FILE`, and the plugin reads that file at start. Another host can do the same before it loads the plugin. Nothing is stored on disk, and there is no delay.
-
-Without the path (stock foo_midi, live playing, a file that cannot be read) there is no arrangement: a note takes a free channel, its own waveform first, or else replaces the oldest note. The window says so.
-
-The plugin is not told where in the song it is, so `SongRouter` recognises the place from the notes themselves. In 40 songs it found all notes when played from the start and 99.6-99.8% after a jump or in a loop. A file that uses several MIDI ports is arranged separately for each, because foo_midi plays each port with its own instance.
-
-To rebuild the patched component (needs Visual Studio 2026 with ATL):
-
-1. Make a folder with `foo_midi` (clone tag `v3.2.3.0` with `--recurse-submodules`), `sdk` (foobar2000 SDK 2025-03-07) and `3rdParty/WTL10_10320` (unpacked from `Releases/WTL10_10320_Final.zip` in the WTL repository; its main branch is the older 9.1).
-2. In `foo_midi`, run `git apply --ignore-whitespace` with `song-path.patch`.
-3. Copy `build.ps1` next to those folders and run it. Replace only `foo_midi.dll`. Updating foo_midi in foobar2000 removes the patch.
 
 ## How a song is arranged
 
@@ -204,3 +176,40 @@ They need Python with numpy, scipy, matplotlib, mido, torch and mosqito, and BAS
 - [Equivalent rectangular bandwidth](https://en.wikipedia.org/wiki/Equivalent_rectangular_bandwidth) and [auditory masking](https://en.wikipedia.org/wiki/Auditory_masking): basis of the loudness model
 - Simonetta et al., [melody line identification](https://arxiv.org/abs/1906.10547): why "the highest note is the melody" is not enough
 - Nakamura and Yoshii, [statistical piano reduction](https://arxiv.org/abs/1808.05006): reduction as a trade-off between fidelity and playability
+
+## The foobar2000 plugin (optional)
+
+The same engine also builds as a VST2 instrument, for listening to MIDI files in foobar2000 without converting them. **It is not a general-purpose synthesizer.** It has to know the whole song, and a VST2 host does not tell it which file is playing, so it needs foo_midi with the patch from `foo_midi/`, built by you. In any other host, or with the ordinary foo_midi, it cannot arrange anything: each note just takes a free channel and most songs sound wrong. If you only want to hear or use the result, take the converter.
+
+### Install
+
+1. `cmake --preset release -DNESVRC6_PLUGIN=ON` and `cmake --build --preset release`.
+2. Copy `build/release/NesVrc6.dll` into the VST folder set in foobar2000 under *Preferences > Playback > Decoding > MIDI*.
+3. Select **NES VRC6** as the player on the same page.
+4. Build and install the patched foo_midi ("The song file" below). Without this step the plugin is of no use.
+
+The DLL is 64-bit and has no dependencies.
+
+### Settings
+
+The plugin has a window (in foobar2000: the *Configure* button next to the player). It shows the song being played, whether it was arranged and how long that took, how many notes found a channel, and how busy each NES channel has been. foo_midi opens the window in a separate process, so the playing one passes this through shared memory (`Status.h`); nothing is written to disk. There, changes apply from the next song.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Volume | 50% | |
+| VRC6 expansion | on | two more pulses and a sawtooth; off: only the channels of the NES itself (from the next song) |
+| Detune equal tones | on | when several channels play the same tone, each is tuned slightly apart, so they do not cancel each other |
+
+### The song file
+
+A VST2 plugin only sees events as they are played. The patch in `foo_midi/` makes foo_midi pass the path of the song to its plugin host in the environment variable `FOO_MIDI_FILE`, and the plugin reads that file at start. Nothing is stored on disk, and there is no delay.
+
+Without the path (stock foo_midi, live playing, a file that cannot be read) there is no arrangement: a note takes a free channel, its own waveform first, or else replaces the oldest note. The window says so.
+
+The plugin is not told where in the song it is, so `SongRouter` recognises the place from the notes themselves. In 40 songs it found all notes when played from the start and 99.6-99.8% after a jump or in a loop. A file that uses several MIDI ports is arranged separately for each, because foo_midi plays each port with its own instance.
+
+To rebuild the patched component (needs Visual Studio 2026 with ATL):
+
+1. Make a folder with `foo_midi` (clone tag `v3.2.3.0` with `--recurse-submodules`), `sdk` (foobar2000 SDK 2025-03-07) and `3rdParty/WTL10_10320` (unpacked from `Releases/WTL10_10320_Final.zip` in the WTL repository; its main branch is the older 9.1).
+2. In `foo_midi`, run `git apply --ignore-whitespace` with `song-path.patch`.
+3. Copy `build.ps1` next to those folders and run it. Replace only `foo_midi.dll`. Updating foo_midi in foobar2000 removes the patch.
