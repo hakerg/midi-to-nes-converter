@@ -19,6 +19,7 @@ struct Note {
     int voice = -1;
     bool top = false, low = false; // najwyzsza i najnizsza z glosnych
     int layer = 0;         // ile nut akordu jest nad nia
+    bool melody = false, inner = false; // jak `top` i `layer` > 0, ale z chwili, gdy nuta weszla: brzmienie nie zmienia sie w polowie
     int shift = 0;         // o ile poltonow wyzej gra niz w MIDI
     std::optional<DrumSound> effect; // ptaki albo telefon: wysokosc i obwiednia z efektu
 
@@ -31,6 +32,8 @@ struct Note {
     int detuneSide = 0;    // 0 = stroi, 1 = wyzej, -1 = nizej
     float steady = 0.0f;   // `pitch` bez vibrato
     float level = 0.0f;    // dB, waznosc: velocity, volume i expression wedlug GM oraz typowa glosnosc instrumentu
+    float mix = 0.0f;      // dB, z proporcji calego utworu
+    std::optional<bool> leads = {}; // czy jej partia prowadzi; nic, gdy pliku nie znamy
     float excess = 0.0f;   // o ile fonow za glosno zagralby te nute trojkat, ktory nie ma regulacji glosnosci
     float envelope = 0.0f; // dB
     float amplitude = 0.0f; // docelowa glosnosc na kanale NES, 0..1

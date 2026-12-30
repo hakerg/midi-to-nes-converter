@@ -1,3 +1,4 @@
+#include "../SongMix.h"
 #include "../Synth.h"
 #include "Editor.h"
 #include "Settings.h"
@@ -6,7 +7,28 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <vector>
+
+// Przerobione foo_midi (foo_midi/song-path.patch) podaje w zmiennej srodowiskowej hosta sciezke granego pliku. Jeden proces hosta gra jeden
+// utwor, wiec wystarczy posluchac go raz, dla wszystkich instancji. Zwykly host nic nie podaje i wtedy zostaje sam stan MIDI.
+static const std::optional<SongMix>& announcedSong(bool vrc6) {
+    static const auto read = [](bool vrc6) -> std::optional<SongMix> {
+        const wchar_t* path = _wgetenv(L"FOO_MIDI_FILE");
+        if (!path || !*path) return {};
+        try {
+            return listen(MidiFile(path), vrc6);
+        } catch (...) {
+            return {}; // nie MIDI
+        }
+    };
+    if (vrc6) {
+        static const auto full = read(true);
+        return full;
+    }
+    static const auto plain = read(false);
+    return plain;
+}
 
 // Host foo_midi (vsthost64.exe) tworzy trzy instancje, po jednej na port MIDI, podaje bloki po 4096
 // probek i przekazuje zdarzenia z polozeniem w bloku (deltaFrames). Plugin sam dzieli blok.
@@ -45,7 +67,7 @@ public:
 
 private:
     static constexpr int32_t VERSION = 1200;
-    static constexpr float MAX_GAIN = 1.4f; // przy polowie skali najglosniejszy utwor korpusu ma szczyt 0.76
+    static constexpr float MAX_GAIN = 1.4f; // przy polowie skali najglosniejszy utwor korpusu ma szczyt 0.91
 
     struct Pending {
         int32_t frame;
@@ -81,6 +103,7 @@ private:
         }
         slot->notes = static_cast<uint32_t>(synth.arranger.router.heard);
         slot->placed = static_cast<uint32_t>(synth.arranger.router.placed);
+        slot->known = announcedSong(synth.arranger.router.vrc6).has_value();
         slot->beat = GetTickCount64();
     }
 
@@ -176,6 +199,10 @@ private:
         synth.gain = settings.get(Settings::Volume) * MAX_GAIN;
         synth.arranger.detune = settings.on(Settings::Detune);
         synth.arranger.setVrc6(settings.on(Settings::Vrc6));
+        if (mixedFor != settings.on(Settings::Vrc6)) { // dopiero przed graniem, bo host najpierw tworzy wtyczke, a potem przywraca jej ustawienia
+            mixedFor = settings.on(Settings::Vrc6);
+            synth.arranger.mix = announcedSong(*mixedFor).value_or(SongMix{});
+        }
         size_t next = 0;
         synth.render(mono.data(), frames, [&](int frame) {
             for (; next < pending.size() && pending[next].frame <= frame; next++)
@@ -207,6 +234,7 @@ private:
     Synth synth;
     double sampleRate = 44100.0;
     bool heard = false;
+    std::optional<bool> mixedFor; // ustawienie VRC6, dla ktorego sa proporcje utworu
     std::array<int64_t, status::CHANNELS> busy{};
     int64_t reported = 0;
     std::vector<Pending> pending;

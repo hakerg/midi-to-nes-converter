@@ -24,6 +24,7 @@ struct Slot {
     std::atomic<uint32_t> process;
     std::atomic<uint64_t> beat; // GetTickCount64 ostatniego bloku dzwieku, 0 = jeszcze nie gral
     std::atomic<uint32_t> notes, placed; // ile nut bylo i ile dostalo kanal
+    std::atomic<uint32_t> known; // czy proporcje sa z calego pliku
     std::array<std::atomic<float>, CHANNELS> busy; // czesc czasu, przez ktora kanal gral
 };
 static_assert(std::atomic<uint64_t>::is_always_lock_free && std::atomic<float>::is_always_lock_free);
@@ -32,13 +33,14 @@ struct Snapshot {
     bool own = false; // gra ten proces, wiec zmiany ustawien slychac od razu
     uint64_t beat = 0;
     uint32_t notes = 0, placed = 0;
+    bool known = false;
     std::array<float, CHANNELS> busy{};
 };
 
 class Board {
 public:
     Board() {
-        mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Slot) * SLOTS, L"Local\\NesVrc6Status3");
+        mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Slot) * SLOTS, L"Local\\NesVrc6Status4");
         if (mapping) slots = static_cast<Slot*>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Slot) * SLOTS));
     }
     ~Board() {
@@ -70,7 +72,7 @@ public:
         for (size_t i = 0; slots && i < SLOTS; i++)
             if (const Slot& s = slots[i]; s.process != 0 && s.beat != 0 && alive(s.process) && (!best || s.beat > best->beat)) best = &s;
         if (!best) return {};
-        Snapshot x{.own = best->process == GetCurrentProcessId(), .beat = best->beat, .notes = best->notes, .placed = best->placed};
+        Snapshot x{.own = best->process == GetCurrentProcessId(), .beat = best->beat, .notes = best->notes, .placed = best->placed, .known = best->known != 0};
         for (size_t i = 0; i < CHANNELS; i++) x.busy[i] = best->busy[i];
         return x;
     }

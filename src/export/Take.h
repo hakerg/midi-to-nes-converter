@@ -1,6 +1,6 @@
 #pragma once
 #include "../Synth.h"
-#include "../midi/MidiFile.h"
+#include "../SongMix.h"
 #include <array>
 #include <functional>
 #include <map>
@@ -50,8 +50,9 @@ struct Take {
     double seconds() const { return static_cast<double>(chip.size()) / tickRate; }
 
     Take(const MidiFile& file, const TakeOptions& o) : tickRate(o.tickRate) {
+        const SongMix mix = listen(file, o.vrc6);
         for (const dpcm::Detail& detail : dpcm::DETAILS) {
-            play(file, o, detail);
+            play(file, o, mix, detail);
             const auto [count, bytes] = samplesUsed(o.joins);
             if (count <= o.mostSamples && bytes <= o.mostSampleBytes) break;
         }
@@ -70,23 +71,15 @@ struct Take {
         return {found.size(), bytes};
     }
 
-    // Kanaly roznych portow MIDI maja te same numery, a uklad jest jeden: gra port, ktory ma najwiecej nut.
-    static int mainPort(const MidiFile& file) {
-        if (file.ports.size() < 2) return -1;
-        std::map<int, int> notes;
-        for (const auto& e : file.events)
-            if ((e.status & 0xF0) == 0x90 && e.d2) notes[e.port]++;
-        return std::ranges::max_element(notes, {}, [](const auto& n) { return n.second; })->first;
-    }
-
 private:
-    void play(const MidiFile& file, const TakeOptions& o, const dpcm::Detail& detail) {
+    void play(const MidiFile& file, const TakeOptions& o, const SongMix& mix, const dpcm::Detail& detail) {
         chip.clear(), ticks.clear(), hits.clear(), audio.clear();
         loopTick = 0, skipped = 0, done = 0;
-        const int port = mainPort(file);
+        const int port = file.mainPort();
         auto synth = std::make_unique<Synth>();
         Arranger& arranger = synth->arranger;
         arranger.setVrc6(o.vrc6);
+        arranger.mix = mix;
         arranger.detail = detail;
         arranger.detune = o.detune;
         synth->gain = o.gain;

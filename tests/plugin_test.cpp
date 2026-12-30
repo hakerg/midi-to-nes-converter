@@ -136,7 +136,7 @@ int wmain(int argc, wchar_t** argv) {
         }
         check(power[0] > 0.0f && power[1] > 1.5f * power[0], "przelacznik VRC6 nic nie zmienia");
     }
-    for (const uint8_t key : {45, 57, 69}) { // ten sam dzwiek na dwoch kanalach dudni; od ok. 320 Hz krok timera ma ponad 5 centow, wiec oba stroja
+    for (const uint8_t key : {52, 57, 69}) { // ten sam dzwiek na dwoch kanalach dudni; od ok. 320 Hz krok timera ma ponad 5 centow, wiec oba stroja
         float swing[2] = {};
         for (const int on : {0, 1}) {
             Plugin a(dll);

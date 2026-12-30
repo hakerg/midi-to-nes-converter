@@ -57,7 +57,7 @@ private:
         const wchar_t *label, *hint;
     };
     static constexpr std::array<Row, Settings::COUNT> ROWS = {{
-        {Settings::Volume, L"Volume", L"Output level. The loudest songs reach about 75% of full scale at 50%."},
+        {Settings::Volume, L"Volume", L"Output level. The loudest songs reach about 90% of full scale at 50%."},
         {Settings::Vrc6, L"VRC6 expansion", L"Two more pulses and a sawtooth. Off: only the channels of the NES itself,\nso fewer notes fit."},
         {Settings::Detune, L"Detune equal tones", L"When several channels play the same tone, each is tuned slightly apart.\nWithout it they can cancel each other out and sound thin."},
     }};
@@ -80,7 +80,7 @@ private:
         if (!now) return {DIM, L"Nothing is playing", L"Play a song to see here what the channels do."};
         const bool playing = GetTickCount64() - now->beat < 1000;
         const std::wstring share = std::to_wstring(now->notes ? now->placed * 100ull / now->notes : 0);
-        return {playing ? GOOD : DIM, playing ? L"Playing" : L"Stopped", share + L"% of " + std::to_wstring(now->notes) + L" notes found a channel"};
+        return {playing ? GOOD : DIM, playing ? L"Playing" : L"Stopped", share + L"% of " + std::to_wstring(now->notes) + L" notes found a channel" + (now->known ? L"; levels set for this song" : L"; song file not known")};
     }
 
     void draw(HDC dc) const {

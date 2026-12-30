@@ -90,6 +90,15 @@ public:
         findLoop(ticksPerBeat, last);
     }
 
+    // Kanaly roznych portow MIDI maja te same numery, a uklad jest jeden: gra port, ktory ma najwiecej nut. -1 = jest jeden.
+    int mainPort() const {
+        if (ports.size() < 2) return -1;
+        std::map<int, int> notes;
+        for (const auto& e : events)
+            if ((e.status & 0xF0) == 0x90 && e.d2) notes[e.port]++;
+        return std::ranges::max_element(notes, {}, [](const auto& n) { return n.second; })->first;
+    }
+
     double secondsAt(double beat) const {
         const Tempo& t = tempoAt(beat);
         return t.seconds + (beat - t.beat) * 60.0 / t.bpm;

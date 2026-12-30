@@ -2,7 +2,7 @@
 
 NesVrc6Export turns any General MIDI, GS or XG song into music for the NES: a FamiTracker module to edit, an NSF file, a `.nes` cartridge that runs on an emulator or a console, or a sound file. It writes for the NES sound chip (2A03) with the Konami VRC6 expansion: 4 pulses, sawtooth, triangle, noise and DPCM samples.
 
-A MIDI file often has 20 or more notes at a time and this chip plays six. The converter decides for every note, the moment it starts, whether it is worth playing and on which channel, so that the melody and the bass stay whole. There is nothing to configure per song. It is written in C++23 without any libraries; the sound chip comes from my emulator [NitroNES](https://github.com/hakerg/NitroNES), the first instrument tables from my older [Midi-to-FamiTracker-converter](https://github.com/hakerg/Midi-to-FamiTracker-converter).
+A MIDI file often has 20 or more notes at a time and this chip plays six. The converter decides for every note, the moment it starts, whether it is worth playing and on which channel, so that the melody and the bass stay whole. Before that it listens to the whole song once and sets its levels. There is nothing to configure per song. It is written in C++23 without any libraries; the sound chip comes from my emulator [NitroNES](https://github.com/hakerg/NitroNES), the first instrument tables from my older [Midi-to-FamiTracker-converter](https://github.com/hakerg/Midi-to-FamiTracker-converter).
 
 ## Quick start
 
@@ -66,11 +66,30 @@ Vibrato starts at another phase than in the plugin, and FamiTracker's vibrato at
 
 **Without VRC6** the same rules use two pulses and the triangle. Saw instruments play on a pulse.
 
+### What the whole file is for
+
+Before a song plays, `listen` (`SongMix.h`) runs it through the engine once without sound (about 17 ms) and settles its proportions. The result is one number for the song and two for each part (a MIDI channel with an instrument), not a plan of notes: the router still decides from what sounds now, so playing on after a jump works the same.
+
+- **The melody of every song has the same level**, 2 dB below a full pulse. The triangle has no volume control, so in a quietly written file it used to drown everything else. The gain applies to everything that has a volume, drums included, so their proportions stay as in the file. Median +2.3 dB, in one song in twenty +12.5 dB or more. Playing the whole mix louder does not help, only this proportion does.
+- **A part that is the highest for more than half of its time is the melody.** The other parts are the background: they do not use the narrowest pulse (12.5%) but at least 25%, and their level moves half way to a common one, 4 dB below the melody, by at most 8 dB.
+
+Two more rules need no file. The highest note plays 4 dB louder and the lower notes of a chord 3 dB quieter than on Sound Canvas VA, and every held note sinks by 8 dB within about half a second and stays there: an unchanging pulse wave covers the others more than a real instrument does.
+
+| Score against the version before (new songs, not used for tuning) | |
+|---|---|
+| With VRC6, 130 songs | +0.287 +-0.027, better in 92% |
+| Without VRC6, 110 songs | +0.197 +-0.022, better in 90% |
+| Deltarune, 15 songs | +0.195 +-0.081 |
+
+Without the file the first loses about 0.16 of this and the second 0.08.
+
+Tried with the whole file and left out, because the score did not rise: one waveform per part for the whole song, a free saw for the part that crowds the pulses most, leaving out lines or notes that would mostly be silent, a bonus for the parts of the melody or for long notes, sparing notes that are about to end, average instead of actual loudness of a part, chord notes aligned in time, fewer chord notes, and an even level of the drums. More notes are not the way either: with as many channels as needed for all of them, the score is 0.12 lower.
+
 ### How the rules were chosen
 
 A rule stays only if it raises the AI score, saves melody notes, or fixes something a listener heard. The score is the mean of three listening models (GroovaScore, Audiobox Aesthetics and TuneJury), each in units of its spread between songs. This one number decides, not the opinion of a single model. It is measured on 30 s of each song. Detune is switched off on both sides when rules are compared.
 
-Until version 1.0 the whole song was read first and arranged as a plan: voices kept one waveform, and a line played a whole section or not at all. The plugin needed a modified foo_midi to know which file was playing. The present router needs neither. Counted from what the channels really play:
+Until version 1.0 the whole song was arranged as a plan: voices kept one waveform, and a line played a whole section or not at all. The present router has no plan. Counted from what the channels really play:
 
 | | plan | state to state |
 |---|---|---|
@@ -86,7 +105,7 @@ Background lines do have more holes than in the plan. In return, an instrument t
 
 What the score says about the rules, from random rule sets, each song played with sets of its own:
 
-- A note that lost its channel must not come back in the middle: -0.10 +-0.01.
+- A note that lost its channel must not come back in the middle: -0.10 +-0.01, and still -0.03 +-0.01 when only notes younger than 0.1 s may. This is the one place where the past matters: a silent note stays silent after the one that pushed it out has ended. Of the MIDI states that occur more than once in a song, 1.7% therefore give another NES state (500 songs).
 - The triangle only for bass instruments: -0.10 +-0.02. Its limit at A2 or E2 instead of D3 loses 0.02 and 0.05.
 - Overflow from the triangle and saw to the pulses: +0.03 +-0.01 to +0.05 where basses double each other.
 - A penalty for a pitch that already sounds: -0.013 +-0.005.
@@ -143,7 +162,7 @@ Between C2 and C7 the pulse and saw instruments differ from Sound Canvas VA by 0
 
 **The triangle** has no volume control, and DPCM changes the volume of others. Two things keep them in proportion:
 
-- *One gain for all songs.* Everything but the triangle plays 6 dB louder than in the measurements, or the triangle would be too loud next to it. A gain calculated for each song from its notes scored the same.
+- *One gain for all songs.* Everything but the triangle plays 6 dB louder than in the measurements, or the triangle would be too loud next to it. A second gain is set for each song (What the whole file is for, above).
 - *A fixed DPCM level.* The NES mixer is not linear: the level of the DPCM channel (register $4011) attenuates the triangle and the noise. It used to stay where the last sample had ended, so the bass changed by several dB from one drum hit to the next. Now it returns to the middle (64) at 30 steps per second. Samples also fit there best: returning to 0 clipped the kick and cost 0.020 in AI score.
 
 The best case is still limited: with a very quiet bass under loud parts (about one song in ten) the triangle stays louder than it should.
@@ -169,7 +188,7 @@ Two clips of 40 s per song. Compared with the version before the last round of c
 
 - **Uneven chords and lines.** Of two neighbouring chords of a part, one often loses a note, and a background line has holes where more important notes need the channels.
 - **No console filters** (90 Hz, 440 Hz, 14 kHz), by design. Only a 1 Hz high-pass stays, which removes the DC offset.
-- **No limiter.** At the default volume (50%) the first 40 s of 4948 songs peak at 0.77 of full scale at most, half of them below 0.35. Near 100% loud songs can clip.
+- **No limiter.** At the default volume (50%) the first 40 s of 4948 songs peak at 0.91 of full scale at most, half of them below 0.39. Near 100% loud songs can clip.
 - **Mono.** MIDI pan is ignored.
 - Pulse and noise have 16 volume steps, so very quiet notes are louder than they should be.
 - **GS variations** (bank select) play as the basic GM instrument, so their loudness and envelope can be off.
@@ -204,18 +223,26 @@ They need Python with numpy, scipy, matplotlib, mido, torch and mosqito, and BAS
 
 ## The VST2 plugin
 
-The same engine also builds as a VST2 instrument (64-bit), for listening to MIDI files without converting them. It plays whatever it is sent, in real time and without delay, so it needs no special host; it is tested in foobar2000 with foo_midi.
+The same engine also builds as a VST2 instrument (64-bit), for listening to MIDI files without converting them. It plays whatever it is sent, in real time and without delay, in any host. To set the levels of a song it also has to know the file, which a VST2 host does not tell it; foo_midi in foobar2000 does with the patch below. Without it the plugin plays by the sounding notes alone. The window says which is the case.
 
 ### Install
 
 1. `cmake --preset release` and `cmake --build --preset release`.
 2. Copy `build/release/NesVrc6.dll` into the VST folder of the host. In foobar2000 it is set under *Preferences > Playback > Decoding > MIDI*; select **NES VRC6** as the player on the same page.
 
-The DLL has no dependencies. Up to version 1.0 it needed a patched foo_midi; the ordinary one is enough now.
+The DLL has no dependencies.
+
+### The song file (optional)
+
+The patch in `foo_midi/` makes foo_midi pass the path of the song to its plugin host in the environment variable `FOO_MIDI_FILE`. The plugin reads that file at start; nothing is stored on disk.
+
+1. Make a folder with `foo_midi` (clone tag `v3.2.3.0` with `--recurse-submodules`), `sdk` (foobar2000 SDK 2025-03-07) and `3rdParty/WTL10_10320` (unpacked from `Releases/WTL10_10320_Final.zip` in the WTL repository; its main branch is the older 9.1).
+2. In `foo_midi`, run `git apply --ignore-whitespace` with `song-path.patch`.
+3. Copy `build.ps1` next to those folders and run it. Replace only `foo_midi.dll`. Updating foo_midi in foobar2000 removes the patch.
 
 ### Settings
 
-The plugin has a window (in foobar2000: the *Configure* button next to the player). It shows how many notes found a channel and how busy each NES channel has been. foo_midi opens the window in a separate process, so the playing one passes this through shared memory (`Status.h`); nothing is written to disk. There, changes apply from the next song.
+The plugin has a window (in foobar2000: the *Configure* button next to the player). It shows how many notes found a channel, whether the levels are set for this song, and how busy each NES channel has been. foo_midi opens the window in a separate process, so the playing one passes this through shared memory (`Status.h`); nothing is written to disk. There, changes apply from the next song.
 
 | Setting | Default | Meaning |
 |---|---|---|

@@ -50,6 +50,7 @@ public:
                 heard++;
                 if ((w.wave != Wave::Pulse && take(w.wave)) || (mayPulse(*w.note, notes) && take(w.wave = Wave::Pulse))) entering.push_back(w);
             }
+            if (!w.note->decided) w.note->melody = w.note->top, w.note->inner = w.note->layer > 0;
             w.note->decided = true;
         }
         for (const Wish& w : entering) enter(*w.note, w.wave, on);

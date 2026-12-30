@@ -11,7 +11,8 @@ host, dll, render, midi = sys.argv[1:5]; limit = float(sys.argv[5]) if len(sys.a
 dll, render = os.path.abspath(dll), os.path.abspath(render); SR, BLOCK = 44100, 4096
 units = np.frombuffer(dll.encode('utf-16-le'), '<u2').astype(np.uint64)
 check = int(sum(int(c) * 820109 & 0xFFFF for c in units) & 0xFFFFFFFF)   # (WCHAR)(c * 820109), suma w uint32
-p = subprocess.Popen('"%s" "%s" %x' % (host, dll, check), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+env = {**os.environ, 'FOO_MIDI_FILE': os.path.abspath(midi)}   # jak foo_midi z latka
+p = subprocess.Popen('"%s" "%s" %x' % (host, dll, check), stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
 def u32(): 
     b = p.stdout.read(4)
     if len(b) < 4: raise SystemExit('host zakonczyl prace, kod %s' % p.wait())

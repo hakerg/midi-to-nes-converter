@@ -1,7 +1,10 @@
 // Losowy strumien MIDI, bloki i czestotliwosci: plugin ma nie wyjsc poza tablice (asercje libstdc++),
 // nie wyprodukowac NaN i zamilknac po All Notes Off.
+#include "../src/SongMix.h"
 #include "../src/Synth.h"
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <memory>
 #include <map>
@@ -525,8 +528,41 @@ static int repeatedDifferently() {
     return static_cast<int>(different.size());
 }
 
+// Proporcje z calego pliku: cicho i glosno zapisany utwor brzmia jednakowo glosno, a melodie poznaje sie po tym, ze jest najwyzej.
+static bool quietSongsAreEven() {
+    std::array<float, 2> level{};
+    for (const int loud : {0, 1}) {
+        const auto volume = static_cast<uint8_t>(loud ? 90 : 50);
+        std::vector<uint8_t> track{0, 0xC0, 80, 0, 0xC1, 48};
+        for (int beat = 0; beat < 16; beat++) {
+            const auto key = static_cast<uint8_t>(72 + beat * 5 % 7);
+            track.insert(track.end(), {0, 0x90, key, volume, 0, 0x91, 60, volume, 96, 0x80, key, 0, 0, 0x81, 60, 0});
+        }
+        track.insert(track.end(), {0, 0xFF, 0x2F, 0});
+        std::vector<uint8_t> data{'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 'M', 'T', 'r', 'k', 0, 0, static_cast<uint8_t>(track.size() >> 8), static_cast<uint8_t>(track.size())};
+        data.insert(data.end(), track.begin(), track.end());
+        const auto path = std::filesystem::temp_directory_path() / "nesvrc6_robustness_test.mid";
+        std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+        const SongMix mix = listen(MidiFile(path), true);
+        std::filesystem::remove(path);
+        if (mix.parts.size() != 2 || !mix.parts.begin()->second.leads || mix.parts.rbegin()->second.leads) return false;
+        Arranger a;
+        a.mix = mix;
+        a.midiMessage(0xC0, 80, 0), a.midiMessage(0xC1, 48, 0), a.midiMessage(0x90, 72, volume), a.midiMessage(0x91, 60, volume);
+        for (int i = 0; i < 60; i++) a.tick();
+        for (const Voice& v : a.voices)
+            if (v.channel == 0) level[static_cast<size_t>(loud)] = v.amplitude;
+            else if (v.channel == 1 && v.duty < 3) return false; // tlo szerszym pulse
+    }
+    return level[0] > 0.5f && std::abs(level[0] - level[1]) < 0.1f;
+}
+
 int main() {
     int failures = 0;
+    if (!quietSongsAreEven()) {
+        std::puts("proporcje utworu nie zgadzaja sie z plikiem");
+        failures++;
+    }
     if (!topNoteIsMelody()) {
         std::printf("melodia nie jest najwyzsza nuta akordu\n");
         failures++;
