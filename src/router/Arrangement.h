@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <map>
 #include <numeric>
+#include <ranges>
 #include <set>
 #include <span>
 #include <string_view>
@@ -70,7 +71,7 @@ inline ArrangeParams defaultArrange;
 //   1. waznosc: jedna dla glosu w danym rodzaju sekcji. glosne, prowadzace melodie i bas przed tlem i srodkami akordow
 //   2. fala:    jedna dla glosu na caly utwor. Od najwazniejszego, kazdy bierze te z dozwolonych, na ktorej wazniejsze zostawiaja mu najwiecej miejsca
 //   3. nuty:    po kolei. Gdy wszystkie kanaly fali graja, nowa nuta zastepuje najmniej wazna, a kazda brzmiaca z czasem
-//               traci na waznosci. Melodie przerywa tylko jej wlasny glos
+//               traci na waznosci. Melodie przerywa tylko jej nastepna nuta
 //   4. calosc:  glos gra w calym rodzaju sekcji albo wcale, wiec powtorzone sekcje graja tak samo
 // ============================================================================
 class Arrangement {
@@ -79,10 +80,10 @@ public:
         double start = 0.0, end = 1e9; // end: puszczenie klawisza
         double need = 0.0;             // do kiedy musi miec kanal: puszczona albo juz wybrzmiala
         double rings = 0.0;            // do kiedy moze brzmiec, jesli jest wolny kanal
-        int channel = 0, key = 0, velocity = 0, part = 0, layer = 0, above = 0; // above: ile glosow partii jest wyzej
+        int channel = 0, key = 0, velocity = 0, part = 0, chord = 0, layer = 0;
         const Program* program = nullptr;
         float level = 0.0f, pitch = 0.0f, excess = 0.0f;
-        bool top = false, low = false, echo = false, deep = false; // deep: najnizszy i niski dzwiek swojej partii
+        bool top = false, low = false, echo = false, deep = false; // deep: najnizszy i niski dzwiek swojego akordu
         int section = 0;               // rodzaj sekcji, w ktorej sie zaczyna
         int8_t pool = -1, voice = -1, shift = 0; // shift: o ile poltonow wyzej gra
         double natural = 1e9;          // kiedy wybrzmi sama
@@ -102,6 +103,7 @@ public:
         }
         if (notes.empty()) return;
         for (SongNote& n : notes) n.end = std::min(n.end, file.duration + 0.1), findNeed(n);
+        findChords();
         findLines();
         findRoles();
         findSections(file);
@@ -178,6 +180,7 @@ private:
     std::array<std::vector<int>, 16> down;
     std::array<float, 2048> fades{}; // instrument i wysokosc co 8 klawiszy
     std::array<std::vector<int>, 2048> index;
+    std::vector<std::vector<int>> chords; // nuty jednej partii uderzone razem, od gornej: ona jest melodia
     std::map<int, Part> parts;
     std::vector<Phrase> voices;  // glos partii w calym utworze: jedna fala i jedna oktawa
     std::vector<Phrase> phrases; // glos partii w jednym rodzaju sekcji: jedna waznosc
@@ -262,23 +265,51 @@ private:
 
     double length(const SongNote& n) const { return std::clamp(n.need - n.start, 0.03, 2.0); }
 
+    // Akord to jedno uderzenie partii: gorny ton i jego dalsze glosy. Drobne przesuniecia miedzy nutami sie nie licza.
+    void findChords() {
+        std::map<int, int> last; // partia -> jej ostatni akord
+        for (size_t i = 0; i < notes.size(); i++) {
+            const auto [c, first] = last.try_emplace(notes[i].part, -1);
+            if (first || notes[i].start > notes[static_cast<size_t>(chords[static_cast<size_t>(c->second)].front())].start + CHORD) {
+                c->second = static_cast<int>(chords.size());
+                chords.emplace_back();
+            }
+            notes[i].chord = c->second;
+            chords[static_cast<size_t>(c->second)].push_back(static_cast<int>(i));
+        }
+        const auto at = [this](int k) -> SongNote& { return notes[static_cast<size_t>(k)]; };
+        for (auto& chord : chords) {
+            for (const int k : chord) // w niskich oktawach gorna nuta to tylko echo dolnej
+                at(k).echo = at(k).pitch < p.echoKey && std::ranges::any_of(chord, [&](int o) {
+                    const float apart = at(k).pitch - at(o).pitch;
+                    return apart > 0.5f && apart < 24.5f && std::abs(std::remainder(apart, 12.0f)) < 0.5f;
+                });
+            std::ranges::stable_sort(chord, {}, [&](int k) { return std::pair(at(k).echo, -at(k).pitch); });
+            size_t lowest = chord.size() - 1;
+            while (at(chord[lowest]).echo) lowest--; // echo jest za wszystkimi wlasciwymi glosami
+            for (size_t i = 0; i < chord.size(); i++) at(chord[i]).layer = std::min(static_cast<int>(i), BOTTOM - 1);
+            SongNote& n = at(chord[lowest]);
+            n.deep = n.pitch < 60.0f;
+            if (lowest > 0 && n.deep && at(chord[lowest - 1]).pitch - n.pitch >= p.hand) n.layer = BOTTOM;
+        }
+    }
+
     // Szarpane struny wybrzmiewaja jedna na druga, ale to jedna linia: kanal jest potrzebny tylko do nastepnego dzwieku.
     void findLines() {
-        struct Line { int count = 0, ringing = 0; std::vector<std::pair<int, double>> next; };
+        struct Line { int count = 0, ringing = 0; double following = 1e9; std::vector<std::pair<int, double>> next; };
         std::map<int, Line> lines;
-        std::map<int, double> following, chord; // partia -> poczatek nastepnego akordu i tego, do ktorego nalezy nuta
-        for (size_t i = notes.size(); i-- > 0;) {
-            const SongNote& n = notes[i];
-            auto [c, first] = chord.try_emplace(n.part, n.start);
-            if (!first && c->second > n.start + CHORD) following[n.part] = c->second, c->second = n.start;
-            Line& line = lines[n.part];
-            line.count++;
-            const auto f = following.find(n.part);
-            const bool over = f != following.end() && n.need > f->second + 0.03;
-            bool alone = true;
-            eachTogether(i, [&](size_t) { alone = false; });
-            line.ringing += over && alone;
-            if (over) line.next.emplace_back(static_cast<int>(i), f->second);
+        for (const auto& chord : chords | std::views::reverse) {
+            double start = 1e9;
+            Line& line = lines[notes[static_cast<size_t>(chord.front())].part];
+            for (const int k : chord) {
+                const SongNote& n = notes[static_cast<size_t>(k)];
+                const bool over = n.need > line.following + 0.03;
+                line.count++;
+                line.ringing += over && chord.size() == 1;
+                if (over) line.next.emplace_back(k, line.following);
+                start = std::min(start, n.start);
+            }
+            line.following = start;
         }
         for (const auto& [part, line] : lines) {
             if (line.count >= 8 && static_cast<float>(line.ringing) > p.ring * static_cast<float>(line.count))
@@ -358,39 +389,19 @@ private:
             std::erase_if(sounding, [&](int k) { const SongNote& n = notes[static_cast<size_t>(k)]; return n.start < start && n.need <= start + 0.03; });
             float loudest = -200.0f, high = -1.0f, deep = 200.0f;
             for (const int k : sounding) loudest = std::max(loudest, notes[static_cast<size_t>(k)].level);
-            for (size_t k = i; k < next; k++)
-                notes[k].echo = std::ranges::any_of(sounding, [&](int o) {
-                    const SongNote &n = notes[k], &m = notes[static_cast<size_t>(o)];
-                    const float apart = n.pitch - m.pitch;
-                    return m.part == n.part && m.start >= start && apart > 0.5f && n.pitch < p.echoKey && apart < 24.5f && std::abs(std::remainder(apart, 12.0f)) < 0.5f;
-                });
             for (const int k : sounding)
                 if (const SongNote& n = notes[static_cast<size_t>(k)]; n.level > loudest - LOUD) high = std::max(high, n.echo ? -1.0f : n.pitch), deep = std::min(deep, n.pitch);
             for (size_t k = i; k < next; k++) {
                 SongNote& n = notes[k];
-                int above = 0, below = 0;
-                float apart = 100.0f; // odstep od nastepnego wyzszego glosu
-                for (const int o : sounding) {
-                    const SongNote& m = notes[static_cast<size_t>(o)];
-                    if (m.part != n.part || &m == &n) continue;
-                    if (n.echo != m.echo) { // echo jest za wszystkimi wlasciwymi glosami
-                        above += n.echo;
-                        continue;
-                    }
-                    above += m.pitch > n.pitch || (m.pitch == n.pitch && &m < &n);
-                    below += m.pitch < n.pitch;
-                    if (m.pitch >= n.pitch) apart = std::min(apart, m.pitch - n.pitch);
-                }
-                n.above = std::min(above, BOTTOM - 1);
-                n.deep = below == 0 && !n.echo && n.pitch < 60.0f;
-                n.layer = above > 0 && n.deep && apart >= p.hand ? BOTTOM : n.above;
                 n.top = !n.echo && n.level > loudest - LOUD && n.pitch >= high - 0.5f;
                 n.low = n.level > loudest - LOUD && n.pitch <= deep + 0.5f;
                 parts[n.part].add(n, length(n));
             }
         }
-        for (SongNote& n : notes) // lewa reka, ktora gra na przemian bas i akordy, nie ma osobnej dolnej linii
-            if (n.layer == BOTTOM && n.program->wave != Wave::Triangle && !parts[n.part].bassLine(BOTTOM, p.bassAll)) n.layer = n.above;
+        for (const auto& chord : chords) // lewa reka, ktora gra na przemian bas i akordy, nie ma osobnej dolnej linii
+            for (size_t i = 0; i < chord.size(); i++)
+                if (SongNote& n = notes[static_cast<size_t>(chord[i])]; n.layer == BOTTOM && n.program->wave != Wave::Triangle && !parts[n.part].bassLine(BOTTOM, p.bassAll))
+                    n.layer = std::min(static_cast<int>(i), BOTTOM - 1);
     }
 
     // Sekcja trwa, dopoki graja te same glosy. Zaczyna sie na kresce taktowej, przy ktorej jakis instrument wchodzi albo milknie, albo
@@ -570,7 +581,7 @@ private:
                     auto victim = on.end();
                     for (auto o = on.begin(); o != on.end(); ++o) {
                         const SongNote& old = notes[static_cast<size_t>(*o)];
-                        if (old.top && n.start - old.start > ONSET && voiceOf[static_cast<size_t>(*o)] != voice) continue; // melodia
+                        if (old.top && n.start - old.start > ONSET && !(n.top && voiceOf[static_cast<size_t>(*o)] == voice)) continue; // melodia
                         if (victim == on.end() || worth(*o) < worth(*victim)) victim = o;
                     }
                     if (victim == on.end() || worth(*victim) >= worth(k)) continue;
@@ -600,18 +611,10 @@ private:
                 if (keep && line) priority[static_cast<size_t>(k)] = f.priority + (melody ? MELODY : LINE);
             }
         }
-        for (size_t i = 0; i < notes.size(); i++) // akord bez swojej gornej nuty brzmi jak inna melodia
-            if (notes[i].layer > 0 && notes[i].layer != BOTTOM)
-                eachTogether(i, [&](size_t k) { if (notes[k].layer == 0 && muted[k]) muted[i] = true; });
-    }
-
-    // Pozostale nuty tego samego akordu partii.
-    template <class Do> void eachTogether(size_t i, Do&& act) const {
-        const SongNote& n = notes[i];
-        for (size_t k = i; k-- > 0 && notes[k].start >= n.start - CHORD;)
-            if (notes[k].part == n.part) act(k);
-        for (size_t k = i + 1; k < notes.size() && notes[k].start <= n.start + CHORD; k++)
-            if (notes[k].part == n.part) act(k);
+        for (const auto& chord : chords) // akord bez swojej gornej nuty brzmi jak inna melodia
+            if (muted[static_cast<size_t>(chord.front())])
+                for (const int k : chord)
+                    if (notes[static_cast<size_t>(k)].layer != BOTTOM) muted[static_cast<size_t>(k)] = true;
     }
 
     static bool tooLow(float pitch, int voice) {
