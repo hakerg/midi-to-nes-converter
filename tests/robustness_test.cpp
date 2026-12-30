@@ -488,26 +488,27 @@ static bool seaIsAnInstrument() {
     return ok && !a.noise();
 }
 
-// Dwa razy ten sam fragment, za drugim razem z dodatkowa partia: tlo ma grac tak samo, a melodia zawsze.
-// Zwraca liczbe nut zagranych za drugim razem inaczej, a przy braku melodii -1.
+// Trzy razy ten sam fragment, w srodku z dodatkowymi partiami: pierwszy i ostatni to ten sam rodzaj sekcji, wiec graja tak samo,
+// a melodia gra zawsze. Zwraca liczbe nut zagranych inaczej, a przy braku melodii -1.
 static int repeatedDifferently() {
     std::vector<TestNote> notes;
     const auto note = [&](int ch, int key, int at, int length) { notes.push_back({ch, key, 100, at, length}); };
-    constexpr int BEAT = 480, SECTION = 40 * BEAT;
-    for (int part = 0; part < 2; part++)
+    constexpr int BEAT = 480, SECTION = 32 * BEAT;
+    for (int part = 0; part < 3; part++)
         for (int beat = 0; beat < 32; beat++) {
             const int at = part * SECTION + beat * BEAT, step = beat * 5 % 7;
             note(0, 84 + step, at, BEAT - 20);                                         // melodia
             for (const int k : {60, 64, 67}) note(1, k + step, at, BEAT - 20);         // akordy
             note(2, 36 + step, at, BEAT - 20);                                         // bas
-            if (part == 1 && beat >= 8 && beat < 24) note(3, 76 + step, at, BEAT - 20), note(4, 79 + step, at, BEAT - 20);
+            if (part == 1) note(3, 76 + step, at, BEAT - 20), note(4, 79 + step, at, BEAT - 20);
         }
     const Arrangement plan = arrange(notes, std::array<uint8_t, 5>{80, 48, 33, 73, 68}, ArrangeParams{});
     int different = 0;
     for (const auto& n : plan.notes) {
         if (n.channel == 0 && n.pool < 0) return -1;
-        const int again = n.start < 19.0 ? plan.find(n.channel, n.key, n.start + 20.0) : -1; // 120 uderzen na minute
-        if (again >= 0) different += plan.notes[static_cast<size_t>(again)].pool != n.pool;
+        if (n.start > 15.9) continue; // 120 uderzen na minute
+        const int again = plan.find(n.channel, n.key, n.start + 32.0);
+        different += again < 0 || plan.notes[static_cast<size_t>(again)].pool != n.pool || plan.notes[static_cast<size_t>(again)].section != n.section;
     }
     return different;
 }
