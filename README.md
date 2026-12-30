@@ -6,14 +6,16 @@ A MIDI file often has 20 or more notes at a time and this chip plays six. The co
 
 ## Quick start
 
-1. Build it: `cmake --preset release` and `cmake --build --preset release` (Windows, CMake 3.25, Ninja, MinGW-w64 GCC 15 or newer). The program is `build/release/NesVrc6Export.exe`, a single file without dependencies.
-2. Start it and drop MIDI files on the window, choose the formats and press Export. Or use the command line:
+1. Download `NesVrc6Export.exe` from [Releases](https://github.com/hakerg/midi-to-nes-converter/releases/latest) (64-bit Windows, one file, nothing to install). It is not signed, so Windows may warn about an unknown publisher.
+2. Start it, drop MIDI files on the window, choose the formats and press Export. Or use the command line:
 
 ```
 NesVrc6Export -f ftm,nes --rate 120 -o exported song.mid folder_with_songs
 ```
 
 `NesVrc6Export --help` lists all options.
+
+**Building it yourself:** `cmake --preset release` and `cmake --build --preset release` (CMake 3.25, Ninja, MinGW-w64 GCC 15 or newer). The program appears in `build/release`.
 
 ## Formats
 
