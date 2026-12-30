@@ -6,7 +6,7 @@
 #include <string>
 
 // ============================================================================
-// Okno wtyczki: stan granego utworu, zajetosc kanalow i ustawienia. Samo GDI, bez dodatkowych bibliotek.
+// Okno wtyczki: co teraz gra, zajetosc kanalow i ustawienia. Samo GDI, bez dodatkowych bibliotek.
 // Mysz: przeciaganie, kolko, podwojne klikniecie przywraca wartosc domyslna. Klawiatura: gora/dol wybiera, lewo/prawo zmienia.
 // ============================================================================
 class Editor : Canvas {
@@ -48,8 +48,8 @@ public:
 
 private:
     static constexpr const wchar_t* CLASS = L"NesVrc6Editor";
-    static constexpr int WIDTH = 460, HEIGHT = 400, MARGIN = 18;
-    static constexpr int FILE_Y = 52, BARS_Y = 146, BARS_H = 44, ROWS_Y = 236, ROW_H = 36, HINT_Y = 354;
+    static constexpr int WIDTH = 460, HEIGHT = 378, MARGIN = 18;
+    static constexpr int STATE_Y = 52, BARS_Y = 124, BARS_H = 44, ROWS_Y = 214, ROW_H = 36, HINT_Y = 332;
     static constexpr int TRACK_X = 150, TRACK_W = 220;
 
     struct Row {
@@ -58,7 +58,7 @@ private:
     };
     static constexpr std::array<Row, Settings::COUNT> ROWS = {{
         {Settings::Volume, L"Volume", L"Output level. The loudest songs reach about 75% of full scale at 50%."},
-        {Settings::Vrc6, L"VRC6 expansion", L"Two more pulses and a sawtooth. Off: only the channels of the NES itself,\nso fewer notes fit. Takes effect from the next song."},
+        {Settings::Vrc6, L"VRC6 expansion", L"Two more pulses and a sawtooth. Off: only the channels of the NES itself,\nso fewer notes fit."},
         {Settings::Detune, L"Detune equal tones", L"When several channels play the same tone, each is tuned slightly apart.\nWithout it they can cancel each other out and sound thin."},
     }};
     static constexpr std::array<const wchar_t*, status::CHANNELS> CHANNEL_NAMES = {L"Pulse 1", L"Pulse 2", L"VRC 1", L"VRC 2", L"Saw", L"Triangle", L"Noise", L"DPCM"};
@@ -77,23 +77,10 @@ private:
         std::wstring headline, detail;
     };
     static Message describe(const std::optional<status::Snapshot>& now) {
-        using status::State;
-        if (!now) return {DIM, L"Nothing is playing", L"Play a song to see here how it was arranged."};
-        const auto count = [](uint32_t v) { return std::to_wstring(v); };
-        const std::wstring plain = L"Playing without an arrangement: notes take any free channel";
-        switch (now->state) {
-        case State::Analysing: return {WARN, L"Analysing the song...", L""};
-        case State::Arranged: {
-            const uint32_t heard = now->planned + now->guessed;
-            std::wstring detail = count(now->placed) + L" of " + count(now->notes) + L" notes found a channel";
-            if (heard && now->guessed * 50 > heard) detail += L"; " + count(now->guessed * 100 / heard) + L"% do not match the file";
-            return {GOOD, L"Analysed in " + (now->milliseconds ? count(now->milliseconds) + L" ms" : L"under 1 ms"), detail};
-        }
-        case State::NoPath: return {WARN, plain, L"The player did not say which file it plays. Is foo_midi patched?"};
-        case State::Unreadable: return {WARN, plain, L"The file is not a plain MIDI file."};
-        case State::Idle: break;
-        }
-        return {DIM, L"", L""};
+        if (!now) return {DIM, L"Nothing is playing", L"Play a song to see here what the channels do."};
+        const bool playing = GetTickCount64() - now->beat < 1000;
+        const std::wstring share = std::to_wstring(now->notes ? now->placed * 100ull / now->notes : 0);
+        return {playing ? GOOD : DIM, playing ? L"Playing" : L"Stopped", share + L"% of " + std::to_wstring(now->notes) + L" notes found a channel"};
     }
 
     void draw(HDC dc) const {
@@ -103,11 +90,10 @@ private:
 
         const auto now = status::board().latest();
         const Message m = describe(now);
-        round(dc, MARGIN, FILE_Y, WIDTH - 2 * MARGIN, 78, 6, PANEL);
-        round(dc, MARGIN + 14, FILE_Y + 34, 8, 8, 4, m.color);
-        write(dc, now && now->file[0] ? now->file.data() : now ? L"Unknown song" : L"No song", MARGIN + 14, FILE_Y + 6, WIDTH - 2 * MARGIN - 28, 22, Strong, TEXT);
-        write(dc, m.headline, MARGIN + 30, FILE_Y + 27, WIDTH - 2 * MARGIN - 44, 22, Body, TEXT);
-        write(dc, m.detail, MARGIN + 30, FILE_Y + 48, WIDTH - 2 * MARGIN - 44, 22, Small, DIM);
+        round(dc, MARGIN, STATE_Y, WIDTH - 2 * MARGIN, 56, 6, PANEL);
+        round(dc, MARGIN + 14, STATE_Y + 13, 8, 8, 4, m.color);
+        write(dc, m.headline, MARGIN + 30, STATE_Y + 6, WIDTH - 2 * MARGIN - 44, 22, Body, TEXT);
+        write(dc, m.detail, MARGIN + 30, STATE_Y + 27, WIDTH - 2 * MARGIN - 44, 22, Small, DIM);
 
         const int step = (WIDTH - 2 * MARGIN + 8) / static_cast<int>(status::CHANNELS), bar = step - 8;
         for (size_t i = 0; i < status::CHANNELS; i++) {

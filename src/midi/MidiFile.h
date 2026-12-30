@@ -95,19 +95,6 @@ public:
         return t.seconds + (beat - t.beat) * 60.0 / t.bpm;
     }
 
-    double beatAt(double time) const {
-        const auto i = std::ranges::upper_bound(tempos, time, {}, &Tempo::seconds);
-        const Tempo& t = i == tempos.begin() ? *i : *std::prev(i);
-        return t.beat + (time - t.seconds) * t.bpm / 60.0;
-    }
-
-    double nearestBar(double beat) const { // najblizsza kreska taktowa, z polowy taktu wczesniejsza
-        const auto next = std::ranges::upper_bound(meters, beat + EPSILON, {}, &Meter::beat);
-        const Meter& m = next == meters.begin() ? *next : *std::prev(next);
-        const double line = m.beat + std::floor((beat - m.beat) / m.bar() + 0.49) * m.bar();
-        return next == meters.end() ? line : std::min(line, next->beat);
-    }
-
     // Utwor uciety na koncu petli. Gdy miedzy jej poczatkiem a kreska taktowa nic sie nie zaczyna, cala petla przesuwa sie na kreske:
     // brzmi tak samo, a modul moze zaczac tam pattern.
     MidiFile looped() const {

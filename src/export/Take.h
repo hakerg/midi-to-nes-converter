@@ -18,7 +18,7 @@ struct TakeOptions {
     bool detune = true;
     int audioRate = 0;        // 0 = bez dzwieku
     double seconds = 1e9;     // najwyzej tyle
-    bool live = false;        // zdarzenia i routing dokladnie jak we wtyczce, ktora nie zna przyszlosci
+    bool live = false;        // zdarzenia trafiaja do silnika dokladnie wtedy, co we wtyczce
     float gain = 0.7f;
     // Najwiecej roznych probek DPCM i ich bajtow. Gdy jest wiecej, utwor gra jeszcze raz z prostszym miksem.
     size_t mostSamples = 1000000, mostSampleBytes = 1000000000;
@@ -50,9 +50,8 @@ struct Take {
     double seconds() const { return static_cast<double>(chip.size()) / tickRate; }
 
     Take(const MidiFile& file, const TakeOptions& o) : tickRate(o.tickRate) {
-        const Arranger::Song song(file, o.vrc6);
         for (const dpcm::Detail& detail : dpcm::DETAILS) {
-            play(file, song, o, detail);
+            play(file, o, detail);
             const auto [count, bytes] = samplesUsed(o.joins);
             if (count <= o.mostSamples && bytes <= o.mostSampleBytes) break;
         }
@@ -81,16 +80,15 @@ struct Take {
     }
 
 private:
-    void play(const MidiFile& file, const Arranger::Song& song, const TakeOptions& o, const dpcm::Detail& detail) {
+    void play(const MidiFile& file, const TakeOptions& o, const dpcm::Detail& detail) {
         chip.clear(), ticks.clear(), hits.clear(), audio.clear();
         loopTick = 0, skipped = 0, done = 0;
         const int port = mainPort(file);
         auto synth = std::make_unique<Synth>();
         Arranger& arranger = synth->arranger;
-        arranger.setSong(song);
-        arranger.router.fromStart = !o.live;
+        arranger.setVrc6(o.vrc6);
         arranger.detail = detail;
-        if (!o.detune) arranger.detune = 0.0f;
+        arranger.detune = o.detune;
         synth->gain = o.gain;
         const int rate = o.audioRate ? o.audioRate : 8000; // dzwiek liczy sie zawsze, bo od niego zalezy poziom DPCM
         synth->init(rate, tickRate);

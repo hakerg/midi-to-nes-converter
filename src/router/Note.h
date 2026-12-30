@@ -17,7 +17,8 @@ struct Note {
     bool sounding = true;  // klawisz albo pedal
     bool decided = false;  // router juz o niej rozstrzygnal
     int voice = -1;
-    bool lead = false;     // jej partia prowadzi
+    bool top = false, low = false; // najwyzsza albo najnizsza z glosnych
+    int layer = 0;         // ile nut akordu jest nad nia
     int shift = 0;         // o ile poltonow wyzej gra niz w MIDI
     std::optional<DrumSound> effect; // ptaki albo telefon: wysokosc i obwiednia z efektu
 

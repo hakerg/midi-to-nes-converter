@@ -3,58 +3,10 @@
 #include "Settings.h"
 #include "Status.h"
 #include "Vst2.h"
-#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <vector>
-
-// Przerobione foo_midi podaje w zmiennej srodowiskowej hosta sciezke granego pliku. Jeden proces hosta gra jeden utwor,
-// wiec wystarczy ulozyc go raz, dla wszystkich instancji.
-// Bez sciezki albo przy innym formacie nuty graja na dowolnych wolnych kanalach.
-struct Announced {
-    Arranger::Song song;
-    status::State state = status::State::NoPath;
-    uint32_t milliseconds = 0, notes = 0, placed = 0;
-};
-static const std::wstring& announcedPath() {
-    static const std::wstring path = [] {
-        const wchar_t* p = _wgetenv(L"FOO_MIDI_FILE");
-        return std::wstring(p ? p : L"");
-    }();
-    return path;
-}
-static const Announced& analysedSong(bool vrc6) {
-    static const auto analyse = [](bool vrc6) {
-        Announced a;
-        a.song.vrc6 = vrc6;
-        if (announcedPath().empty())
-            return a;
-        status::Slot* slot = status::board().own();
-        if (slot) slot->state = status::State::Analysing;
-        const auto begin = std::chrono::steady_clock::now();
-        try {
-            a.song = Arranger::Song(MidiFile(announcedPath()), vrc6);
-            a.state = status::State::Arranged;
-        } catch (...) {
-            a.song = Arranger::Song(vrc6);
-            a.state = status::State::Unreadable;
-        }
-        a.milliseconds = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count());
-        if (a.song.plans)
-            for (const Arrangement& plan : *a.song.plans) {
-                a.notes += static_cast<uint32_t>(plan.notes.size());
-                a.placed += static_cast<uint32_t>(std::ranges::count_if(plan.notes, [](const auto& n) { return n.voice >= 0; }));
-            }
-        return a;
-    };
-    if (vrc6) {
-        static const Announced full = analyse(true);
-        return full;
-    }
-    static const Announced plain = analyse(false);
-    return plain;
-}
 
 // Host foo_midi (vsthost64.exe) tworzy trzy instancje, po jednej na port MIDI, podaje bloki po 4096
 // probek i przekazuje zdarzenia z polozeniem w bloku (deltaFrames). Plugin sam dzieli blok.
@@ -114,42 +66,22 @@ private:
         if (editor) editor->refresh();
     }
 
-    // Dopiero przed graniem, bo host najpierw tworzy wtyczke, a potem przywraca jej ustawienia.
-    void prepare() {
-        const Announced& found = analysedSong(settings.on(Settings::Vrc6));
-        synth.arranger.setSong(found.song);
-        state = found.state;
-        if (status::Slot* slot = status::board().own()) {
-            slot->milliseconds = found.milliseconds;
-            slot->notes = found.notes;
-            slot->placed = found.placed;
-        }
-        prepared = true;
-        busy = {};
-        reported = 0;
-    }
-
     // O stanie mowi jedna instancja procesu: ta, ktora pierwsza dostala nuty.
     void report(int32_t count) {
         Plugin* nobody = nullptr;
         if (reporter != this && (!heard || !reporter.compare_exchange_strong(nobody, this))) return;
         status::Slot* slot = status::board().own();
         if (!slot) return;
+        if (!reported) busy = {};
         reported += count;
         for (size_t i = 0; i < status::CHANNELS; i++) {
             const bool plays = i < MELODIC_VOICES ? synth.arranger.voices[i].amplitude > 0.0f : i == MELODIC_VOICES ? synth.arranger.noise() != nullptr : synth.arranger.sampleHit.sound.has_value();
             busy[i] += plays ? count : 0;
             slot->busy[i] = static_cast<float>(static_cast<double>(busy[i]) / static_cast<double>(reported));
         }
-        if (slot->state != state) {
-            const std::wstring& path = announcedPath();
-            const size_t name = path.find_last_of(L"\\/");
-            std::swprintf(slot->file, std::size(slot->file), L"%ls", path.substr(name == std::wstring::npos ? 0 : name + 1).substr(0, std::size(slot->file) - 1).c_str());
-        }
-        slot->planned = static_cast<uint32_t>(synth.arranger.router.planned);
-        slot->guessed = static_cast<uint32_t>(synth.arranger.router.guessed);
+        slot->notes = static_cast<uint32_t>(synth.arranger.router.heard);
+        slot->placed = static_cast<uint32_t>(synth.arranger.router.placed);
         slot->beat = GetTickCount64();
-        slot->state = state;
     }
 
     // Zmiana z okna: host zapisuje ja jak kazda automatyzacje.
@@ -176,7 +108,7 @@ private:
         case MAINS_CHANGED:
             pending.clear();
             synth.reset();
-            if (value) prepare();
+            reported = 0;
             return 1;
         case EDIT_GET_RECT:
             rect = {0, 0, static_cast<int16_t>(window().height()), static_cast<int16_t>(window().width())};
@@ -206,7 +138,7 @@ private:
         case GET_PARAM_NAME: return Settings::valid(index) ? text(ptr, Settings::INFO[static_cast<size_t>(index)].name, 8) : 0;
         case GET_PARAM_LABEL: return Settings::valid(index) ? text(ptr, Settings::INFO[static_cast<size_t>(index)].unit, 8) : 0;
         case GET_PARAM_DISPLAY: return Settings::valid(index) ? text(ptr, settings.text(index).c_str(), 8) : 0;
-        case CAN_BE_AUTOMATED: return Settings::valid(index) && index != Settings::Vrc6; // dziala od nastepnego utworu
+        case CAN_BE_AUTOMATED: return Settings::valid(index);
         case GET_TAIL_SIZE: return 1; // brak ogona
         case CAN_DO: {
             const char* what = static_cast<const char*>(ptr);
@@ -241,9 +173,9 @@ private:
         if (frames <= 0)
             return;
         mono.resize(static_cast<size_t>(frames));
-        if (!prepared) prepare(); // host, ktory nie wlacza wtyczki przed graniem
         synth.gain = settings.get(Settings::Volume) * MAX_GAIN;
-        synth.arranger.detune = settings.on(Settings::Detune) ? std::optional<float>{} : 0.0f;
+        synth.arranger.detune = settings.on(Settings::Detune);
+        synth.arranger.setVrc6(settings.on(Settings::Vrc6));
         size_t next = 0;
         synth.render(mono.data(), frames, [&](int frame) {
             for (; next < pending.size() && pending[next].frame <= frame; next++)
@@ -274,8 +206,7 @@ private:
     vst2::EditorRect rect{};
     Synth synth;
     double sampleRate = 44100.0;
-    bool prepared = false, heard = false;
-    status::State state = status::State::Idle;
+    bool heard = false;
     std::array<int64_t, status::CHANNELS> busy{};
     int64_t reported = 0;
     std::vector<Pending> pending;

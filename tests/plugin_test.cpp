@@ -83,7 +83,6 @@ static void saveBitmap(HWND window, const vst2::EditorRect& r, const wchar_t* pa
 
 int wmain(int argc, wchar_t** argv) {
     if (argc < 2) return 2;
-    _wputenv_s(L"FOO_MIDI_FILE", argc > 2 ? argv[2] : L"");
     const HMODULE dll = LoadLibraryW(argv[1]);
     if (!dll) return std::cout << "nie da sie wczytac wtyczki\n", 2;
 
@@ -126,9 +125,14 @@ int wmain(int argc, wchar_t** argv) {
             Plugin a(dll);
             a.e->setParameter(a.e, Settings::Vrc6, static_cast<float>(on));
             a.start();
-            for (uint8_t ch = 0; ch < 5; ch++) a.send(0xC0 | ch, ch == 4 ? 81 : 80, 0, 0), a.send(0x90 | ch, static_cast<uint8_t>(60 + ch * 5), 100, 0);
+            for (uint8_t ch = 0; ch < 5; ch++) a.send(0xC0 | ch, ch == 4 ? 81 : 80, 0, 0), a.send(0x90 | ch, static_cast<uint8_t>(64 + ch * 4), 100, 0); // za wysoko na trojkat
             a.render(30000);
             for (const float x : a.render(44100)) power[on] += x * x;
+            a.e->setParameter(a.e, Settings::Vrc6, 0.0f); // przelacznik dziala od razu
+            a.render(44100);
+            float after = 0.0f;
+            for (const float x : a.render(44100)) after += x * x;
+            check(on == 0 || after < power[1] / 1.5f, "VRC6 gra po wylaczeniu");
         }
         check(power[0] > 0.0f && power[1] > 1.5f * power[0], "przelacznik VRC6 nic nie zmienia");
     }
@@ -184,15 +188,15 @@ int wmain(int argc, wchar_t** argv) {
             const float scale = static_cast<float>(r->right) / 460.0f;
             const auto at = [&](int x, int y) { return MAKELPARAM(static_cast<int>(static_cast<float>(x) * scale), static_cast<int>(static_cast<float>(y) * scale)); };
             saveBitmap(w, *r, argc > 3 ? argv[3] : nullptr);
-            SendMessageW(w, WM_LBUTTONDOWN, 0, at(150 + 165, 254)); // glosnosc 75%
-            SendMessageW(w, WM_LBUTTONUP, 0, at(150 + 165, 254));
+            SendMessageW(w, WM_LBUTTONDOWN, 0, at(150 + 165, 232)); // glosnosc 75%
+            SendMessageW(w, WM_LBUTTONUP, 0, at(150 + 165, 232));
             check(std::abs(a.e->getParameter(a.e, Settings::Volume) - 0.75f) < 0.02f && automated[Settings::Volume] == a.e->getParameter(a.e, Settings::Volume), "suwak glosnosci");
-            SendMessageW(w, WM_LBUTTONDBLCLK, 0, at(315, 254));
-            SendMessageW(w, WM_LBUTTONUP, 0, at(315, 254));
+            SendMessageW(w, WM_LBUTTONDBLCLK, 0, at(315, 232));
+            SendMessageW(w, WM_LBUTTONUP, 0, at(315, 232));
             check(a.e->getParameter(a.e, Settings::Volume) == 0.5f, "wartosc domyslna");
-            SendMessageW(w, WM_LBUTTONDOWN, 0, at(420, 290));
+            SendMessageW(w, WM_LBUTTONDOWN, 0, at(420, 268));
             check(a.e->getParameter(a.e, Settings::Vrc6) == 0.0f, "przelacznik VRC6");
-            SendMessageW(w, WM_LBUTTONDOWN, 0, at(420, 326));
+            SendMessageW(w, WM_LBUTTONDOWN, 0, at(420, 304));
             check(a.e->getParameter(a.e, Settings::Detune) == 0.0f, "przelacznik Detune");
             SendMessageW(w, WM_KEYDOWN, VK_DOWN, 0); // z ostatniego wiersza na pierwszy
             SendMessageW(w, WM_KEYDOWN, VK_LEFT, 0);

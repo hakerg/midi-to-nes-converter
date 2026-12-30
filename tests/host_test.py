@@ -11,8 +11,7 @@ host, dll, render, midi = sys.argv[1:5]; limit = float(sys.argv[5]) if len(sys.a
 dll, render = os.path.abspath(dll), os.path.abspath(render); SR, BLOCK = 44100, 4096
 units = np.frombuffer(dll.encode('utf-16-le'), '<u2').astype(np.uint64)
 check = int(sum(int(c) * 820109 & 0xFFFF for c in units) & 0xFFFFFFFF)   # (WCHAR)(c * 820109), suma w uint32
-env = {**os.environ, 'FOO_MIDI_FILE': os.path.abspath(midi)}
-p = subprocess.Popen('"%s" "%s" %x' % (host, dll, check), stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+p = subprocess.Popen('"%s" "%s" %x' % (host, dll, check), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 def u32(): 
     b = p.stdout.read(4)
     if len(b) < 4: raise SystemExit('host zakonczyl prace, kod %s' % p.wait())
@@ -22,7 +21,7 @@ def show(path):
     import ctypes, threading
     from ctypes import wintypes
     from PIL import ImageGrab
-    user = ctypes.windll.user32; q = subprocess.Popen('"%s" "%s" %x' % (host, dll, check), stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={k: v for k, v in env.items() if k != 'FOO_MIDI_FILE'})
+    user = ctypes.windll.user32; q = subprocess.Popen('"%s" "%s" %x' % (host, dll, check), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     head = struct.unpack('<7I', q.stdout.read(28)); q.stdout.read(sum(head[1:4])); q.stdin.write(struct.pack('<I', 4)); q.stdin.flush(); found = []
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def each(w, _):

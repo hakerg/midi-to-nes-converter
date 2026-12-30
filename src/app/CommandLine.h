@@ -1,6 +1,5 @@
 #pragma once
 #include "Exporter.h"
-#include "ParamsFile.h"
 
 // ============================================================================
 // Wiersz polecen: te same ustawienia co w oknie. Kod wyjscia: 0 = wszystko zapisane, 1 = cos sie nie udalo, 2 = zle uzycie.
@@ -84,7 +83,6 @@ nes:
 
 For tests:
   --live                 exactly as the plugin plays it, at its own level
-  --params FILE          router parameters, "name value" in each line
 )";
 
     static void say(const std::wstring& text, bool error = false) {
@@ -153,7 +151,6 @@ For tests:
             else if (a == L"--no-screen") s.screen = false;
             else if (a == L"--no-pad") s.pad = false;
             else if (a == L"--live") s.live = true;
-            else if (a == L"--params") loadParams(value());
             else throw Usage{L"unknown option: " + a};
             if (given) throw Usage{a + L" takes no value"};
         }

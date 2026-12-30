@@ -367,8 +367,17 @@ inline int factoryLevel(int key) {
 }
 inline bool isHat(int key) { return key == 42 || key == 44 || key == 46; }
 inline bool sameHat(int a, int b) { return isHat(a) && isHat(b); } // otwarty hi-hat zamyka sie pod kazdym innym
-// dB ponad Sound Canvas VA. Zwykle gra na stopniach 1-5 z 15 i ginie w utworze: glosniejszy wola kazdy z trzech modeli,
-// a ocena rosnie co najmniej do 11 dB, wiec o tym, ile wystarczy, decyduje ucho.
-inline constexpr float HAT_GAIN = 8.0f;
+// O ile dB glosniej niz w Sound Canvas VA, w proporcji do melodii. Wybrane ocena AI na 1100 utworach; o reszcie dzwiekow i o zestawach
+// z osobna modele milcza albo sie spieraja. Hi-hat bez tego gra na stopniach 1-5 z 15 i ginie w utworze.
+inline float louder(const DrumSound& s) {
+    if (s.program >= 0) return s.program == 116 || s.program == 118 ? -7.0f : 0.0f; // taiko i tom syntetyczny
+    switch (s.key) {
+    case 42: case 44: return 13.0f;                          // zamkniety hi-hat
+    case 46: return 10.0f;                                   // otwarty
+    case 35: case 36: case 51: case 53: case 59: return 5.0f; // stopy i ride
+    case 56: return -2.0f;                                   // cowbell
+    default: return 2.0f;
+    }
+}
 
 } // namespace drums
