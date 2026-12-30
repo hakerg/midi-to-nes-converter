@@ -213,3 +213,7 @@ To rebuild the patched component (needs Visual Studio 2026 with ATL):
 1. Make a folder with `foo_midi` (clone tag `v3.2.3.0` with `--recurse-submodules`), `sdk` (foobar2000 SDK 2025-03-07) and `3rdParty/WTL10_10320` (unpacked from `Releases/WTL10_10320_Final.zip` in the WTL repository; its main branch is the older 9.1).
 2. In `foo_midi`, run `git apply --ignore-whitespace` with `song-path.patch`.
 3. Copy `build.ps1` next to those folders and run it. Replace only `foo_midi.dll`. Updating foo_midi in foobar2000 removes the patch.
+
+## License
+
+The code is under the [MIT license](LICENSE). **The license does not cover the drum sounds** in `src/music/samples`, which are built into the program and into the files it exports. Seven of them are synthesized by `gen_samples.py` and are free to use. The others belong to their owners: 26 are single hits recorded from Roland Sound Canvas VA, `snare_room` comes from *Super Mario Bros. 3* (Nintendo), `snare_hiphop` from *Ninja Gaiden* (Tecmo), `kick_room` from a FamiTracker module by RushJet1 and `tom_room` from one by hEYDON. Replace them if you need a build without third-party sounds.
