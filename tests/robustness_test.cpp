@@ -54,6 +54,23 @@ static bool topNoteIsMelody() {
     return std::ranges::all_of(plan.notes, [](const auto& n) { return n.channel != 0 || n.key < 73 || (n.layer == 0 && n.voice >= 0); });
 }
 
+// Dlugich nut melodii nie przerywa akompaniament uderzany pod nimi na tym samym kanale.
+static bool melodyOutlastsItsAccompaniment() {
+    std::vector<TestNote> notes;
+    for (int beat = 0; beat < 64; beat += 4) {
+        const int at = beat * 480, step = beat / 4 * 5 % 7;
+        notes.push_back({0, 84 + step, 110, at, 4 * 480 - 20});
+        for (int i = 1; i < 8; i++) notes.push_back({0, 60 + i % 3 * 4, 90, at + i * 240, 220});
+        for (const int ch : {1, 2, 3})
+            for (int i = 0; i < 8; i++) notes.push_back({ch, 50 + ch * 3 + i % 2, 100, at + i * 240, 220});
+    }
+    const Arrangement plan = arrange(notes, std::array<uint8_t, 4>{80, 81, 33, 73}, ArrangeParams{});
+    int whole = 0;
+    for (const auto& n : plan.notes)
+        whole += n.channel == 0 && n.key >= 84 && n.voice >= 0 && n.need - n.start > 1.8;
+    return whole == 16;
+}
+
 // Glos, ktory schodzi ponizej zasiegu pulse 2A03, trzyma jedna oktawe: na VRC6 zapisana, a bez niego o jedna wyzsza.
 static bool lowVoiceKeepsItsOctave() {
     std::vector<TestNote> notes;
@@ -554,6 +571,10 @@ int main() {
     }
     if (!sectionsFollowInstruments()) {
         std::printf("sekcje nie ida za instrumentami\n");
+        failures++;
+    }
+    if (!melodyOutlastsItsAccompaniment()) {
+        std::printf("akompaniament przerywa melodie\n");
         failures++;
     }
     if (!linesStayWhole()) {

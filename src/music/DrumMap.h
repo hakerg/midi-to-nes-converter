@@ -365,9 +365,9 @@ inline int factoryLevel(int key) {
         105, 105, 100, 94, 93, 84, 114, 127, 127, 91, 91, 90, 107, 79, 83, 107, 111, 110, 107, 107, 83, 87, 95, 95, 120, 119, 123, 123, 127, 127};
     return key >= 27 && key <= 87 ? LEVELS[static_cast<size_t>(key - 27)] : 127;
 }
-inline bool sameHat(int a, int b) { // otwarty hi-hat zamyka sie pod kazdym innym
-    const auto hat = [](int k) { return k == 42 || k == 44 || k == 46; };
-    return hat(a) && hat(b);
-}
+inline bool isHat(int key) { return key == 42 || key == 44 || key == 46; }
+inline bool sameHat(int a, int b) { return isHat(a) && isHat(b); } // otwarty hi-hat zamyka sie pod kazdym innym
+// dB ponad Sound Canvas VA. Zwykle gra na stopniach 1-5 z 15 i ginie w utworze: glosniejszy wola kazdy z trzech modeli.
+inline constexpr float HAT_GAIN = 4.0f;
 
 } // namespace drums
