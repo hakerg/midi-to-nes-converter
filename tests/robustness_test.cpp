@@ -67,7 +67,7 @@ static bool melodyOutlastsItsAccompaniment() {
     return count(play(notes, std::array<uint8_t, 4>{80, 81, 33, 73}), [](const Played& n) { return n.channel == 0 && n.key >= 84 && n.seconds > 1.9; }) == 16;
 }
 
-// Glos, ktory schodzi ponizej zasiegu pulse 2A03, trzyma jedna oktawe: na VRC6 zapisana, a bez niego o jedna wyzsza.
+// Glos, ktory schodzi ponizej zasiegu pulse 2A03, trzyma na VRC6 zapisana oktawe.
 static bool lowVoiceKeepsItsOctave() {
     std::vector<TestNote> notes;
     for (int beat = 0; beat < 64; beat++) {
@@ -77,16 +77,47 @@ static bool lowVoiceKeepsItsOctave() {
         notes.push_back({2, 21 + step, 100, at, 460}); // zajmuje trojkat
         notes.push_back({3, 84 + step, 100, at, 460});
     }
-    for (const bool vrc6 : {true, false}) {
-        int beat = 0;
-        for (const Played& n : play(notes, std::array<uint8_t, 4>{80, 48, 33, 73}, vrc6)) {
-            if (n.channel != 0) continue;
-            const int written = 28 + beat++ * 5 % 7;
-            if (n.voice == TRIANGLE || n.key != written + (vrc6 ? 0 : 12) || (vrc6 && n.voice < VRC_PULSE1)) return false;
-        }
-        if (beat != 64) return false;
+    int beat = 0;
+    for (const Played& n : play(notes, std::array<uint8_t, 4>{80, 48, 33, 73}))
+        if (n.channel == 0 && ((n.voice != VRC_PULSE1 && n.voice != VRC_PULSE2) || n.key != 28 + beat++ * 5 % 7)) return false;
+    return beat == 64;
+}
+
+// Bas z cichszym echem na drugim kanale (motyw z lobby Kahoot) gra tylko na trojkacie, takze gdy nic nad nim nie brzmi.
+static bool bassKeepsItsWave() {
+    std::vector<TestNote> notes;
+    for (int beat = 0; beat < 64; beat++) {
+        const int at = beat * 480, step = beat * 5 % 7;
+        notes.push_back({0, 36 + step, 100, at, 230});
+        notes.push_back({1, 36 + step, 70, at + 120, 230});
+        if (beat % 8 < 5) notes.push_back({2, 67 + step, 100, at + 240, 200});
     }
-    return true;
+    const auto played = play(notes, std::array<uint8_t, 3>{87, 87, 80});
+    return count(played, [](const Played& n) { return n.channel == 0 && n.voice == TRIANGLE && n.seconds > 0.2; }) == 64 && count(played, [](const Played& n) { return n.channel < 2 && n.voice != TRIANGLE; }) == 0;
+}
+
+// Numer kanalu MIDI i to, co gralo wczesniej, nie zmienia rozdzialu nut.
+static bool onlyTheStateCounts() {
+    const auto passage = [](int shift, int at, std::vector<TestNote>& notes) {
+        for (int i = 0; i < 32; i++)
+            for (int part = 0; part < 6; part++)
+                if (i % (part + 1) == 0) notes.push_back({(part + shift) % 6, 40 + 8 * part + i * 5 % 7, 100 - 5 * part, at + i * 240, 200 * (part + 1)});
+    };
+    const auto voices = [](const std::vector<Played>& list, double from) {
+        std::vector<std::array<int, 2>> v;
+        for (const Played& n : list)
+            if (n.start >= from) v.push_back({n.key, n.voice == SAW || n.voice == TRIANGLE ? n.voice : 0});
+        std::ranges::sort(v);
+        return v;
+    };
+    std::vector<TestNote> plain, moved;
+    passage(0, 0, plain);
+    for (int i = 0; i < 16; i++) moved.push_back({i % 6, 30 + i * 11 % 50, 120, i * 120, 100});
+    passage(2, 4800, moved);
+    const std::array<uint8_t, 6> programs{38, 81, 48, 0, 80, 73};
+    std::array<uint8_t, 6> turned{};
+    for (size_t i = 0; i < 6; i++) turned[(i + 2) % 6] = programs[i];
+    return voices(play(plain, programs), 0.0) == voices(play(moved, turned), 4.9);
 }
 
 // Melodii nie przerywa zadna inna partia.
@@ -103,9 +134,9 @@ static bool melodyIsWhole() {
 
 // Basy GM graja o oktawe wyzej na kazdym kanale, a obcy instrument tam, gdzie zapisano.
 static bool bassSoundsAnOctaveUp() {
-    const auto octave = [](int program) {
+    const auto octave = [](int program, int other) { // jeden na trojkacie, drugi na pulse
         Arranger a;
-        for (const int ch : {0, 1}) a.midiMessage(static_cast<uint8_t>(0xC0 | ch), static_cast<uint8_t>(program), 0), a.midiMessage(static_cast<uint8_t>(0x90 | ch), 36, 100);
+        for (const int ch : {0, 1}) a.midiMessage(static_cast<uint8_t>(0xC0 | ch), static_cast<uint8_t>(ch ? other : program), 0), a.midiMessage(static_cast<uint8_t>(0x90 | ch), 36, 100);
         for (int i = 0; i < 12; i++) a.tick();
         int sounding = 0;
         float pitch = 0.0f;
@@ -113,7 +144,7 @@ static bool bassSoundsAnOctaveUp() {
             if (v.amplitude > 0.0f) pitch = sounding++ && v.pitch != pitch ? 0.0f : v.pitch;
         return sounding == 2 ? pitch : 0.0f;
     };
-    return octave(33) == 48.0f && octave(38) == 48.0f && octave(80) == 36.0f;
+    return octave(33, 34) == 48.0f && octave(38, 39) == 48.0f && octave(80, 80) == 36.0f;
 }
 
 // Zmiana glosnosci kanalu dziala na wszystko, co brzmi: nuty, uderzenia na szumie i dzwieki trwajace.
@@ -279,7 +310,7 @@ static bool vrc6CanBeOff() {
     return ok;
 }
 
-// Trojkat bez instrumentu basowego gra najnizsza linie, a nie dol akordow, ktore lewa reka gra na przemian z basem.
+// Trojkat bez instrumentu basowego gra niska linie, a nie akordy, ktore lewa reka gra na przemian z basem.
 static bool triangleIsSteady() {
     const auto onTriangle = [](bool stride) {
         std::vector<TestNote> notes;
@@ -288,11 +319,15 @@ static bool triangleIsSteady() {
             notes.push_back({0, 76 + beat * 3 % 8, 100, at, 460});
             if (!stride || beat % 2 == 0) notes.push_back({1, 36 + step, 100, at, 460});
             if (!stride || beat % 2 == 1)
-                for (const int k : {50, 57}) notes.push_back({1, k + step, 100, at, 460});
+                for (const int k : {52, 57}) notes.push_back({1, k + step, 100, at, 460});
         }
         const auto played = play(notes, std::array<uint8_t, 2>{0, 0});
         return std::pair{count(played, [](const Played& n) { return n.voice == TRIANGLE; }), count(played, [](const Played& n) { return n.voice == TRIANGLE && n.key < 48; })};
     };
+    std::vector<TestNote> riff; // niska gitara w pauzach basu nie wskakuje na trojkat
+    for (int beat = 0; beat < 64; beat++) riff.push_back({beat % 2, 40 + beat * 5 % 7, 100, beat * 480, 400});
+    const auto played = play(riff, std::array<uint8_t, 2>{33, 30});
+    if (count(played, [](const Played& n) { return n.voice == TRIANGLE; }) != 32 || count(played, [](const Played& n) { return n.channel == 1 && n.voice != TRIANGLE; }) != 32) return false;
     return onTriangle(true) == std::pair{32, 32} && onTriangle(false) == std::pair{64, 64};
 }
 
@@ -494,6 +529,14 @@ int main() {
     int failures = 0;
     if (!topNoteIsMelody()) {
         std::printf("melodia nie jest najwyzsza nuta akordu\n");
+        failures++;
+    }
+    if (!bassKeepsItsWave()) {
+        std::puts("bas miesza trojkat z pulse");
+        failures++;
+    }
+    if (!onlyTheStateCounts()) {
+        std::puts("rozdzial nut zalezy od czegos wiecej niz to, co teraz brzmi");
         failures++;
     }
     if (!lowVoiceKeepsItsOctave()) {

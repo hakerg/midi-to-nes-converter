@@ -45,19 +45,22 @@ Vibrato starts at another phase than in the plugin, and FamiTracker's vibrato at
 
 ## How a song is arranged
 
-`Router` decides about each note when it starts, with one set of rules for every song. It knows only the MIDI notes that sound now and in the last 4 seconds: not what comes later, and not what the channels played before. So it works in real time, a passage that comes back plays the same way, and the plugin and the converter play the same.
+`Router` turns one state into another. The MIDI state is the set of notes that sound now, each with its instrument, pitch, loudness and time since it was struck. Whenever a note starts, this state is rewritten into the NES state, which note plays on which waveform, and the difference between the new NES state and the old one is what the channels do next. Only things that change the sound count: not the number of the MIDI channel, not what played before, and not what comes later. So the same notes always get the same channels, and the plugin and the converter play the same.
 
-1. **Importance.** The loudness of the note (velocity, volume, expression and the typical loudness of its instrument), plus 40 dB for the highest of the loud notes, plus 15 dB for a bass instrument or the lowest of the loud notes. In a chord, which is what one MIDI channel strikes within 21 ms, the second note from the top loses 30 dB and each further one 10 dB more. A sounding note loses 120 dB per second, so a new note usually replaces an old one.
-2. **Waveform.** Bass instruments play on the triangle, saw instruments on the saw, all others on the pulses. A note that finds no room on the triangle or the saw tries the pulses. The four pulses sound the same, so any of them will do; notes below A3 try the VRC6 ones first, which reach an octave lower and are tuned more finely.
-3. **Channel.** A free one, or else the one with the least important note, if the new note is more important. The highest note is cut only by the next highest note of the same MIDI channel.
+1. **Description.** Which notes are the highest and the lowest among the loud ones (at most 13 dB below the loudest), the place of each note in its chord (notes of one instrument struck within 21 ms), and whether a bass instrument sounds.
+2. **Waveform.** Bass instruments want the triangle, saw instruments the saw, all others the pulses. The triangle and the saw belong to the loudest note that wants them; the rest use the pulses. A note keeps its waveform to the end. The four pulses sound the same, so any of them will do; notes below A3 try the VRC6 ones first, which reach an octave lower and are tuned more finely.
+3. **Importance.** The loudness of the note (velocity, volume, expression and the typical loudness of its instrument), plus 40 dB for the highest note, plus 15 dB for a bass instrument or the lowest note. The second note of a chord from the top loses 45 dB and each further one 10 dB more. A sounding note loses 120 dB per second, unless it is the highest: that one is the melody and may last.
+4. **Places.** From the most important note down, each takes a place on its waveform, or else on a pulse, or else is silent. Notes that already play stay on their channels. A note that lost its place does not come back in the middle.
 
-**Triangle without a bass instrument.** When no bass instrument has played for 4 seconds, the lowest note takes the triangle, if it is below C4 and at most an octave above the lowest note of those 4 seconds. Without the last condition the left hand of a ragtime put its chord notes on the triangle too, which sounded random.
+**One bass, one waveform.** While another note of the same bass instrument sounds, a bass note does not move to a pulse; it is left out. Otherwise a bass with an echo (the Kahoot lobby music) mixes triangle and pulse.
+
+**Triangle without a bass.** When no bass instrument sounds, notes up to D3 of the other instruments want the triangle. Guitars do not: their riffs fill the rests of the bass, and would change waveform every few notes.
 
 **Bass an octave up.** In the basses of Sound Canvas VA the ear hears the second harmonic 1 to 14 dB louder than the fundamental, and the triangle has no even harmonics at all. So the General MIDI basses (33-40, contrabass, tuba, Bass & Lead) sound an octave higher, on every channel, so that a line does not change octave with its channel.
 
-**One octave for a voice.** The NES pulses reach down to 55 Hz (A1), the VRC6 ones to 27 Hz. A lower note plays an octave higher on an NES pulse, and so do the notes near it: for 4 seconds after a MIDI channel went below the range, its notes up to an octave above the limit are raised too. Single notes that jump up an octave spoil a melody.
+**Lowest notes.** The NES pulses reach down to 55 Hz (A1), the VRC6 ones to 27 Hz. A lower note plays an octave higher on an NES pulse, but a high note moves from a VRC6 pulse to an NES one to make room for it. Without VRC6 a line that crosses A1 on a pulse changes octave there.
 
-**The top note is the melody.** In a chord the highest note always comes first, however loud the others are: velocities in MIDI files change too much to tell which note matters.
+**The top note is the melody.** In a chord the highest note comes first, however loud the others are: velocities in MIDI files change too much to tell which note matters. Starting from the bottom of the chord instead scored 0.012 +-0.006 lower, and a smaller bonus for the top of a chord changed nothing.
 
 **Detune.** When several channels play the same tone, also in different octaves, the loudest one stays in tune, the second is a little higher and the third a little lower, so that they do not lock in phase and partly cancel. The difference is at most 5 cents, in whole steps of the timer. From about 320 Hz (E4) on the pulses one step is already more than that, and then all of them play in tune: being in tune matters more than avoiding the overlap. It is worked out again whenever a note starts, ends or changes pitch, except by vibrato and portamento, and moves smoothly (50 cents per second). The AI score likes detune, and more of it, but to the ear it is only a necessary evil, so its size is not tuned by the score. Periods are rounded to the nearest value of the register. An earlier version switched between two values 240 times a second to hit the exact pitch, which made very high notes crackle. High up the register itself is coarse (15 cents per step at C6, 33 at C7), on VRC6 pulses exactly as on the NES ones: they have the same clock divider and only reach lower, so moving high notes there gains nothing.
 
@@ -65,30 +68,29 @@ Vibrato starts at another phase than in the plugin, and FamiTracker's vibrato at
 
 ### How the rules were chosen
 
-A rule stays only if it raises the AI score, saves melody notes, or fixes something a listener heard. The score is the mean of three listening models (GroovaScore, Audiobox Aesthetics and TuneJury), each in units of its spread between songs, measured on 30 s of each song. Detune is switched off on both sides when rules are compared.
+A rule stays only if it raises the AI score, saves melody notes, or fixes something a listener heard. The score is the mean of three listening models (GroovaScore, Audiobox Aesthetics and TuneJury), each in units of its spread between songs. This one number decides, not the opinion of a single model. It is measured on 30 s of each song. Detune is switched off on both sides when rules are compared.
 
-Until version 1.0 the whole song was read first and arranged as a plan: voices kept one waveform, and a line played a whole section or not at all. The plugin needed a modified foo_midi to know which file was playing. The present router replaced it, with a sixth of the code. Counted from what the channels really play:
+Until version 1.0 the whole song was read first and arranged as a plan: voices kept one waveform, and a line played a whole section or not at all. The plugin needed a modified foo_midi to know which file was playing. The present router needs neither. Counted from what the channels really play:
 
-| | plan | real time |
+| | plan | state to state |
 |---|---|---|
-| Notes that sound nowhere (238 songs) | 33.2% | 30.6% |
-| Silent highest notes | 2.5% | 2.3% |
-| the same on 25 songs from Deltarune | 7.0% | 2.5% |
-| Highest notes cut short | 0.3% | 0.9% |
-| Repeated phrases with a difference | 3.1% | 3.6% |
-| Times a line stops or comes back, per 100 notes | 1.7 | 10.1 |
-| Score with VRC6 (330 songs, new drum levels included) | | -0.008 +-0.019 |
-| Score without VRC6 (170 songs) | | +0.034 +-0.032 |
+| Notes that sound nowhere (238 songs) | 33.2% | 31.8% |
+| Silent highest notes | 2.5% | 2.8% |
+| the same on 25 songs from Deltarune | 7.0% | 3.7% |
+| Highest notes cut short | 0.3% | 1.7% |
+| Repeated phrases with a difference | 3.1% | 3.1% |
+| Times a line stops or comes back, per 100 notes | 1.7 | 10.4 |
+| Score with VRC6 (230 songs, new drum levels included) | | +0.002 +-0.023 |
 
-Background lines do have more holes than in the plan. In return, an instrument that joins in the background no longer changes what the melody plays on.
+Background lines do have more holes than in the plan. In return, an instrument that joins in the background no longer changes what the melody plays on. An earlier real-time router remembered the last 4 seconds and which channel held what; dropping that memory costs nothing with VRC6 (+0.001 +-0.012 on 220 songs) and gains +0.032 +-0.016 without it (170 songs).
 
-The numbers were chosen by 3,600 random rule sets on 370 songs, each song played with sets of its own:
+What the score says about the rules, from random rule sets, each song played with sets of its own:
 
-- The triangle also for a low line of an ordinary instrument: +0.044 +-0.011.
-- Overflow from the triangle and saw to the pulses: +0.021 +-0.008.
-- More than 15 dB for the bass: -0.019 +-0.007.
-- Importance by instrument family, more or less for the highest note, for its loudness, for the inner notes of a chord, for age, a channel kept free for lines that rest, a narrow pulse for the melody: no effect, so there are no such rules.
-- A bonus for a line that already plays: helps the score, but then a passage depends on what was played before it, and repeats differ. Not adopted.
+- A note that lost its channel must not come back in the middle: -0.10 +-0.01.
+- The triangle only for bass instruments: -0.10 +-0.02. Its limit at A2 or E2 instead of D3 loses 0.02 and 0.05.
+- Overflow from the triangle and saw to the pulses: +0.03 +-0.01 to +0.05 where basses double each other.
+- A penalty for a pitch that already sounds: -0.013 +-0.005.
+- The size of the bonus for the highest note or the bass, the speed of ageing, a fixed role from the start of the note: no measurable effect.
 - Arpeggios are gone: +0.03 without them. They also sound like another instrument.
 - Bass an octave up: +0.01 to +0.04 on the triangle, and +0.02 more when the other channels do the same.
 
@@ -119,7 +121,7 @@ The new drums against the old: +0.064 +-0.006 on 150 songs, better in 81%. An ea
 
 - All kits want to be louder: +0.024 for 3 dB, +0.037 for 6 dB, +0.039 for 9 dB. More than that only pushes hits against the full scale of DPCM and noise, where loud and soft ones sound alike.
 - Without a correction a hi-hat plays on steps 1 to 5 of 15 and is lost in the song.
-- A louder snare pleases two models and displeases the third. Toms, crashes, claps, congas and the differences between kits have no measurable effect, so they have no numbers of their own.
+- A snare 4 dB louder still scores 0.014 +-0.005 lower (290 songs). Toms, crashes, claps, congas and the differences between kits have no measurable effect, so they have no numbers of their own.
 
 A closed or pedal hi-hat always stops an open one. Cymbal and open hi-hat tails are about half as long as on Sound Canvas VA, on purpose: full-length tails hid other hits and lowered the AI score by 0.011 +-0.002.
 
@@ -139,11 +141,10 @@ Between C2 and C7 the pulse and saw instruments differ from Sound Canvas VA by 0
 
 **Envelopes.** Attack, decay and release are fitted to notes of 3 s on Sound Canvas VA, in phons (`fit_envelopes.py`). Release times (to -15 phons) now differ by 28 ms on average, before by 73. The quietest of the 15 volume steps lies only 11-18 phons below the attack of a normal note, so the long quiet tail of a piano cannot be copied: the note stays on that step until it would be about 30 phons down, then stops. Sharp attacks are not fitted, because every note starts with a 60 ms accent (twice as loud, less with a slow attack or on loud notes; not on the triangle), which GroovaScore likes.
 
-**The triangle** has no volume control, and DPCM changes the volume of others. Three things keep them in proportion:
+**The triangle** has no volume control, and DPCM changes the volume of others. Two things keep them in proportion:
 
 - *One gain for all songs.* Everything but the triangle plays 6 dB louder than in the measurements, or the triangle would be too loud next to it. A gain calculated for each song from its notes scored the same.
 - *A fixed DPCM level.* The NES mixer is not linear: the level of the DPCM channel (register $4011) attenuates the triangle and the noise. It used to stay where the last sample had ended, so the bass changed by several dB from one drum hit to the next. Now it returns to the middle (64) at 30 steps per second. Samples also fit there best: returning to 0 clipped the kick and cost 0.020 in AI score.
-- *A limit.* The triangle does not take a note that it would play more than 19 phons too loud.
 
 The best case is still limited: with a very quiet bass under loud parts (about one song in ten) the triangle stays louder than it should.
 
@@ -168,7 +169,7 @@ Two clips of 40 s per song. Compared with the version before the last round of c
 
 - **Uneven chords and lines.** Of two neighbouring chords of a part, one often loses a note, and a background line has holes where more important notes need the channels.
 - **No console filters** (90 Hz, 440 Hz, 14 kHz), by design. Only a 1 Hz high-pass stays, which removes the DC offset.
-- **No limiter.** At the default volume (50%) the first 40 s of 4948 songs peak at 0.75 of full scale at most, half of them below 0.35. Near 100% loud songs can clip.
+- **No limiter.** At the default volume (50%) the first 40 s of 4948 songs peak at 0.77 of full scale at most, half of them below 0.35. Near 100% loud songs can clip.
 - **Mono.** MIDI pan is ignored.
 - Pulse and noise have 16 volume steps, so very quiet notes are louder than they should be.
 - **GS variations** (bank select) play as the basic GM instrument, so their loudness and envelope can be off.
