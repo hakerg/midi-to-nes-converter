@@ -488,6 +488,27 @@ static bool seaIsAnInstrument() {
     return ok && !a.noise();
 }
 
+// Sekcja zaczyna sie tam, gdzie zmienia sie sklad, a nie co stala liczbe taktow. Tu w takcie 10, choc jeden instrument wchodzi pol
+// taktu pozniej, i w takcie 20, gdy melodia przechodzi z pojedynczych nut na akordy.
+static bool sectionsFollowInstruments() {
+    std::vector<TestNote> notes;
+    constexpr int BEAT = 480;
+    for (int beat = 0; beat < 120; beat++) {
+        const int at = beat * BEAT, step = beat * 5 % 7;
+        notes.push_back({0, 76 + step, 100, at, BEAT - 20});
+        notes.push_back({2, 36 + step, 100, at, BEAT - 20});
+        if (beat >= 40) notes.push_back({1, 64 + step, 90, at, BEAT - 20});
+        if (beat >= 42) notes.push_back({3, 57 + step, 90, at, BEAT - 20});
+        if (beat >= 80) notes.push_back({0, 72 + step, 100, at, BEAT - 20});
+    }
+    const Arrangement plan = arrange(notes, std::array<uint8_t, 4>{80, 48, 33, 73}, ArrangeParams{});
+    const auto section = [&](double time) { return static_cast<int>(std::lround(time / 0.5)) / 40; }; // 120 uderzen na minute
+    std::map<int, int> kind;
+    for (const auto& n : plan.notes)
+        if (kind.try_emplace(section(n.start), n.section).first->second != n.section) return false;
+    return kind[0] != kind[1] && kind[1] != kind[2] && kind[0] != kind[2];
+}
+
 // Trzy razy ten sam fragment, w srodku z dodatkowymi partiami: pierwszy i ostatni to ten sam rodzaj sekcji, wiec graja tak samo,
 // a melodia gra zawsze. Zwraca liczbe nut zagranych inaczej, a przy braku melodii -1.
 static int repeatedDifferently() {
@@ -529,6 +550,10 @@ int main() {
     }
     if (!seaIsAnInstrument()) {
         std::printf("dzwieki trwajace na szumie maja osobne reguly\n");
+        failures++;
+    }
+    if (!sectionsFollowInstruments()) {
+        std::printf("sekcje nie ida za instrumentami\n");
         failures++;
     }
     if (!linesStayWhole()) {

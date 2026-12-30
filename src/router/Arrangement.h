@@ -33,7 +33,7 @@ struct ArrangeParams {
     // Podzial na frazy
     float hand = 5.0f;       // poltony; dolny glos partii oddalony o tyle od reszty to osobna linia (lewa reka)
     float ring = 0.5f;       // partia, ktorej tyle nut wchodzi pojedynczo i brzmi jeszcze przy nastepnych (szarpane struny), gra jedna linie, a nie akordy; 1 = nigdy
-    float section = 16.0f;   // cwiercnuty, zaokraglone do calych taktow; tyle trwa kawalek utworu, ktory dostaje swoj rodzaj
+    float section = 16.0f;   // cwiercnuty; glos, ktory tyle milczy, przestal grac, a zmiany skladu blizsze niz tyle to jedno przejscie
     // Kto ustepuje, gdy brakuje kanalow
     float age = 120.0f;      // dB na sekunde: tyle traci na waznosci nuta, ktora juz brzmi, wiec nowa zwykle ja zastepuje
     float whole = 0.85f;     // linia, z ktorej w danym rodzaju sekcji zmiesciloby sie mniej, nie gra w nim wcale
@@ -66,7 +66,7 @@ inline ArrangeParams defaultArrange;
 // Aranzacja calego utworu na szesc kanalow melodycznych NES, ulozona przed graniem.
 // ----------------------------------------------------------------------------
 // Partia to kanal MIDI i instrument, a jej glosy licza sie od gory akordu. Utwor dzieli sie na sekcje: te, w ktorych
-// graja te same partie, sa jednego rodzaju. Cztery kanaly pulse brzmia jednakowo, wiec sa wspolne.
+// graja te same glosy, sa jednego rodzaju. Cztery kanaly pulse brzmia jednakowo, wiec sa wspolne.
 //   1. waznosc: jedna dla glosu w danym rodzaju sekcji. glosne, prowadzace melodie i bas przed tlem i srodkami akordow
 //   2. fala:    jedna dla glosu na caly utwor. Od najwazniejszego, kazdy bierze te z dozwolonych, na ktorej wazniejsze zostawiaja mu najwiecej miejsca
 //   3. nuty:    po kolei. Gdy wszystkie kanaly fali graja, nowa nuta zastepuje najmniej wazna, a kazda brzmiaca z czasem
@@ -83,7 +83,6 @@ public:
         const Program* program = nullptr;
         float level = 0.0f, pitch = 0.0f, excess = 0.0f;
         bool top = false, low = false, echo = false, deep = false; // deep: najnizszy i niski dzwiek swojej partii
-        double beat = 0.0;
         int section = 0;               // rodzaj sekcji, w ktorej sie zaczyna
         int8_t pool = -1, voice = -1, shift = 0; // shift: o ile poltonow wyzej gra
         double natural = 1e9;          // kiedy wybrzmi sama
@@ -99,14 +98,13 @@ public:
                 notes.clear();
                 return;
             }
-            beat = e.beat;
             hear(e.status, e.d1, e.d2, e.seconds, e.sysex);
         }
         if (notes.empty()) return;
         for (SongNote& n : notes) n.end = std::min(n.end, file.duration + 0.1), findNeed(n);
         findLines();
         findRoles();
-        findSections(file.meters);
+        findSections(file);
         makePhrases();
         balance();
         placePhrases();
@@ -177,7 +175,6 @@ private:
     ArrangeParams p;
     Slots slots;
     MidiState midi;
-    double beat = 0.0; // miejsce w pliku podczas czytania
     std::array<std::vector<int>, 16> down;
     std::array<float, 2048> fades{}; // instrument i wysokosc co 8 klawiszy
     std::array<std::vector<int>, 2048> index;
@@ -223,7 +220,6 @@ private:
             SongNote n;
             n.start = again >= 0 ? notes[static_cast<size_t>(again)].start : time;
             n.channel = ch;
-            n.beat = beat;
             n.key = key;
             n.velocity = d2 & 127;
             n.program = &g;
@@ -397,31 +393,42 @@ private:
             if (n.layer == BOTTOM && n.program->wave != Wave::Triangle && !parts[n.part].bassLine(BOTTOM, p.bassAll)) n.layer = n.above;
     }
 
-    // Utwor dzieli sie na kawalki rownej dlugosci w calych taktach. Te, w ktorych graja te same partie i kazda zwykle tyle samo
-    // nut naraz, to jeden rodzaj sekcji: zmiana skladu w jednej nie psuje innych, a powtorzona sekcja gra tak samo.
-    void findSections(const std::vector<MidiFile::Meter>& meters) {
-        using Piece = std::pair<size_t, long>; // zmiana metrum, kawalek od niej
-        std::map<Piece, std::map<int, std::array<int, 5>>> pieces; // ile akordow kazdej wielkosci (4 = i wiecej) ma partia
-        std::vector<Piece> where(notes.size());
-        size_t m = 0;
-        for (size_t i = 0; i < notes.size(); i++) {
-            const double at = notes[i].beat + 0.05; // nuta tuz przed kreska taktowa
-            while (m + 1 < meters.size() && meters[m + 1].beat <= at) m++;
-            const double bar = meters[m].bar();
-            where[i] = {m, static_cast<long>((at - meters[m].beat) / (bar * std::max(1.0, std::round(p.section / bar))))};
-            size_t size = 1;
-            bool first = true;
-            eachTogether(i, [&](size_t k) { size++, first &= k > i; });
-            if (first) pieces[where[i]][notes[i].part][std::min<size_t>(size, 4)]++;
+    // Sekcja trwa, dopoki graja te same glosy. Zaczyna sie na kresce taktowej, przy ktorej jakis instrument wchodzi albo milknie, albo
+    // z pojedynczych nut przechodzi na akordy: to wejscie jego nastepnego glosu. Ten sam zestaw glosow to ten sam rodzaj sekcji,
+    // wiec zmiana skladu w jednej nie psuje innych, a powtorzona sekcja gra tak samo.
+    void findSections(const MidiFile& file) {
+        using Voice = std::pair<int, int>; // partia i glos; dalsze glosy duzych akordow licza sie razem
+        struct Span { double from, to; };
+        std::map<Voice, std::vector<Span>> spans;
+        for (const SongNote& n : notes) {
+            auto& list = spans[{n.part, n.layer == BOTTOM ? BOTTOM : std::min(n.layer, 3)}];
+            const double from = file.beatAt(n.start), to = std::max(from + 0.01, file.beatAt(std::min(n.end, n.natural)));
+            if (list.empty() || from - list.back().to >= p.section) list.push_back({from, to});
+            list.back().to = std::max(list.back().to, to);
         }
-        std::map<std::vector<std::pair<int, int>>, int> kinds;
-        std::map<Piece, int> kindOf;
-        for (const auto& [piece, playing] : pieces) {
-            std::vector<std::pair<int, int>> set;
-            for (const auto& [part, sizes] : playing) set.emplace_back(part, static_cast<int>(std::ranges::max_element(sizes) - sizes.begin()));
-            kindOf[piece] = kinds.try_emplace(set, static_cast<int>(kinds.size())).first->second;
+        struct Change { std::vector<Voice> leave, enter; };
+        std::map<double, Change> changes;
+        for (const auto& [voice, list] : spans)
+            for (const Span& s : list) {
+                const double from = file.nearestBar(s.from), to = file.nearestBar(s.to);
+                if (to > from) changes[from].enter.push_back(voice), changes[to].leave.push_back(voice);
+            }
+        std::map<std::set<Voice>, int> kinds;
+        std::set<Voice> playing;
+        int kind = 0; // przed pierwsza zmiana
+        kinds[playing] = kind;
+        auto next = changes.begin();
+        for (SongNote& n : notes) {
+            const double now = file.beatAt(n.start) + 0.05; // nuta tuz przed kreska taktowa
+            if (next != changes.end() && next->first <= now) {
+                for (const double first = next->first; next != changes.end() && (next->first <= now || next->first < first + p.section); ++next) {
+                    for (const Voice& v : next->second.leave) playing.erase(v);
+                    playing.insert(next->second.enter.begin(), next->second.enter.end());
+                }
+                kind = kinds.try_emplace(playing, static_cast<int>(kinds.size())).first->second;
+            }
+            n.section = kind;
         }
-        for (size_t i = 0; i < notes.size(); i++) notes[i].section = kindOf[where[i]];
     }
 
     void makePhrases() {

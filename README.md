@@ -48,7 +48,7 @@ Vibrato starts at another phase than in the plugin, and FamiTracker's vibrato at
 `Arrangement` decides who plays what before the first note, with one set of rules for every song (`ArrangeParams`). It takes about 3 ms, and 0.03 s for the slowest of 4948 songs.
 
 1. **Voices.** A part is a MIDI channel and its instrument. Its chords are split into voices counted from the top, and a left hand far below the rest becomes a voice of its own. A voice has one waveform for the whole song.
-2. **Sections.** The song is cut into pieces of 16 beats, rounded to whole bars. Pieces in which the same parts play, each with its usual number of notes at a time (1, 2, 3, or 4 and more), are one kind of section. A voice has one importance in each kind, so what is right for the verse does not have to be right for the chorus.
+2. **Sections.** A section lasts as long as the same voices play. A new one starts at the bar line where an instrument enters or stops (is silent for 16 beats), or goes from single notes to chords, which is the entry of its next voice. Changes less than 16 beats apart are one transition. Sections with the same set of voices are one kind, and a voice has one importance in each kind, so what is right for the verse does not have to be right for the chorus.
 3. **Importance.** The top line comes first, above all that of a part that is on top for most of the song. Then the bass, then the rest by loudness. The second and further voices of a chord wait behind other parts.
 4. **Waveform.** Starting with the most important, each voice takes the waveform on which the voices before it leave the most room, out of those it may use: the triangle for basses, the saw for saw instruments and for top voices without a free pulse, a pulse for everything except saws and basses that fit elsewhere. The four pulses sound alike and form one pool, so the pulse number may change.
 5. **Notes.** One pass through the song. When all channels of a waveform are busy, a new note replaces the least important one, and a note that is sounding loses 120 dB of importance per second. So new notes usually win and old ones end early, but a note of the melody (the highest loud voice at that moment) is cut only by the next note of its own voice.
@@ -94,6 +94,7 @@ The score is the mean of three listening models (GroovaScore, Audiobox Aesthetic
 - New notes over old ones: -0.024 when a sounding note does not lose importance.
 - One waveform for a voice and equal repeats: +0.017.
 - Sections instead of a search for repeated passages: no difference in the score (+0.002 on 370 songs), but half as many holes in lines and unequal repeats, and less code. Letting a voice change its waveform between sections gains nothing either, and loses on songs with many short sections.
+- Sections that follow the instruments instead of a fixed grid of 16 beats: no difference in the score (+0.001 on 300 songs), but a theme no longer starts in the section before it.
 - A strict order (melody, bass, lines, inner notes) instead of the weights of step 3: first +0.015, on 300 new songs +0.001, with nearly twice as many silent highest notes. Not adopted.
 - No difference: a shorter tolerance for the notes of a chord (now 21 ms), also one that depends on the attack, a limit of voices for a part, a minimum time before a note can be replaced, a penalty for notes doubled by another part.
 
