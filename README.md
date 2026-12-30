@@ -55,17 +55,19 @@ Vibrato starts at another phase than in the plugin, and FamiTracker's vibrato at
 
 **Triangle.** Besides parts whose own instrument is the triangle, only a bass line may use it: the top voice of a part or a left hand, not an inner chord voice that is the lowest note only because the bass rests. The line must be steady: it needs at least 80% of the lowest notes of its part (below C4), otherwise the triangle leaves the part alone. Without this rule a ragtime left hand put its bass notes on a pulse and a few chord notes on the triangle, which sounded random.
 
-**Bass an octave up.** The triangle has no even harmonics, but in the basses of Sound Canvas VA the ear hears the second harmonic 1 to 14 dB louder than the fundamental. So the General MIDI basses (33-40, contrabass, tuba, Bass & Lead) sound an octave higher on the triangle.
+**Bass an octave up.** In the basses of Sound Canvas VA the ear hears the second harmonic 1 to 14 dB louder than the fundamental, and the triangle has no even harmonics at all. So the General MIDI basses (33-40, contrabass, tuba, Bass & Lead) sound an octave higher, on every channel, so that a line does not change octave with its channel.
+
+**One octave for a voice.** The NES pulses reach down to 55 Hz (A1), the VRC6 ones to 27 Hz. Voices that go lower stay on the VRC6 pulses and the others make room for them. A voice that still has a note below its channel plays the whole song an octave higher, with the rest of its part if it is the top voice. Single notes that jump up an octave spoil a melody.
 
 **Ringing strings.** In a picked guitar, banjo or harp part every string rings on over the next ones. A part in which at least half of the notes start alone and still sound when the next one starts is one line: each note needs its channel only until the next note takes it over, and it rings on only where a channel is left free. In 110 songs with such a part 76% of its notes are heard instead of 51%.
 
-**Quiet octaves.** A part often plays its melody with a quieter copy one or two octaves higher. A note at least 3 dB quieter than a simultaneous note of its part one or two octaves below ranks behind the part's real voices; below C3 this holds at any loudness, because there the lower note is the bass and the upper one only colours it.
+**The top note is the melody.** In a chord the highest note always comes first, however loud the others are: velocities in MIDI files change too much to tell which note matters. The inner notes play only when the top one does, because a chord without it sounds like another melody. In octaves below C3 it is the other way round: the lower note is the bass and the upper one only colours it.
 
 **Second voice of a solo.** The lower voices of a part get half of the bonus that its top voice gets for leading the song, so the harmony of a solo goes before background chords.
 
 **Pulse width.** Leading pulse parts play at 12.5%, which sets them apart; every other part keeps the width of its instrument.
 
-**Detune.** When several channels play the same tone, also in different octaves, the loudest one stays in tune and each quieter one is detuned by +1, -1, +2 or -2 steps, so that they do not lock in phase and partly cancel. A step is 7 cents. It moves to its new pitch smoothly (50 cents per second). The AI score likes detune, and more of it, but to the ear it is only a necessary evil, so its size is not tuned by the score. Periods are rounded to the nearest value of the register. An earlier version switched between two values 240 times a second to hit the exact pitch, which made very high notes crackle. High up the register itself is coarse (15 cents per step at C6, 33 at C7), on VRC6 pulses exactly as on the NES ones: they have the same clock divider and only reach lower, so moving high notes there gains nothing.
+**Detune.** When several channels play the same tone, also in different octaves, the loudest one stays in tune, the second is a little higher and the third a little lower, so that they do not lock in phase and partly cancel. The difference is at most 5 cents, in whole steps of the timer. From about 320 Hz (E4) on the pulses one step is already more than that, and then all of them play in tune: being in tune matters more than avoiding the overlap. It is worked out again whenever a note starts, ends or changes pitch, except by vibrato and portamento, and moves smoothly (50 cents per second). The AI score likes detune, and more of it, but to the ear it is only a necessary evil, so its size is not tuned by the score. Periods are rounded to the nearest value of the register. An earlier version switched between two values 240 times a second to hit the exact pitch, which made very high notes crackle. High up the register itself is coarse (15 cents per step at C6, 33 at C7), on VRC6 pulses exactly as on the NES ones: they have the same clock divider and only reach lower, so moving high notes there gains nothing.
 
 **Without VRC6** the same rules arrange the song for two pulses and the triangle. Saw instruments play on a pulse.
 
@@ -86,7 +88,8 @@ A rule stays only if it raises the AI score, saves melody notes, or fixes someth
 The score is the mean of three listening models (GroovaScore, Audiobox Aesthetics and TuneJury), each in units of its spread between songs, measured on 30 s of each song. Detune is switched off on both sides when rules are compared.
 
 - Arpeggios are gone: +0.03 without them. They also sound like another instrument.
-- Bass an octave up: +0.01 to +0.04.
+- Bass an octave up: +0.01 to +0.04 on the triangle, and +0.02 more when the other channels do the same.
+- The highest note of a chord first, whatever its loudness: no difference in the score, but one melody instead of two mixed ones.
 - New notes over old ones: -0.024 when a sounding note does not lose importance.
 - One waveform for a voice and equal repeats: +0.017.
 - A strict order (melody, bass, lines, inner notes) instead of the weights of step 2: first +0.015, on 300 new songs +0.001, with nearly twice as many silent highest notes. Not adopted.
@@ -96,7 +99,7 @@ The score is the mean of three listening models (GroovaScore, Audiobox Aesthetic
 
 **DPCM** sounds are kept as plain recordings (`src/music/samples`, 8-bit WAV) and turned into 1-bit data at the moment of the hit, which takes a fraction of a millisecond. So a hit can have any volume and pitch, and hits that sound together are mixed into one sample: a new hit starts a sample that also holds what is left of the earlier ones. Nothing on DPCM cuts anything else. The same sound at the same pitch twice in one chord plays once, with the power of both, because two copies in phase would be 6 dB louder instead of 3. Volume is the one at the start of the hit. Every sample has a lowest level (see below) and quieter hits play at that level; those below -40 dB are silent.
 
-**Noise** plays what has to be bright: hi-hats, ride, shakers, tambourine. A hit at least as important as the one still sounding always replaces it, and a less important one only if it is worth more than what is left of the old decay. Of hits within 21 ms the most valuable plays. Snares and crashes use both channels: noise, with a quieter sample under it.
+**Noise** plays what has to be bright: hi-hats, ride, shakers, tambourine. A hit at least as important as the one still sounding always replaces it, and a less important one only if it is worth more than what is left of the old decay. Seashore, applause and the other long sounds follow the same rule, and one that has been replaced does not come back. Of hits within 21 ms the most valuable plays. Snares and crashes use both channels: noise, with a quieter sample under it.
 
 **Kits.** Standard, Room, Hip-Hop, Techno/Dance, Power, Electronic, 808, 909, Jazz, Brush and Orchestra, chosen by program as in GS or XG. They differ in kicks, snares, toms, claps and cowbells, and each key of each kit is as loud as on Sound Canvas VA (see Loudness).
 
@@ -121,7 +124,7 @@ A closed or pedal hi-hat always stops an open one. Cymbal and open hi-hat tails 
 
 **Controllers.** Everything that sounds follows channel volume and expression while it sounds, noise hits included; the triangle cannot, and a DPCM hit keeps the volume it started with. Attack and release time (CC73, CC72 and their NRPN) work as measured on Sound Canvas VA: 16 steps make a note rise or fade 4 times slower. Portamento (CC5, CC65, CC84) moves at a constant speed that depends only on CC5 (38: 68 semitones per second, 64: 23, 100: 4.5).
 
-**Effects** follow recordings of Sound Canvas VA. The reverse cymbal (119) rises in a straight line for 1.35 s, stops dead, and ends early when the key is released. Seashore (122), helicopter (125) and applause (126) are swells on the noise channel too; the gunshot (127) is longer and darker at lower keys. They never take the noise channel from the drums. Birds (123) and the telephone (124) have a pitch, so they play on a pulse, but only while one is free. Fret noise (120) and breath (121) are quieter on Sound Canvas VA than the lowest NES volume step, so they stay silent. GS variations of seashore, helicopter and gunshot play as the basic effect; those of birds, telephone and applause are too different and stay silent.
+**Effects** follow recordings of Sound Canvas VA. The reverse cymbal (119) rises in a straight line for 1.35 s, stops dead, and ends early when the key is released. Seashore (122), helicopter (125) and applause (126) are swells on the noise channel too; the gunshot (127) is longer and darker at lower keys. They are drum hits like any other. Birds (123) and the telephone (124) have a pitch, so they are notes on a pulse, arranged like those of any instrument. Fret noise (120) and breath (121) are quieter on Sound Canvas VA than the lowest NES volume step, so they stay silent. GS variations of seashore, helicopter and gunshot play as the basic effect; those of birds, telephone and applause are too different and stay silent.
 
 ## Loudness
 

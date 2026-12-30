@@ -577,7 +577,7 @@ private:
     struct Player { // co teraz robi FamiTracker
         const Shape* shape = nullptr;
         long from = 0, released = -1;
-        int column = 15, note = 0, fine = 0x80, vibrato = 0;
+        int column = 15, note = 0, fine = 0x80, apart = 0, vibrato = 0; // apart: odstrojenie w krokach timera
         bool gliding = false;
         int volume(long t, int c) const { return shape->out(shape->at(t - from, released < 0 ? -1 : t - released), c); }
     };
@@ -755,12 +755,13 @@ private:
             p.note = goal;
         }
         const Voice& middle = voiceAt(s.voice, (a + b) / 2);
-        const float cents = 100.0f * ((std::abs(bend) > 0.6f ? target : pitch(middle)) - static_cast<float>(p.note)) + middle.detune;
+        const float cents = 100.0f * ((std::abs(bend) > 0.6f ? target : pitch(middle)) - static_cast<float>(p.note));
         const int base = periodOf(s.voice, p.note);
         const auto units = [&](float c) { return std::clamp(static_cast<int>(std::lround(exactPeriod(s.voice, static_cast<double>(p.note) + c / 100.0))) - base, -127, 127); };
-        const int fine = 0x80 - (std::abs(cents) < FEW_CENTS ? 0 : units(cents));
+        const int apartSteps = Synth::detuneSteps(base, middle.detune);
+        const int fine = std::clamp(0x80 - (std::abs(cents) < FEW_CENTS ? 0 : units(cents)) - apartSteps, 0, 0xFF);
         const double apart = std::abs(1200.0 * std::log2((base + 0x80 - fine + 1.0) / std::max(1.0, base + 0x80 - p.fine + 1.0)));
-        if (fine != p.fine && (apart >= FEW_CENTS || fine == 0x80)) add(cell, ftm::FinePitch, p.fine = fine);
+        if (fine != p.fine && (apart >= FEW_CENTS || fine == 0x80 || apartSteps != p.apart)) add(cell, ftm::FinePitch, p.fine = fine), p.apart = apartSteps;
 
         int vibrato = 0;
         if (middle.vibrato > 0.02f && !(p.gliding && onset)) {

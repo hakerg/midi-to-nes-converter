@@ -43,6 +43,7 @@ public:
             if (!plan) {
                 guessed++;
                 n.voice = anyVoice(notes, n);
+                n.shift = Arrangement::lifted(n.program, n.pitch, n.voice);
                 for (Note& o : notes)
                     if (&o != &n && o.voice == n.voice) o.voice = -1;
                 continue;
@@ -53,7 +54,7 @@ public:
             if (s.voice < 0) continue;
             for (Note& o : notes)
                 if (&o != &n && o.voice == s.voice) o.voice = -1;
-            n.voice = s.voice;
+            n.voice = s.voice, n.shift = s.shift;
         }
     }
 

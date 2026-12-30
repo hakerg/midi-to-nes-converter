@@ -3,12 +3,14 @@
 #include "../midi/MidiState.h"
 #include "../music/DrumMap.h"
 #include "../music/Loudness.h"
+#include "../chip/NesChip.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <map>
 #include <numeric>
+#include <set>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -27,8 +29,7 @@ struct ArrangeParams {
     float native = 20.0f;    // ...a jej instrument sam jest trojkatem
     float second = 30.0f;     // strata drugiego glosu akordu
     float further = 10.0f;   // i kazdego nastepnego
-    float echo = 3.0f;       // dB; nuta o tyle cichsza od rownoczesnej, nizszej nuty swojej partii o oktawe lub dwie tylko ja barwi, a melodia jest tamta
-    float echoKey = 48.0f;   // ponizej tej wysokosci zawsze: w oktawach lewej reki basem jest dolna nuta
+    float echoKey = 48.0f;   // ponizej tej wysokosci w oktawach (lewa reka) glowna jest dolna nuta, a gorna tylko ja barwi
     // Podzial na frazy
     float hand = 5.0f;       // poltony; dolny glos partii oddalony o tyle od reszty to osobna linia (lewa reka)
     float ring = 0.5f;       // partia, ktorej tyle nut wchodzi pojedynczo i brzmi jeszcze przy nastepnych (szarpane struny), gra jedna linie, a nie akordy; 1 = nigdy
@@ -44,7 +45,7 @@ struct ArrangeParams {
     float bassAll = 0.8f;    // linia obcego instrumentu, na ktora sklada sie tyle najnizszych dzwiekow jego partii; inaczej trojkat gralby co ktorys
     float over = 5.0f;       // fony, o ktore trojkat moze zagrac fraze za glosno
     // Te same dzwieki na kilku kanalach
-    float detune = 7.0f;     // centy; wedlug ucha, bo ocena AI nagradza dudnienie
+    float detune = 5.0f;     // centy; wedlug ucha, bo ocena AI nagradza dudnienie
 
     struct Entry { std::string_view name; float ArrangeParams::*field; float min, max; };
     static const auto& entries() {
@@ -54,7 +55,7 @@ struct ArrangeParams {
             Entry{"aLow", &P::low, 0, 60}, Entry{"aNative", &P::native, 0, 20}, Entry{"aSecond", &P::second, 0, 50}, Entry{"aFurther", &P::further, 0, 30},
             Entry{"aHand", &P::hand, 0, 24}, Entry{"aRing", &P::ring, 0, 1}, Entry{"aGap", &P::gap, 0.2f, 4},
             Entry{"aAge", &P::age, 0, 500}, Entry{"aWhole", &P::whole, 0, 1}, Entry{"aMelody", &P::melody, 0, 1}, Entry{"aRest", &P::rest, 0.1f, 8},
-            Entry{"aEcho", &P::echo, 0, 100}, Entry{"aEchoKey", &P::echoKey, 0, 127}, Entry{"aFade", &P::fade, 4, 40},
+            Entry{"aEchoKey", &P::echoKey, 0, 127}, Entry{"aFade", &P::fade, 4, 40},
             Entry{"aBassKey", &P::bassKey, 45, 65}, Entry{"aBassAll", &P::bassAll, 0, 1}, Entry{"aOver", &P::over, 0, 15}, Entry{"aDetune", &P::detune, 0, 30}};
         return table;
     }
@@ -82,7 +83,7 @@ public:
         const Program* program = nullptr;
         float level = 0.0f, pitch = 0.0f, excess = 0.0f;
         bool top = false, low = false, echo = false, deep = false; // deep: najnizszy i niski dzwiek swojej partii
-        int8_t pool = -1, voice = -1;
+        int8_t pool = -1, voice = -1, shift = 0; // shift: o ile poltonow wyzej gra
         double natural = 1e9;          // kiedy wybrzmi sama
     };
     std::vector<SongNote> notes; // rosnaco wedlug start
@@ -107,9 +108,16 @@ public:
         placePhrases();
         letRing();
         assignVoices();
+        liftLow();
         balance();
         compareLoudness();
         for (size_t i = 0; i < notes.size(); i++) index[static_cast<size_t>(notes[i].channel * 128 + notes[i].key)].push_back(static_cast<int>(i));
+    }
+
+    // Przesuniecie nuty spoza planu.
+    static int lifted(const Program* g, float pitch, int voice) {
+        const float shift = loudness::bassShift(*g);
+        return static_cast<int>(shift) + (tooLow(pitch + shift, voice) ? 12 : 0);
     }
 
     // Partia prowadzi: przez wiekszosc swojego czasu jest najwyzszym z glosnych glosow i gra niemalo.
@@ -201,8 +209,11 @@ private:
                 if (kind == 0x90 && d2 && time - n.start < 0.005) again = i;
                 return true;
             });
-            const Program& g = PROGRAM_TABLE[c.program];
-            if (kind == 0x80 || d2 == 0 || c.drums || drums::isXgEffect(c) || !melodic(g) || drums::soundOf(c, key)) return;
+            if (kind == 0x80 || d2 == 0) return;
+            const auto sound = drums::soundOf(c, key);
+            const bool effect = sound && sound->tone; // ptaki i telefon to tez nuty
+            const Program& g = PROGRAM_TABLE[effect ? static_cast<size_t>(sound->program) : c.program];
+            if (!effect && (sound || c.drums || drums::isXgEffect(c) || !melodic(g))) return;
             SongNote n;
             n.start = again >= 0 ? notes[static_cast<size_t>(again)].start : time;
             n.channel = ch;
@@ -211,7 +222,8 @@ private:
             n.program = &g;
             n.part = ch * 128 + static_cast<int>(loudness::indexOf(g));
             n.pitch = static_cast<float>(key) + c.pitchOffset();
-            n.natural = n.start + fadeTime(g, key);
+            n.shift = effect ? int8_t{} : static_cast<int8_t>(loudness::bassShift(g));
+            n.natural = n.start + (effect ? static_cast<double>(sound->seconds()) : fadeTime(g, key));
             const float db = loudness::midiDb(n.velocity, c, midi.masterVolume);
             n.level = db + loudness::importance(g);
             n.excess = loudness::triangleExcess(g, static_cast<float>(key), db);
@@ -221,7 +233,8 @@ private:
                 again = static_cast<int>(notes.size());
                 notes.push_back(n);
             }
-            pressed.push_back(again);
+            if (!effect || !c.drums || sound->decayFrames == drums::FOREVER) pressed.push_back(again);
+            else finish(notes.back(), n.natural);
         } else if (kind == 0xB0) {
             midi.controlChange(ch, d1 & 127, d2 & 127);
             if (d1 == 7 || d1 == 11) // dzwiek, ktory narasta sterownikiem, jest tak wazny jak jego szczyt
@@ -299,7 +312,7 @@ private:
             if (tri) time += t, excess += t * n.excess;
             else {
                 const Wave wave = placed ? (n.voice == SAW ? Wave::Saw : Wave::Pulse) : n.program->wave == Wave::Saw ? Wave::Saw : Wave::Pulse;
-                const float db = n.level - loudness::importance(*n.program) - loudness::MEASURED + loudness::decibels(loudness::REFERENCE) + loudness::gainDb(*n.program, wave, n.pitch, n.program->duty);
+                const float db = n.level - loudness::importance(*n.program) - loudness::MEASURED + loudness::decibels(loudness::REFERENCE) + loudness::gainDb(*n.program, wave, n.pitch, n.program->duty, n.shift);
                 rest.emplace_back(wave == Wave::Saw ? db - 3.0f : db, t), all += t;
             }
         }
@@ -323,10 +336,10 @@ private:
             wanted += t * std::pow(10.0, target / 10.0);
             if (n.voice < 0) continue;
             const Wave wave = n.voice == TRIANGLE ? Wave::Triangle : n.voice == SAW ? Wave::Saw : Wave::Pulse;
-            float level = loudness::at(loudness::curveOf(wave, n.program->duty), n.pitch + (wave == Wave::Triangle ? loudness::triangleShift(*n.program) : 0.0f));
+            float level = loudness::at(loudness::curveOf(wave, n.program->duty), n.pitch + static_cast<float>(n.shift));
             if (wave != Wave::Triangle) {
                 const float full = -loudness::decibels(loudness::REFERENCE);
-                level += std::min(midi + loudness::gainDb(*n.program, wave, n.pitch, n.program->duty) + gain, full);
+                level += std::min(midi + loudness::gainDb(*n.program, wave, n.pitch, n.program->duty, n.shift) + gain, full);
             }
             played += t * std::pow(10.0, level / 10.0);
         }
@@ -346,7 +359,7 @@ private:
                 notes[k].echo = std::ranges::any_of(sounding, [&](int o) {
                     const SongNote &n = notes[k], &m = notes[static_cast<size_t>(o)];
                     const float apart = n.pitch - m.pitch;
-                    return m.part == n.part && m.start >= start && apart > 0.5f && (m.level >= n.level + p.echo || n.pitch < p.echoKey) && apart < 24.5f && std::abs(std::remainder(apart, 12.0f)) < 0.5f;
+                    return m.part == n.part && m.start >= start && apart > 0.5f && n.pitch < p.echoKey && apart < 24.5f && std::abs(std::remainder(apart, 12.0f)) < 0.5f;
                 });
             for (const int k : sounding)
                 if (const SongNote& n = notes[static_cast<size_t>(k)]; n.level > loudest - LOUD) high = std::max(high, n.echo ? -1.0f : n.pitch), deep = std::min(deep, n.pitch);
@@ -544,7 +557,7 @@ private:
         if (excess < p.over && (g.wave == Wave::Triangle || (f.bass && (f.layer == 0 || f.layer == BOTTOM) && parts.at(f.part).bassLine(f.layer, p.bassAll)))) list.push_back(Tri);
         if (g.wave == Wave::Saw && slots[Saw]) list.push_back(Saw);
         list.push_back(Pulse);
-        if (g.wave != Wave::Saw && slots[Saw] && f.layer == 0) list.push_back(Saw);
+        if (g.wave != Wave::Saw && g.wave != Wave::None && slots[Saw] && f.layer == 0) list.push_back(Saw);
         return list;
     }
 
@@ -617,6 +630,9 @@ private:
                 }
             }
         }
+        for (size_t i = 0; i < notes.size(); i++) // akord bez swojej gornej nuty brzmi jak inna melodia
+            if (notes[i].layer > 0 && notes[i].layer != BOTTOM)
+                eachTogether(i, [&](size_t k) { if (notes[k].layer == 0 && muted[k]) muted[i] = true; });
     }
 
     // Pozostale nuty tego samego akordu partii.
@@ -628,18 +644,50 @@ private:
             if (notes[k].part == n.part) act(k);
     }
 
+    static bool tooLow(float pitch, int voice) {
+        return pitch < NesChip::lowestPitch(voice == TRIANGLE ? 32 : voice == SAW ? 14 : 16, voice == VRC_PULSE1 || voice == VRC_PULSE2 || voice == SAW ? 0xFFF : 0x7FF);
+    }
+    static float sounds(const SongNote& n) { return n.pitch + static_cast<float>(n.shift); }
+
+    // Pulse NES schodzi do 55 Hz. Pojedyncze nuty przeskakujace o oktawe psuja melodie, wiec glos, ktory sie nie miesci, gra caly o
+    // oktawe wyzej, a gdy jest to glowny glos partii, to z cala partia.
+    void liftLow() {
+        std::set<int> whole;
+        std::vector<bool> up(phrases.size());
+        for (size_t i = 0; i < phrases.size(); i++) {
+            up[i] = std::ranges::any_of(phrases[i].notes, [&](int k) { const SongNote& n = notes[static_cast<size_t>(k)]; return n.voice >= 0 && tooLow(sounds(n), n.voice); });
+            if (up[i] && phrases[i].layer == 0) whole.insert(phrases[i].part);
+        }
+        for (size_t i = 0; i < phrases.size(); i++)
+            if (up[i] || whole.contains(phrases[i].part))
+                for (const int k : phrases[i].notes) notes[static_cast<size_t>(k)].shift += 12;
+    }
+
     // Kanaly tej samej fali brzmia jednakowo, wiec wybor sluzy tylko temu, by dzwieki mogly wybrzmiec.
     void assignVoices() {
         struct Slot { double until = -1.0; int part = -1; };
         std::array<Slot, 4> pulse;
-        for (SongNote& n : notes) {
+        std::set<int> deep; // glosy, ktore schodza ponizej zasiegu pulse 2A03, trzymaja sie VRC6, a reszta im ustepuje
+        const auto phrase = [this](const SongNote& n) { return phraseOf[static_cast<size_t>(&n - notes.data())]; };
+        for (const SongNote& n : notes)
+            if (n.pool == Pulse && tooLow(sounds(n), PULSE1)) deep.insert(phrase(n));
+        const auto fits = [&](const SongNote& n, int v) { return deep.empty() || (v >= 2) == deep.contains(phrase(n)); };
+        std::vector<int> order(notes.size());
+        std::ranges::iota(order, 0);
+        std::ranges::stable_sort(order, {}, [&](int k) { const SongNote& n = notes[static_cast<size_t>(k)]; return std::pair(cell(n.start), !deep.contains(phrase(n))); });
+        for (const int k : order) {
+            SongNote& n = notes[static_cast<size_t>(k)];
             if (n.pool == Tri) n.voice = TRIANGLE;
             if (n.pool == Saw) n.voice = SAW;
             if (n.pool != Pulse) continue;
             int best = -1;
             for (int v = 0; v < slots[Pulse]; v++) {
                 const Slot& s = pulse[static_cast<size_t>(v)];
-                if (s.until > n.start + STEP || (n.pitch < 34.0f && v < 2 && best >= 2)) continue; // ponizej zasiegu 2A03
+                if (s.until > n.start + STEP) continue;
+                if (best >= 0 && fits(n, v) != fits(n, best)) {
+                    if (fits(n, v)) best = v;
+                    continue;
+                }
                 if (best < 0 || (s.part == n.part) > (pulse[static_cast<size_t>(best)].part == n.part) ||
                     ((s.part == n.part) == (pulse[static_cast<size_t>(best)].part == n.part) && s.until < pulse[static_cast<size_t>(best)].until)) best = v;
             }

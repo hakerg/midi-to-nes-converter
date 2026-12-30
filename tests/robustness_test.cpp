@@ -41,17 +41,42 @@ static Arrangement arrange(const std::vector<TestNote>& notes, std::span<const u
     return Arrangement{MidiFile(path), params};
 }
 
-// Melodia w oktawach: dolna nuta glosna, gorna cicha. Gdy brakuje kanalow, zostaje ta glosna.
-static bool loudOctaveSurvives() {
+// Melodia akordu to zawsze jego najwyzsza nuta, chocby co druga byla cichsza od nizszej.
+static bool topNoteIsMelody() {
     std::vector<TestNote> notes;
     for (int beat = 0; beat < 32; beat++) {
         const int at = beat * 480, step = beat * 5 % 7;
         notes.push_back({0, 61 + step, 101, at, 460});
-        notes.push_back({0, 73 + step, 61, at, 460});
+        notes.push_back({0, 73 + step, beat % 2 ? 61 : 101, at, 460});
         for (int ch = 1; ch < 6; ch++) notes.push_back({ch, 50 + 2 * ch, 90, at, 460});
     }
     const Arrangement plan = arrange(notes, std::array<uint8_t, 6>{21, 48, 48, 48, 48, 48});
-    return std::ranges::all_of(plan.notes, [](const auto& n) { return n.channel != 0 || n.velocity != 101 || n.pool >= 0; });
+    return std::ranges::all_of(plan.notes, [](const auto& n) { return n.channel != 0 || n.key < 73 || (n.layer == 0 && n.voice >= 0); });
+}
+
+// Glos, ktory schodzi ponizej zasiegu pulse 2A03, trzyma jedna oktawe: na VRC6 zapisana, a bez niego o jedna wyzsza.
+static bool lowVoiceKeepsItsOctave() {
+    std::vector<TestNote> notes;
+    for (int beat = 0; beat < 64; beat++) {
+        const int at = beat * 480, step = beat * 5 % 7;
+        notes.push_back({0, 28 + step, 100, at, 460});
+        for (const int k : {60, 64, 67}) notes.push_back({1, k + step, 60, at, 230});
+        notes.push_back({2, 21 + step, 100, at, 460}); // zajmuje trojkat
+        notes.push_back({3, 84 + step, 100, at, 460});
+    }
+    for (const bool vrc6 : {true, false}) {
+        ArrangeParams params;
+        params.vrc6 = vrc6;
+        const Arrangement plan = arrange(notes, std::array<uint8_t, 4>{80, 48, 33, 73}, params);
+        int played = 0;
+        for (const auto& n : plan.notes)
+            if (n.channel == 0 && n.voice >= 0) {
+                if (n.voice == TRIANGLE || n.shift != (vrc6 ? 0 : 12) || (vrc6 && n.voice < VRC_PULSE1)) return false;
+                played++;
+            }
+        if (played != 64) return false;
+    }
+    return true;
 }
 
 // Linia, dla ktorej nie starcza kanalow, gra cale odcinki albo wcale, a melodii nie przerywa zadna inna partia.
@@ -77,14 +102,19 @@ static bool linesStayWhole() {
     return whole >= 4;
 }
 
-// Basy GM graja na trojkacie o oktawe wyzej, a obcy instrument tam, gdzie zapisano.
+// Basy GM graja o oktawe wyzej na kazdym kanale, a obcy instrument tam, gdzie zapisano.
 static bool bassSoundsAnOctaveUp() {
-    const auto pitch = [](int program) {
+    const auto octave = [](int program) {
         Arranger a;
-        a.midiMessage(0xC0, static_cast<uint8_t>(program), 0), a.midiMessage(0x90, 36, 100), a.tick();
-        return a.voices[TRIANGLE].amplitude > 0.0f ? a.voices[TRIANGLE].pitch : 0.0f;
+        for (const int ch : {0, 1}) a.midiMessage(static_cast<uint8_t>(0xC0 | ch), static_cast<uint8_t>(program), 0), a.midiMessage(static_cast<uint8_t>(0x90 | ch), 36, 100);
+        for (int i = 0; i < 12; i++) a.tick();
+        int sounding = 0;
+        float pitch = 0.0f;
+        for (const Voice& v : a.voices)
+            if (v.amplitude > 0.0f) pitch = sounding++ && v.pitch != pitch ? 0.0f : v.pitch;
+        return sounding == 2 ? pitch : 0.0f;
     };
-    return pitch(33) == 48.0f && pitch(38) == 48.0f;
+    return octave(33) == 48.0f && octave(38) == 48.0f && octave(80) == 36.0f;
 }
 
 // Zmiana glosnosci kanalu dziala na wszystko, co brzmi: nuty, uderzenia na szumie i dzwieki trwajace.
@@ -383,47 +413,79 @@ static bool loudestIsInTune() {
     const auto run = [&a](double seconds) { for (const double end = a.now() + seconds; a.now() < end;) a.tick(); };
     const auto detune = [&a](int channel) { for (const Voice& v : a.voices) if (v.noteId > 0 && v.channel == channel) return v.detune; return 99.0f; };
     for (int ch = 0; ch < 3; ch++) send(0xC0 | ch, 80, 0);
-    send(0x90, 72, 60);
+    send(0x90, 48, 60);
     run(0.3);
     bool ok = detune(0) == 0.0f;
-    send(0x91, 72, 90);
+    send(0x91, 48, 90);
     run(0.3);
-    ok &= detune(1) == 0.0f && std::abs(detune(0)) > 6.0f;
-    send(0x92, 84, 120);
+    ok &= detune(1) == 0.0f && std::abs(detune(0)) > 4.9f;
+    send(0x92, 60, 120);
     run(0.02);
     ok &= std::abs(detune(1)) > 0.0f && std::abs(detune(1)) < 3.0f; // plynnie
     run(0.3);
-    return ok && detune(2) == 0.0f && std::abs(detune(1)) > 6.0f && std::abs(detune(0)) > 6.0f && detune(0) != detune(1);
+    return ok && detune(2) == 0.0f && std::abs(detune(1)) > 4.9f && std::abs(detune(0)) > 4.9f && detune(0) != detune(1);
 }
 
-// Ptaki i telefon graja na wolnym pulse, nie na szumie, i nie wchodza na nuty. Obcy bank to nie efekt.
-static bool effectsUseFreePulse() {
+// Odstrojenie to cale kroki timera w granicach 5 centow; wyzej, gdzie krok jest wiekszy, oba kanaly stroja. Reaguje tez na pitch bend.
+static bool detuneIsSmall() {
+    bool ok = true;
+    for (const int key : {36, 48, 60, 66, 72, 84}) {
+        Synth s;
+        s.init(24000);
+        std::vector<float> out(100);
+        const auto apart = [&] { // centy miedzy dwoma kanalami pulse
+            for (int tick = 0; tick < 120; tick++) s.render(out.data(), 100, [](int) {});
+            std::vector<double> periods;
+            for (size_t v = 0; v < SAW; v++)
+                if (s.arranger.voices[v].noteId) periods.push_back(s.period(v) + 1.0);
+            return periods.size() == 2 ? std::abs(1200.0 * std::log2(periods[0] / periods[1])) : -1.0;
+        };
+        for (const int ch : {0, 1}) s.midiMessage(static_cast<uint8_t>(0xC0 | ch), 80, 0);
+        s.midiMessage(0x90, static_cast<uint8_t>(key), 100), s.midiMessage(0x91, static_cast<uint8_t>(key + 2), 90);
+        ok &= std::abs(apart() - 200.0) < 8.0;
+        s.midiMessage(0xE1, 0, 0); // dwa poltony w dol: teraz ten sam dzwiek
+        const double same = apart();
+        ok &= key <= 60 ? same > 1.0 && same <= 5.1 : same == 0.0;
+    }
+    return ok;
+}
+
+// Ptaki i telefon to nuty na pulse, a nie szum. Obcy bank to nie efekt.
+static bool effectsAreNotes() {
     bool ok = true;
     for (const int program : {123, 124}) {
-        const auto effects = [](const Arranger& a) { return std::ranges::count_if(a.voices, [](const Voice& v) { return v.noteId < 0 && v.amplitude > 0.0f; }); };
-        const auto play = [program](Arranger& a, int bank, int notes) {
-            for (int ch = 1; ch <= notes; ch++) {
-                a.midiMessage(static_cast<uint8_t>(0xC0 | ch), 80, 0);
-                a.midiMessage(static_cast<uint8_t>(0x90 | ch), static_cast<uint8_t>(56 + 7 * ch), 110);
-            }
+        const auto effects = [](const Arranger& a) { return std::ranges::count_if(a.voices, [](const Voice& v) { return v.noteId && !v.program && v.amplitude > 0.0f; }); };
+        const auto play = [program](Arranger& a, int bank) {
             a.midiMessage(0xB0, 0, static_cast<uint8_t>(bank));
             a.midiMessage(0xC0, static_cast<uint8_t>(program), 0);
             a.midiMessage(0x90, 60, 100);
             for (int i = 0; i < 12; i++) a.tick();
         };
-        Arranger alone, other, busy, notes;
-        play(alone, 0, 0);
-        play(other, 99, 0);
-        play(busy, 0, 6);
-        play(notes, 99, 6);
-        ok &= effects(alone) == 1 && !alone.noise() && effects(other) == 0;
-        for (size_t v = 0; v < notes.voices.size(); v++) // to, co gralo bez efektu, gra dalej
-            ok &= notes.voices[v].amplitude <= 0.0f || busy.voices[v].noteId == notes.voices[v].noteId;
-        alone.midiMessage(0x80, 60, 0);
-        for (int i = 0; i < 120; i++) alone.tick();
-        ok &= alone.idle();
+        Arranger effect, other;
+        play(effect, 0), play(other, 99);
+        ok &= effects(effect) == 1 && !effect.noise() && effects(other) == 0;
+        effect.midiMessage(0x80, 60, 0);
+        for (int i = 0; i < 120; i++) effect.tick();
+        ok &= effect.idle();
     }
     return ok;
+}
+
+// Szum ma jedna regule dla wszystkiego: morza nie przerywa cichy trojkat, a wazniejszy werbel tak, i na dobre.
+static bool seaIsAnInstrument() {
+    Arranger a;
+    const auto run = [&a](double seconds) { for (const double end = a.now() + seconds; a.now() < end;) a.tick(); };
+    const auto sea = [&a] { return a.noise() && a.noise()->sound->held(); };
+    a.midiMessage(0xC0, 122, 0), a.midiMessage(0x90, 60, 100);
+    run(1.2);
+    a.midiMessage(0x99, 84, 63);
+    run(0.01);
+    bool ok = sea();
+    a.midiMessage(0x99, 38, 100);
+    run(0.01);
+    ok &= !sea();
+    run(1.0);
+    return ok && !a.noise();
 }
 
 // Dwa razy ten sam fragment, za drugim razem z dodatkowa partia: tlo ma grac tak samo, a melodia zawsze.
@@ -452,8 +514,20 @@ static int repeatedDifferently() {
 
 int main() {
     int failures = 0;
-    if (!loudOctaveSurvives()) {
-        std::printf("cicha oktawa wyparla glosna melodie\n");
+    if (!topNoteIsMelody()) {
+        std::printf("melodia nie jest najwyzsza nuta akordu\n");
+        failures++;
+    }
+    if (!lowVoiceKeepsItsOctave()) {
+        std::printf("niski glos skacze o oktawe\n");
+        failures++;
+    }
+    if (!detuneIsSmall()) {
+        std::printf("odstrojenie wieksze niz 5 centow, brak go albo nie reaguje na pitch bend\n");
+        failures++;
+    }
+    if (!seaIsAnInstrument()) {
+        std::printf("dzwieki trwajace na szumie maja osobne reguly\n");
         failures++;
     }
     if (!linesStayWhole()) {
@@ -481,7 +555,7 @@ int main() {
         failures++;
     }
     if (!bassSoundsAnOctaveUp()) {
-        std::printf("bas na trojkacie nie gra o oktawe wyzej\n");
+        std::printf("bas nie gra o oktawe wyzej\n");
         failures++;
     }
     if (!triangleIsSteady()) {
@@ -512,7 +586,7 @@ int main() {
         std::printf("portamento nie dziala\n");
         failures++;
     }
-    if (!effectsUseFreePulse()) {
+    if (!effectsAreNotes()) {
         std::printf("ptaki lub telefon graja nie tam, gdzie powinny\n");
         failures++;
     }

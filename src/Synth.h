@@ -62,7 +62,13 @@ public:
         }
     }
 
+    // Odstrojenie to tylko cale kroki timera, ktore mieszcza sie w `cents`. Gdy juz jeden jest wiekszy, dzwiek stroi.
+    static int detuneSteps(double period, float cents) {
+        return -static_cast<int>(static_cast<double>(cents) * (period + 1.0) / CENTS + std::copysign(0.01, cents));
+    }
+
 private:
+    static constexpr double CENTS = 1731.23; // 1200 / ln 2
     static constexpr double PULSE_CLOCK = NesChip::CPU_CLOCK / 16.0;
     static constexpr double TRIANGLE_CLOCK = NesChip::CPU_CLOCK / 32.0;
     static constexpr double SAW_CLOCK = NesChip::CPU_CLOCK / 14.0;
@@ -86,7 +92,7 @@ private:
                 continue;
             const double clock = i == SAW ? SAW_CLOCK : i == TRIANGLE ? TRIANGLE_CLOCK : PULSE_CLOCK;
             const int longest = i == PULSE1 || i == PULSE2 || i == TRIANGLE ? 0x7FF : 0xFFF;
-            periods[i] = static_cast<uint16_t>(std::min(longest, static_cast<int>(std::lround(periodFor(clock, v.pitch + v.detune / 100.0f, longest)))));
+            periods[i] = static_cast<uint16_t>(std::clamp(static_cast<int>(std::lround(periodFor(clock, v.pitch, longest))) + detuneSteps(periodFor(clock, v.pitch, longest), v.detune), 0, longest));
         }
         for (size_t i = 0; i < 2; i++) {
             const Voice& v = arranger.voices[PULSE1 + i];

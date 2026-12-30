@@ -2,6 +2,7 @@
 #include "BlipBuffer.h"
 #include "ChipState.h"
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <span>
@@ -22,6 +23,9 @@ public:
                                                         190, 160, 142, 128, 106, 84,  72,  54};
 
     static constexpr double CPU_CLOCK = (315.0 / 88.0) * 6.0e6 / 12.0;
+
+    // Najnizszy dzwiek kanalu (MIDI), ktorego fala trwa `divider` * (okres + 1) cykli.
+    static float lowestPitch(int divider, int longestPeriod) { return static_cast<float>(69.0 + 12.0 * std::log2(CPU_CLOCK / (divider * (longestPeriod + 1.5)) / 440.0)); }
 
     void init(double sampleRate, int maxFrames) {
         cyclesPerFrame = CPU_CLOCK / sampleRate;

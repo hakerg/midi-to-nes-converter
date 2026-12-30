@@ -47,25 +47,26 @@ inline constexpr float MEASURED = -8.3f; // midiDb przy velocity i volume 100: w
 inline constexpr float REFERENCE = 0.62f; // amplituda pulse, przy ktorej je zrobiono
 
 // Korekta dB, gdy instrument gra na fali `wave`, a na pulse z wypelnieniem `duty`.
-inline float gainDb(const Program& p, Wave wave, float key, int duty) {
+// `shift`: o ile poltonow wyzej, niz zapisano, zabrzmi; glosnosc zostaje jak dla `key`.
+inline float gainDb(const Program& p, Wave wave, float key, int duty, float shift = 0.0f) {
     const float own = at(PROGRAM_GAIN[indexOf(p)], key);
-    if (wave == p.wave && (wave != Wave::Pulse || duty == p.duty))
+    if (shift == 0.0f && wave == p.wave && (wave != Wave::Pulse || duty == p.duty))
         return own;
     // Trojkat nie ma regulacji, wiec jego instrumenty nie maja tez korekty: na innej fali celem jest glosnosc z SCVA.
     const float target = p.wave == Wave::Triangle ? at(PROGRAM_LOUDNESS[indexOf(p)], key) : own + at(curveOf(p.wave, p.duty), key);
-    return std::clamp(target - at(curveOf(wave, duty), key), -20.0f, 8.0f);
+    return std::clamp(target - at(curveOf(wave, duty), key + shift), -20.0f, 8.0f);
 }
 
 // Trojkat nie ma parzystych harmonicznych, a w Sound Canvas VA druga harmoniczna basow GM (32-39, takze kontrabas, tuba i Bass & Lead)
-// jest dla ucha glosniejsza od podstawowej o 1-14 dB. Dlatego graja o oktawe wyzej. Poltony.
-inline float triangleShift(const Program& p) {
+// jest dla ucha glosniejsza od podstawowej o 1-14 dB. Dlatego graja o oktawe wyzej, na kazdym kanale, zeby linia nie skakala. Poltony.
+inline float bassShift(const Program& p) {
     const size_t i = indexOf(p);
     return (i >= 32 && i <= 39) || i == 43 || i == 58 || i == 87 ? 12.0f : 0.0f;
 }
 
 // O ile fonow trojkat zagra glosniej, niz nuta ma brzmiec: zawsze gra na pelnej glosnosci. `midiDb`: 0 = wszystko na 127.
 inline float triangleExcess(const Program& p, float key, float midiDb) {
-    return at(WAVE_LOUDNESS[4], key + triangleShift(p)) - at(PROGRAM_LOUDNESS[indexOf(p)], key) - (midiDb - MEASURED);
+    return at(WAVE_LOUDNESS[4], key + bassShift(p)) - at(PROGRAM_LOUDNESS[indexOf(p)], key) - (midiDb - MEASURED);
 }
 
 // Ile z tego jeszcze nie razi. Bas na trojkacie to zwykle brzmienie NES i nawet za glosny jest lepszy niz na pile.
