@@ -1,6 +1,6 @@
 #pragma once
 #include "../Synth.h"
-#include "../SongMix.h"
+#include "../SongFacts.h"
 #include <array>
 #include <functional>
 #include <map>
@@ -50,9 +50,9 @@ struct Take {
     double seconds() const { return static_cast<double>(chip.size()) / tickRate; }
 
     Take(const MidiFile& file, const TakeOptions& o) : tickRate(o.tickRate) {
-        const SongMix mix = listen(file, o.vrc6);
+        const SongFacts song = listen(file, o.vrc6);
         for (const dpcm::Detail& detail : dpcm::DETAILS) {
-            play(file, o, mix, detail);
+            play(file, o, song, detail);
             const auto [count, bytes] = samplesUsed(o.joins);
             if (count <= o.mostSamples && bytes <= o.mostSampleBytes) break;
         }
@@ -72,14 +72,14 @@ struct Take {
     }
 
 private:
-    void play(const MidiFile& file, const TakeOptions& o, const SongMix& mix, const dpcm::Detail& detail) {
+    void play(const MidiFile& file, const TakeOptions& o, const SongFacts& song, const dpcm::Detail& detail) {
         chip.clear(), ticks.clear(), hits.clear(), audio.clear();
         loopTick = 0, skipped = 0, done = 0;
         const int port = file.mainPort();
         auto synth = std::make_unique<Synth>();
         Arranger& arranger = synth->arranger;
         arranger.setVrc6(o.vrc6);
-        arranger.mix = mix;
+        arranger.song = song;
         arranger.detail = detail;
         arranger.detune = o.detune;
         synth->gain = o.gain;

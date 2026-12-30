@@ -4,6 +4,13 @@
 #include <optional>
 #include <vector>
 
+// Co wiadomo o partii (kanal MIDI i instrument) z calego pliku: SongFacts.h.
+struct PartFacts {
+    float leads = 0.0f;                    // 0..1, przez jaka czesc czasu jest melodia
+    float fits = 0.5f, innerFits = 0.5f;   // jaka czesc jej nut dostaje kanal; osobno dalsze nuty akordow
+    bool bass = false;                     // gra nisko
+};
+
 // Grajaca nuta MIDI. Istnieje takze wtedy, gdy zaden kanal NES jej nie gra.
 struct Note {
     int id = 0;
@@ -17,9 +24,9 @@ struct Note {
     bool sounding = true;  // klawisz albo pedal
     bool decided = false;  // router juz o niej rozstrzygnal
     int voice = -1;
-    bool top = false, low = false; // najwyzsza i najnizsza z glosnych
+    bool top = false, low = false; // melodia i najnizsza z glosnych
     int layer = 0;         // ile nut akordu jest nad nia
-    bool melody = false, inner = false; // jak `top` i `layer` > 0, ale z chwili, gdy nuta weszla: brzmienie nie zmienia sie w polowie
+    std::optional<PartFacts> part = {}; // nic, gdy pliku nie znamy
     int shift = 0;         // o ile poltonow wyzej gra niz w MIDI
     std::optional<DrumSound> effect; // ptaki albo telefon: wysokosc i obwiednia z efektu
 
@@ -32,8 +39,6 @@ struct Note {
     int detuneSide = 0;    // 0 = stroi, 1 = wyzej, -1 = nizej
     float steady = 0.0f;   // `pitch` bez vibrato
     float level = 0.0f;    // dB, waznosc: velocity, volume i expression wedlug GM oraz typowa glosnosc instrumentu
-    float mix = 0.0f;      // dB, z proporcji calego utworu
-    std::optional<bool> leads = {}; // czy jej partia prowadzi; nic, gdy pliku nie znamy
     float excess = 0.0f;   // o ile fonow za glosno zagralby te nute trojkat, ktory nie ma regulacji glosnosci
     float envelope = 0.0f; // dB
     float amplitude = 0.0f; // docelowa glosnosc na kanale NES, 0..1

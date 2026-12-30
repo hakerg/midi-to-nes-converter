@@ -1,4 +1,4 @@
-#include "../SongMix.h"
+#include "../SongFacts.h"
 #include "../Synth.h"
 #include "Editor.h"
 #include "Settings.h"
@@ -12,8 +12,8 @@
 
 // Przerobione foo_midi (foo_midi/song-path.patch) podaje w zmiennej srodowiskowej hosta sciezke granego pliku. Jeden proces hosta gra jeden
 // utwor, wiec wystarczy posluchac go raz, dla wszystkich instancji. Zwykly host nic nie podaje i wtedy zostaje sam stan MIDI.
-static const std::optional<SongMix>& announcedSong(bool vrc6) {
-    static const auto read = [](bool vrc6) -> std::optional<SongMix> {
+static const std::optional<SongFacts>& announcedSong(bool vrc6) {
+    static const auto read = [](bool vrc6) -> std::optional<SongFacts> {
         const wchar_t* path = _wgetenv(L"FOO_MIDI_FILE");
         if (!path || !*path) return {};
         try {
@@ -67,7 +67,7 @@ public:
 
 private:
     static constexpr int32_t VERSION = 1200;
-    static constexpr float MAX_GAIN = 1.4f; // przy polowie skali najglosniejszy utwor korpusu ma szczyt 0.91
+    static constexpr float MAX_GAIN = 1.4f; // przy polowie skali najglosniejszy utwor korpusu ma szczyt 0.77
 
     struct Pending {
         int32_t frame;
@@ -199,9 +199,9 @@ private:
         synth.gain = settings.get(Settings::Volume) * MAX_GAIN;
         synth.arranger.detune = settings.on(Settings::Detune);
         synth.arranger.setVrc6(settings.on(Settings::Vrc6));
-        if (mixedFor != settings.on(Settings::Vrc6)) { // dopiero przed graniem, bo host najpierw tworzy wtyczke, a potem przywraca jej ustawienia
-            mixedFor = settings.on(Settings::Vrc6);
-            synth.arranger.mix = announcedSong(*mixedFor).value_or(SongMix{});
+        if (knownFor != settings.on(Settings::Vrc6)) { // dopiero przed graniem, bo host najpierw tworzy wtyczke, a potem przywraca jej ustawienia
+            knownFor = settings.on(Settings::Vrc6);
+            synth.arranger.song = announcedSong(*knownFor).value_or(SongFacts{});
         }
         size_t next = 0;
         synth.render(mono.data(), frames, [&](int frame) {
@@ -234,7 +234,7 @@ private:
     Synth synth;
     double sampleRate = 44100.0;
     bool heard = false;
-    std::optional<bool> mixedFor; // ustawienie VRC6, dla ktorego sa proporcje utworu
+    std::optional<bool> knownFor; // ustawienie VRC6, dla ktorego znamy utwor
     std::array<int64_t, status::CHANNELS> busy{};
     int64_t reported = 0;
     std::vector<Pending> pending;

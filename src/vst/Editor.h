@@ -80,7 +80,7 @@ private:
         if (!now) return {DIM, L"Nothing is playing", L"Play a song to see here what the channels do."};
         const bool playing = GetTickCount64() - now->beat < 1000;
         const std::wstring share = std::to_wstring(now->notes ? now->placed * 100ull / now->notes : 0);
-        return {playing ? GOOD : DIM, playing ? L"Playing" : L"Stopped", share + L"% of " + std::to_wstring(now->notes) + L" notes found a channel" + (now->known ? L"; levels set for this song" : L"; song file not known")};
+        return {playing ? GOOD : DIM, playing ? L"Playing" : L"Stopped", share + L"% of " + std::to_wstring(now->notes) + L" notes found a channel" + (now->known ? L"; song file known" : L"; song file not known")};
     }
 
     void draw(HDC dc) const {

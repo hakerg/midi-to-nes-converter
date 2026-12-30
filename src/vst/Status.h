@@ -24,7 +24,7 @@ struct Slot {
     std::atomic<uint32_t> process;
     std::atomic<uint64_t> beat; // GetTickCount64 ostatniego bloku dzwieku, 0 = jeszcze nie gral
     std::atomic<uint32_t> notes, placed; // ile nut bylo i ile dostalo kanal
-    std::atomic<uint32_t> known; // czy proporcje sa z calego pliku
+    std::atomic<uint32_t> known; // czy wtyczka zna plik utworu
     std::array<std::atomic<float>, CHANNELS> busy; // czesc czasu, przez ktora kanal gral
 };
 static_assert(std::atomic<uint64_t>::is_always_lock_free && std::atomic<float>::is_always_lock_free);

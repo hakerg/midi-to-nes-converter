@@ -11,13 +11,8 @@
 #include <optional>
 #include <vector>
 
-// Proporcje calego utworu (SongMix.h). Puste: utworu nie znamy.
-struct SongMix {
-    using Key = std::pair<int, const Program*>; // kanal MIDI i instrument
-    struct Part { bool leads = false; float gain = 0.0f; };
-    float gain = 0.0f; // dB wszystkiemu poza trojkatem
-    std::map<Key, Part> parts;
-};
+using SongFactsKey = std::pair<int, const Program*>; // kanal MIDI i instrument
+struct SongFacts : std::map<SongFactsKey, PartFacts> { using Key = SongFactsKey; }; // puste: utworu nie znamy
 
 // Co ma w danej chwili zagrac kanal NES.
 struct Voice {
@@ -66,14 +61,13 @@ class Arranger {
 public:
     static constexpr int TICK_RATE = 240;
     static constexpr float VIBRATO_HZ = 5.5f;
-    static constexpr float SILENT_DB = -28.0f;
     static constexpr double CHORD = 0.0208; // s; tyle rozjezdzaja sie akordy, dalej sa juz osobne szybkie nuty
 
     Router router;
     MidiState midi;
     bool detune = true; // rozstraja ten sam dzwiek na kilku kanalach
     dpcm::Detail detail;
-    SongMix mix;
+    SongFacts song;
 
     Arranger() { reset(); }
 
@@ -181,21 +175,21 @@ public:
 
 private:
     static constexpr float MIN_NOTE = 0.03f; // krotsze nuty nie daja wrazenia wysokosci
-    static constexpr float GAIN = 2.0f;       // +6 dB wszystkiemu poza trojkatem, ktory nie ma regulacji: inaczej bylby za glosny
+    static constexpr float TONES = 2.5f, DRUMS = 2.0f; // +8 i +6 dB; wszystko poza trojkatem, ktory nie ma regulacji i inaczej bylby za glosny
+    static constexpr float SILENT_DB = -28.0f;
     static constexpr float DETUNE = 5.0f;     // centy; wedlug ucha, bo ocena AI nagradza dudnienie
-    // Miejsce w akordzie i czas zmieniaja glosnosc, zeby melodia nie ginela wsrod rownie glosnych pulse. Wedlug oceny AI.
-    static constexpr float MELODY = 4.0f, INNER = 3.0f;    // dB: najwyzsza nuta glosniej, dalsze nuty akordu ciszej
-    static constexpr float SETTLE = 15.0f, SETTLED = 8.0f; // dB na sekunde i dB: tak przycicha trzymana nuta
+    static constexpr float SETTLE = 15.0f, SETTLED = 8.0f; // dB na sekunde i dB: kazda trzymana nuta przycicha, bo niezmienna fala zaslania inne. Wedlug oceny AI
     static constexpr int WIDE = 3;                          // 25%
     static constexpr float ACCENT = 1.0f;       // o ile glosniejszy jest sam poczatek nuty
     static constexpr float ACCENT_TIME = 0.06f; // s
 
     static bool isMelodic(const Program& p) { return p.wave == Wave::Pulse || p.wave == Wave::Triangle || p.wave == Wave::Saw; }
 
-    // Tlo nie gra najwezszym pulse, wiec odroznia sie od melodii. Bez pliku tlem sa tylko dalsze nuty akordow.
+    // Fortepiany i gitary brzmia lepiej na 25% niz na najwezszym pulse. Wedlug oceny AI.
     static int dutyOf(const Note& n) {
         if (n.effect) return 3;
-        return !n.leads.value_or(!n.inner) ? std::max<int>(n.program->duty, WIDE) : n.program->duty;
+        const size_t family = loudness::indexOf(*n.program) / 8;
+        return family == 0 || family == 3 ? std::max<int>(n.program->duty, WIDE) : n.program->duty;
     }
 
     void noteOn(int ch, int key, int velocity) {
@@ -220,8 +214,7 @@ private:
         Note n{.id = ++lastId, .channel = ch, .key = key, .velocity = velocity, .program = &program, .start = time, .effect = std::move(sound)};
         n.pitch = static_cast<float>(key) + c.pitchOffset();
         n.glide = glide;
-        n.mix = mix.gain;
-        if (const auto part = mix.parts.find({ch, &program}); part != mix.parts.end() && !n.effect) n.leads = part->second.leads, n.mix += part->second.gain;
+        if (const auto part = song.find({ch, &program}); part != song.end() && !n.effect) n.part = part->second;
         setLevel(n, c, midi.masterVolume);
         notes.push_back(n);
         dirty = true;
@@ -291,7 +284,7 @@ private:
     // Krzywa GM: kwadrat velocity, volume i expression, tak samo jak w Sound Canvas VA.
     static float midiGain(int velocity, const MidiChannel& c, float masterVolume) {
         const float x = static_cast<float>(velocity) / 100.0f * static_cast<float>(c.volume) / 100.0f * static_cast<float>(c.expression) / 127.0f * masterVolume;
-        return GAIN * loudness::REFERENCE * x * x;
+        return loudness::REFERENCE * x * x;
     }
     void updateNotes() {
         for (Note& n : notes) {
@@ -414,19 +407,18 @@ private:
         if (envelope < SILENT_DB)
             return 0.0f;
         const MidiChannel& c = midi.channels[static_cast<size_t>(n.channel)];
-        if (n.effect) return std::min(1.0f, midiGain(n.velocity, c, midi.masterVolume) * noiseGain(c, *n.effect) * std::pow(10.0f, envelope / 20.0f));
+        if (n.effect) return std::min(1.0f, DRUMS * midiGain(n.velocity, c, midi.masterVolume) * noiseGain(c, *n.effect) * std::pow(10.0f, envelope / 20.0f));
         const Wave wave = n.voice == TRIANGLE ? Wave::Triangle : n.voice == SAW ? Wave::Saw : Wave::Pulse;
         const double held = n.releaseTime >= 0.0 ? std::min(time, n.releaseTime) : time; // puszczony klawisz przerywa narastanie
         const float accent = 1.0f + ACCENT * std::max(0.0f, 1.0f - n.age(time) / ACCENT_TIME);
-        const float place = (n.melody ? MELODY : 0.0f) - (n.inner ? INNER : 0.0f) - std::min(SETTLED, SETTLE * n.age(time));
-        const float amplitude = midiGain(n.velocity, c, midi.masterVolume) * Program::attack(n.age(held) + DT, c.attackMs(n.program->attackMs)) * accent *
-                                std::pow(10.0f, (envelope + n.mix + place + loudness::gainDb(*n.program, wave, n.pitch, dutyOf(n), static_cast<float>(n.shift))) / 20.0f);
+        const float settled = std::min(SETTLED, SETTLE * n.age(time));
+        const float amplitude = TONES * midiGain(n.velocity, c, midi.masterVolume) * Program::attack(n.age(held) + DT, c.attackMs(n.program->attackMs)) * accent *
+                                std::pow(10.0f, (envelope - settled + loudness::gainDb(*n.program, wave, n.pitch, dutyOf(n), static_cast<float>(n.shift))) / 20.0f);
         return std::min(amplitude, wave == Wave::Saw ? 1.4f : 1.0f); // pila ma zapas: 42 stopnie zamiast 30
     }
 
-    float noiseGain(const MidiChannel& c, const DrumSound& s) const {
-        float db = mix.gain;
-        db += s.program >= 0 ? loudness::at(PROGRAM_GAIN[static_cast<size_t>(s.program)], static_cast<float>(s.key))
+    static float noiseGain(const MidiChannel& c, const DrumSound& s) {
+        float db = s.program >= 0 ? loudness::at(PROGRAM_GAIN[static_cast<size_t>(s.program)], static_cast<float>(s.key))
                          : s.key < 27 || s.key > 87 ? 0.0f : DRUM_GAIN[static_cast<size_t>(s.kit)][static_cast<size_t>(s.key - 27)] + s.trim;
         db += drums::louder(s);
         if (const int level = c.drumLevel[static_cast<size_t>(s.setupKey)]; level >= 0 && c.drums)
@@ -436,7 +428,7 @@ private:
 
     // Kanal szumu, jak nuty, przez caly czas slucha glosnosci kanalu MIDI. Uderzenie na DPCM ma ja z chwili, gdy sie zaczelo.
     void setAmplitude(DrumHit& s) const {
-        s.amplitude = std::min(1.0f, midiGain(s.velocity, midi.channels[static_cast<size_t>(s.channel)], midi.masterVolume) * s.gain);
+        s.amplitude = std::min(1.0f, DRUMS * midiGain(s.velocity, midi.channels[static_cast<size_t>(s.channel)], midi.masterVolume) * s.gain);
     }
 
     static float drumValue(const DrumSound& sound, float amplitude) { return sound.weight * (0.4f + 0.6f * std::min(1.0f, amplitude)); }
@@ -456,7 +448,7 @@ private:
         if (sound.usesSample()) return hitSample(sound, ch, key, velocity);
         DrumHit& slot = noiseHit;
         const MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
-        const float amplitude = midiGain(velocity, c, midi.masterVolume), value = drumValue(sound, amplitude);
+        const float amplitude = DRUMS * midiGain(velocity, c, midi.masterVolume), value = drumValue(sound, amplitude);
         if (slot.sound) {
             const float left = time >= slot.releasedAt ? 0.0f : 1.0f - static_cast<float>(time - slot.start) / slot.sound->seconds();
             const bool sameHit = slot.channel == ch && slot.key == key && time - slot.start > 0.02;

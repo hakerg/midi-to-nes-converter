@@ -16,7 +16,7 @@ enum VoiceId { PULSE1, PULSE2, VRC_PULSE1, VRC_PULSE2, SAW, TRIANGLE, MELODIC_VO
 // ----------------------------------------------------------------------------
 // Stan MIDI to nuty, ktore brzmia teraz: instrument, wysokosc, glosnosc i czas od uderzenia. Numer kanalu MIDI ani to,
 // co gralo wczesniej, nic nie znaczy, wiec ten sam stan daje zawsze to samo.
-//   1. opis:      ktora nuta jest najwyzsza, ktora najnizsza, ktora to z kolei nuta akordu, czy gra instrument basowy
+//   1. opis:      ktora nuta jest melodia, ktora najnizsza, ktora to z kolei nuta akordu, czy gra instrument basowy
 //   2. fala:      trojkat dla basu, pila dla instrumentow pily, pulse dla reszty; trojkat i pila naleza do najglosniejszego
 //                 z chetnych. Nuta trzyma swoja fale do konca
 //   3. waznosc:   od najwazniejszej kazda dostaje miejsce na swojej fali, a gdy go nie ma, na pulse, a gdy i tam nie ma, milczy
@@ -48,9 +48,8 @@ public:
                 else w.note->voice = -1;
             } else {
                 heard++;
-                if ((w.wave != Wave::Pulse && take(w.wave)) || (mayPulse(*w.note, notes) && take(w.wave = Wave::Pulse))) entering.push_back(w);
+                if (!staysSilent(*w.note) && ((w.wave != Wave::Pulse && take(w.wave)) || (mayPulse(*w.note, notes) && take(w.wave = Wave::Pulse)))) entering.push_back(w);
             }
-            if (!w.note->decided) w.note->melody = w.note->top, w.note->inner = w.note->layer > 0;
             w.note->decided = true;
         }
         for (const Wish& w : entering) enter(*w.note, w.wave, on);
@@ -61,16 +60,27 @@ private:
     static constexpr float TOP = 40.0f, BASS = 15.0f;       // dB
     static constexpr float SECOND = 45.0f, FURTHER = 10.0f; // dB; druga nuta akordu i kazda nastepna
     static constexpr float FADE = 120.0f;                   // dB na sekunde
-    static constexpr float LOUD = 13.0f;                    // dB; cichsze od najglosniejszej o wiecej nie sa ani melodia, ani basem
+    static constexpr float LEADS = 20.0f;                   // dB; partia, ktora prowadzi przez caly utwor
+    static constexpr float FITS = 80.0f, INNER_FITS = 40.0f; // dB miedzy partia, ktora miesci sie cala, a ta, ktora wcale
+    static constexpr float LOUD = 13.0f;                    // dB; nuta cichsza od najglosniejszej o wiecej nie jest basem
     static constexpr float BASS_TOP = 50.0f;                // dotad siega bas bez instrumentu basowego
     static constexpr float DEEP = 57.0f;                    // ponizej lepszy jest pulse VRC6: siega oktawe nizej i ma dokladniejszy strojnik
     static constexpr double CHORD = 0.021;                  // s
 
     bool bassPlays = false;
 
-    static bool isBass(const Note& n) { return n.program->wave == Wave::Triangle || loudness::bassShift(*n.program) > 0.0f; }
+    // Instrument basowy, ktory w tym utworze gra wysoko, nie jest basem.
+    static bool isBass(const Note& n) { return (n.program->wave == Wave::Triangle || loudness::bassShift(*n.program) > 0.0f) && (!n.part || n.part->bass); }
+    static float shiftOf(const Note& n) { return isBass(n) ? loudness::bassShift(*n.program) : 0.0f; }
+
+    // Melodia lezy zwykle w srodku skali, a nie najwyzej. Granica jest rozmyta: im dalej od C5-C6, tym mniej nuta sie na nia nadaje. dB
+    static float range(const Note& n) { return isBass(n) ? 0.0f : -0.7f * std::max(0.0f, 72.0f - n.pitch) - 1.5f * std::max(0.0f, n.pitch - 84.0f); }
+    static float suits(const Note& n) { return range(n) + (n.part ? LEADS * n.part->leads : 0.0f); }
+    static float fits(const Note& n) { return !n.part ? 0.0f : n.layer ? INNER_FITS * (n.part->innerFits - 0.5f) : FITS * (n.part->fits - 0.5f); }
+    // Partia tla, ktora prawie wcale sie nie miesci, gralaby pojedyncze nuty w przypadkowych miejscach.
+    static bool staysSilent(const Note& n) { return n.part && n.part->fits < 1.0f / 3.0f && n.part->leads < 0.03f && !n.top; }
     static bool isGuitar(const Note& n) { return loudness::indexOf(*n.program) / 8 == 3; } // riff w pauzach basu zmienialby fale
-    static float sounds(const Note& n) { return n.pitch + loudness::bassShift(*n.program); }
+    static float sounds(const Note& n) { return n.pitch + shiftOf(n); }
     static Wave waveOf(int voice) { return voice == TRIANGLE ? Wave::Triangle : voice == SAW ? Wave::Saw : Wave::Pulse; }
     static float lowest(int voice) {
         const bool wide = voice == VRC_PULSE1 || voice == VRC_PULSE2 || voice == SAW; // 12 bitow okresu
@@ -79,19 +89,23 @@ private:
 
     void describe(std::vector<Note>& notes) {
         auto sounding = notes | std::views::filter(&Note::sounding);
-        float loudest = -1e9f, high = -1e9f, low = 1e9f;
+        float loudest = -1e9f, low = 1e9f;
         bassPlays = false;
         for (const Note& n : sounding) loudest = std::max(loudest, n.level + n.envelope), bassPlays |= isBass(n);
         for (const Note& n : sounding)
-            if (n.level + n.envelope > loudest - LOUD) high = std::max(high, n.pitch), low = std::min(low, n.pitch);
+            if (n.level + n.envelope > loudest - LOUD) low = std::min(low, n.pitch);
         for (Note& n : sounding) {
-            const bool loud = n.level > loudest - LOUD;
-            n.top = loud && n.pitch >= high - 0.5f;
-            n.low = loud && n.pitch <= low + 0.5f;
+            n.top = false;
+            n.low = n.level > loudest - LOUD && n.pitch <= low + 0.5f;
             n.layer = static_cast<int>(std::ranges::count_if(sounding, [&n](const Note& o) {
                 return &o != &n && o.program == n.program && std::abs(o.start - n.start) <= CHORD && (o.pitch > n.pitch || (o.pitch == n.pitch && o.id < n.id));
             }));
         }
+        Note* melody = nullptr; // najglosniejsza z tych, ktore leza tam, gdzie melodia; z akordu tylko najwyzsza nuta
+        const auto sings = [](const Note& n) { return n.level + 0.5f * n.envelope + suits(n); };
+        for (Note& n : sounding)
+            if (!isBass(n) && !n.layer && (!melody || sings(n) > sings(*melody))) melody = &n;
+        if (melody) melody->top = true;
     }
 
     Wave wave(const Note& n, const std::vector<Note>& notes) const {
@@ -109,10 +123,10 @@ private:
         return !isBass(n) || std::ranges::none_of(notes, [&n](const Note& o) { return &o != &n && o.sounding && o.program == n.program; });
     }
 
-    // Brzmiaca nuta z czasem ustepuje nowym, ale nie wtedy, gdy jest najwyzsza: to melodia.
+    // Brzmiaca nuta z czasem ustepuje nowym, ale nie wtedy, gdy jest melodia.
     static float worth(const Note& n, double now) {
         if (!n.sounding) return -1e6f + n.envelope;
-        return n.level + (n.top ? TOP : 0.0f) + (isBass(n) || n.low ? BASS : 0.0f) - (n.layer ? SECOND + FURTHER * static_cast<float>(n.layer - 1) : 0.0f) -
+        return n.level + suits(n) + fits(n) + (n.top ? TOP : 0.0f) + (isBass(n) || n.low ? BASS : 0.0f) - (n.layer ? SECOND + FURTHER * static_cast<float>(n.layer - 1) : 0.0f) -
                (n.top ? 0.0f : FADE * std::max(0.0f, static_cast<float>(now - n.start) - 0.05f));
     }
 
@@ -133,6 +147,6 @@ private:
         }
         at(voice) = &n;
         n.voice = voice;
-        n.shift = static_cast<int>(loudness::bassShift(*n.program)) + (sounds(n) < lowest(voice) ? 12 : 0);
+        n.shift = static_cast<int>(shiftOf(n)) + (sounds(n) < lowest(voice) ? 12 : 0);
     }
 };
