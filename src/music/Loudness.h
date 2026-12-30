@@ -56,9 +56,16 @@ inline float gainDb(const Program& p, Wave wave, float key, int duty) {
     return std::clamp(target - at(curveOf(wave, duty), key), -20.0f, 8.0f);
 }
 
+// Trojkat nie ma parzystych harmonicznych, a w Sound Canvas VA druga harmoniczna basow GM (32-39, takze kontrabas, tuba i Bass & Lead)
+// jest dla ucha glosniejsza od podstawowej o 1-14 dB. Dlatego graja o oktawe wyzej. Poltony.
+inline float triangleShift(const Program& p) {
+    const size_t i = indexOf(p);
+    return (i >= 32 && i <= 39) || i == 43 || i == 58 || i == 87 ? 12.0f : 0.0f;
+}
+
 // O ile fonow trojkat zagra glosniej, niz nuta ma brzmiec: zawsze gra na pelnej glosnosci. `midiDb`: 0 = wszystko na 127.
 inline float triangleExcess(const Program& p, float key, float midiDb) {
-    return at(WAVE_LOUDNESS[4], key) - at(PROGRAM_LOUDNESS[indexOf(p)], key) - (midiDb - MEASURED);
+    return at(WAVE_LOUDNESS[4], key + triangleShift(p)) - at(PROGRAM_LOUDNESS[indexOf(p)], key) - (midiDb - MEASURED);
 }
 
 // Ile z tego jeszcze nie razi. Bas na trojkacie to zwykle brzmienie NES i nawet za glosny jest lepszy niz na pile.

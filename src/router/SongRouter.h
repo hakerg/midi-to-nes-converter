@@ -52,9 +52,8 @@ public:
             n.lead = plan->leads(s.part);
             if (s.voice < 0) continue;
             for (Note& o : notes)
-                if (&o != &n && o.voice == s.voice && !(o.decided && plan->shareChannel(lookUp(o).note, i))) o.voice = -1;
+                if (&o != &n && o.voice == s.voice) o.voice = -1;
             n.voice = s.voice;
-            n.arpeggio = s.arpOf >= 0;
         }
     }
 

@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <map>
 #include <random>
 #include <set>
 #include <span>
@@ -53,18 +54,37 @@ static bool loudOctaveSurvives() {
     return std::ranges::all_of(plan.notes, [](const auto& n) { return n.channel != 0 || n.velocity != 101 || n.pool >= 0; });
 }
 
-// Akord zaczyna sie jako arpeggio, a pod trzymana gorna nuta zmieniaja sie dolne: musza grac dalej.
-static bool arpeggioFollowsChords() {
-    std::vector<TestNote> notes{{0, 81, 90, 0, 7000}};
-    for (int bar = 0; bar < 4; bar++)
-        for (const int key : {76, 69}) notes.push_back({0, key - bar, 90, bar * 1750, 1740});
-    for (int beat = 0; beat < 14; beat++)
-        for (int ch = 1; ch < 6; ch++) notes.push_back({ch, 40 + 5 * ch + beat % 3, 120, beat * 480, 470});
-    const Arrangement plan = arrange(notes, std::array<uint8_t, 6>{48, 80, 80, 80, 80, 38});
-    int together = 0, later = 0;
-    for (const auto& n : plan.notes)
-        if (n.arpOf >= 0) (n.start < 0.1 ? together : later)++;
-    return together == 2 && later == 6;
+// Linia, dla ktorej nie starcza kanalow, gra cale odcinki albo wcale, a melodii nie przerywa zadna inna partia.
+static bool linesStayWhole() {
+    std::vector<TestNote> notes;
+    for (int beat = 0; beat < 96; beat++) {
+        const int at = beat * 480, step = beat * 5 % 7;
+        notes.push_back({0, 84 + step, 100, at, 470}); // melodia
+        for (int ch = 1; ch < 8; ch++) // siedem linii w coraz innym rytmie, wiec kanaly raz sa wolne, a raz nie
+            for (int k = 0; k < 480; k += 60 + 60 * ch) notes.push_back({ch, 45 + 4 * ch + step, 90 - 2 * ch, at + k, 50 + 60 * ch});
+    }
+    const Arrangement plan = arrange(notes, std::array<uint8_t, 8>{80, 80, 81, 80, 48, 73, 68, 71}, ArrangeParams{});
+    std::map<int, std::pair<int, int>> played;
+    for (const auto& n : plan.notes) {
+        if (n.layer == 0) played[n.channel].first += n.voice >= 0, played[n.channel].second++; // nizsze glosy to juz akordy
+        if (n.channel == 0 && (n.voice < 0 || n.need - n.start < 0.8 * (n.end - n.start))) return false;
+    }
+    int whole = 0;
+    for (const auto& [ch, x] : played) {
+        if (x.first && x.first < 0.85 * x.second) return false;
+        whole += x.first > 0;
+    }
+    return whole >= 4;
+}
+
+// Basy GM graja na trojkacie o oktawe wyzej, a obcy instrument tam, gdzie zapisano.
+static bool bassSoundsAnOctaveUp() {
+    const auto pitch = [](int program) {
+        Arranger a;
+        a.midiMessage(0xC0, static_cast<uint8_t>(program), 0), a.midiMessage(0x90, 36, 100), a.tick();
+        return a.voices[TRIANGLE].amplitude > 0.0f ? a.voices[TRIANGLE].pitch : 0.0f;
+    };
+    return pitch(33) == 48.0f && pitch(38) == 48.0f;
 }
 
 // Zmiana glosnosci kanalu dziala na wszystko, co brzmi: nuty, uderzenia na szumie i dzwieki trwajace.
@@ -236,21 +256,6 @@ static bool vrc6CanBeOff() {
     return ok && std::ranges::none_of(plan.notes, [](const auto& n) { return n.voice >= VRC_PULSE1 && n.voice <= SAW; }) && std::ranges::any_of(plan.notes, [](const auto& n) { return n.voice == PULSE2; });
 }
 
-// Niskie dzwieki nie graja arpeggia: w 1/60 s nie zdaza zrobic nawet dwoch drgan.
-static bool lowChordsStayWhole() {
-    const auto arpeggios = [](int key) {
-        std::vector<TestNote> notes;
-        for (int beat = 0; beat < 64; beat++) {
-            const int at = beat * 480, step = beat * 5 % 7;
-            for (const int k : {0, 7, 12}) notes.push_back({1, key + k + step, 100, at, 460});
-            for (const int k : {84, 79, 76}) notes.push_back({k == 84 ? 0 : k == 79 ? 3 : 4, k + step, 100, at, 460});
-        }
-        const Arrangement plan = arrange(notes, std::array<uint8_t, 5>{80, 48, 33, 73, 68}, ArrangeParams{});
-        return std::ranges::count_if(plan.notes, [](const auto& n) { return n.arpOf >= 0; });
-    };
-    return arpeggios(40) == 0 && arpeggios(55) > 0;
-}
-
 // Trojkat gra dolna linie partii od poczatku do konca albo wcale: lewa reka, ktora gra na przemian bas i akord, nie daje mu co ktorejs nuty.
 static bool triangleIsSteady() {
     const auto onTriangle = [](bool stride) {
@@ -304,27 +309,18 @@ static bool lowerOctaveStays() {
     return low == 64 && high == 0;
 }
 
-// Partia gra akordy jako arpeggio zawsze albo nigdy, a srodkowe glosy akordow nie trafiaja na trojkat, gdy bas milczy.
-static bool arpeggioIsSteady() {
+// Srodkowe glosy akordow nie trafiaja na trojkat, gdy bas milczy.
+static bool chordsStayOffTriangle() {
     std::vector<TestNote> notes;
     const auto note = [&](int ch, int key, int at, int length) { notes.push_back({ch, key, 100, at, length}); };
-    constexpr int BEAT = 480;
     for (int beat = 0; beat < 64; beat++) {
-        const int at = beat * BEAT, step = beat * 5 % 7;
-        for (const int k : {60, 64, 67, 71}) note(1, k + step, at, beat % 8 < 4 ? BEAT - 20 : BEAT / 2); // takze krotsze
-        if (beat % 16 < 8) note(0, 84 + step, at, BEAT - 20), note(3, 79 + step, at, BEAT - 20), note(4, 76 + step, at, BEAT - 20); // raz ciasno, raz luzno
-        if (beat % 16 != 15) note(2, 36 + step, at, BEAT - 20);
+        const int at = beat * 480, step = beat * 5 % 7;
+        for (const int k : {60, 64, 67, 71}) note(1, k + step, at, beat % 8 < 4 ? 460 : 240);
+        if (beat % 16 < 8) note(0, 84 + step, at, 460), note(3, 79 + step, at, 460), note(4, 76 + step, at, 460); // raz ciasno, raz luzno
+        if (beat % 16 != 15) note(2, 36 + step, at, 460);
     }
     const Arrangement plan = arrange(notes, std::array<uint8_t, 5>{80, 48, 33, 73, 68}, ArrangeParams{});
-    std::set<int> withArpeggio;
-    int chords = 0, arpeggios = 0;
-    for (const auto& n : plan.notes) {
-        if (n.arpOf >= 0) withArpeggio.insert(n.arpOf);
-        if (n.voice == TRIANGLE && n.channel != 2) return false;
-    }
-    for (size_t i = 0; i < plan.notes.size(); i++)
-        if (plan.notes[i].channel == 1 && plan.notes[i].layer == 0) chords++, arpeggios += withArpeggio.contains(static_cast<int>(i));
-    return chords == 64 && arpeggios == 64;
+    return std::ranges::none_of(plan.notes, [](const auto& n) { return n.voice == TRIANGLE && n.channel != 2; });
 }
 
 // Portamento: CC5=64 to 23 poltony na sekunde od ostatniego klawisza; CC84 wskazuje poczatek tylko jednej nucie.
@@ -444,9 +440,7 @@ static int repeatedDifferently() {
             note(2, 36 + step, at, BEAT - 20);                                         // bas
             if (part == 1 && beat >= 8 && beat < 24) note(3, 76 + step, at, BEAT - 20), note(4, 79 + step, at, BEAT - 20);
         }
-    ArrangeParams params;
-    params.arp = 0.0f; // akordy maja walczyc o kanaly
-    const Arrangement plan = arrange(notes, std::array<uint8_t, 5>{80, 48, 33, 73, 68}, params);
+    const Arrangement plan = arrange(notes, std::array<uint8_t, 5>{80, 48, 33, 73, 68}, ArrangeParams{});
     int different = 0;
     for (const auto& n : plan.notes) {
         if (n.channel == 0 && n.pool < 0) return -1;
@@ -462,8 +456,8 @@ int main() {
         std::printf("cicha oktawa wyparla glosna melodie\n");
         failures++;
     }
-    if (!arpeggioFollowsChords()) {
-        std::printf("arpeggio urywa sie pod trzymana nuta\n");
+    if (!linesStayWhole()) {
+        std::printf("linia ma dziury albo ktos przerywa melodie\n");
         failures++;
     }
     if (!everythingFollowsVolume()) {
@@ -486,8 +480,8 @@ int main() {
         std::printf("kanaly VRC6 graja mimo wylaczenia albo milcza mimo wlaczenia\n");
         failures++;
     }
-    if (!lowChordsStayWhole()) {
-        std::printf("niskie akordy graja jako arpeggio\n");
+    if (!bassSoundsAnOctaveUp()) {
+        std::printf("bas na trojkacie nie gra o oktawe wyzej\n");
         failures++;
     }
     if (!triangleIsSteady()) {
@@ -502,8 +496,8 @@ int main() {
         std::printf("z oktawy w basie nie zostaje dolna nuta\n");
         failures++;
     }
-    if (!arpeggioIsSteady()) {
-        std::printf("arpeggio przelacza sie albo akord wchodzi na trojkat\n");
+    if (!chordsStayOffTriangle()) {
+        std::printf("akord wchodzi na trojkat\n");
         failures++;
     }
     if (!loudestIsInTune()) {

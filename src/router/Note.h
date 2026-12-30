@@ -16,7 +16,6 @@ struct Note {
     bool decided = false;  // router juz o niej rozstrzygnal
     int voice = -1;
     bool lead = false;     // jej partia prowadzi
-    bool arpeggio = false; // dzieli kanal z inna nuta tego akordu
 
     // Aktualizowane co takt silnika
     float pitch = 0.0f;    // klawisz z pitch bendem i strojeniem

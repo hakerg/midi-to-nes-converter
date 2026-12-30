@@ -12,8 +12,8 @@
 // Utwor jako modul FamiTrackera: nuty na rzedach, brzmienie w instrumentach, a w kolumnach tylko to, co sie zmienia.
 // ----------------------------------------------------------------------------
 // Najpierw RowGrid przesuwa zdarzenia MIDI na zegar FamiTrackera i silnik gra taki utwor (Take). Z nagrania powstaja kolejno:
-//   odcinki      jedna nuta albo jeden akord arpeggia na kanale (Span)
-//   instrumenty  typowa obwiednia programu jako makro glosnosci, do tego wypelnienie i arpeggio
+//   odcinki      jedna nuta na kanale (Span)
+//   instrumenty  typowa obwiednia programu jako makro glosnosci, do tego wypelnienie
 //   zapis        nuty, a na kolejnych rzedach poprawki: nasladuje granie FamiTrackera i dopisuje glosnosc albo wysokosc
 //                dopiero, gdy ta odbiega od nagrania
 // ============================================================================
@@ -91,7 +91,6 @@ private:
         int chip = 0; // 0 pulse 2A03, 1 pulse VRC6, 2 pila, 3 trojkat, 4 szum
         int program = 0; // GM; szum: numer dzwieku perkusji
         int duty = 0;
-        std::vector<int> chord; // arpeggio: poltony od najnizszej
         auto operator<=>(const Sound&) const = default;
     };
     struct Span {
@@ -200,12 +199,12 @@ private:
                     if (before.noteId) list.back().to = tick, list.back().last = true;
                 } else {
                     const bool again = tick == take.loopTick && now.sounding; // po powrocie kanal gra co innego, wiec nuta musi zaczac sie od nowa
-                    const bool same = before.noteId && !again && (now.chord.size ? now.chord == before.chord : !before.chord.size && now.noteId == before.noteId);
+                    const bool same = !again && now.noteId == before.noteId;
                     if (!same) {
                         if (before.noteId) list.back().to = tick;
                         start(v, tick, now);
                     }
-                    if (!now.sounding && list.back().released < 0 && !now.chord.size) list.back().released = tick;
+                    if (!now.sounding && list.back().released < 0) list.back().released = tick;
                 }
                 before = now;
             }
@@ -222,7 +221,7 @@ private:
                 if (now < 0) continue;
                 const DrumSound& s = take.hits[static_cast<size_t>(now)].sound;
                 Span span{.voice = MELODIC_VOICES, .from = static_cast<long>(t), .note = 16 + 15 - s.noisePeriod, .sound = {}};
-                span.sound = {.chip = 4, .program = now, .chord = {}};
+                span.sound = {.chip = 4, .program = now};
                 list.push_back(span);
             }
             if (before >= 0) list.back().to = static_cast<long>(take.ticks.size()), list.back().last = true;
@@ -234,11 +233,7 @@ private:
         s.sound.chip = v == SAW ? 2 : v == TRIANGLE ? 3 : v == VRC_PULSE1 || v == VRC_PULSE2 ? 1 : 0;
         s.sound.duty = s.sound.chip == 1 ? now.duty : s.sound.chip == 0 ? (now.duty >= 6 ? 2 : now.duty >= 3 ? 1 : 0) : 0;
         s.sound.program = now.program ? static_cast<int>(now.program - PROGRAM_TABLE.data()) : 123;
-        float pitch = now.program ? now.steady : now.pitch;
-        if (now.chord.size) {
-            pitch += static_cast<float>(now.chord.keys[0] - now.key);
-            for (int i = 0; i < now.chord.size; i++) s.sound.chord.push_back(now.chord.keys[static_cast<size_t>(i)] - now.chord.keys[0]);
-        }
+        const float pitch = now.program ? now.steady : now.pitch;
         s.note = playable(v, static_cast<int>(std::lround(shownPitch(v, pitch))));
         spans[v].push_back(std::move(s));
     }
@@ -349,15 +344,6 @@ private:
         while (items.size() > 1 && items.back() == items[items.size() - 2]) items.pop_back();
     }
 
-    std::vector<int8_t> arpeggioItems(const std::vector<int>& chord) const { // kazda nuta przez 1/60 s, jak w pluginie
-        const int n = static_cast<int>(chord.size());
-        int length = n * grid.hz / std::gcd(n * grid.hz, 60);
-        while (length > static_cast<int>(ftm::MAX_ITEMS)) length = n * std::max(1, grid.hz / 60);
-        std::vector<int8_t> items;
-        for (int i = 0; i < length; i++) items.push_back(static_cast<int8_t>(chord[static_cast<size_t>(i * 60 / grid.hz % n)]));
-        return items;
-    }
-
     size_t macroBytes() const {
         size_t n = module.instruments.size() * 10;
         for (const auto& chip : module.sequences)
@@ -369,7 +355,7 @@ private:
     void makeInstruments() {
         module.instruments.clear(), module.sequences = {}, shapes.clear(), instrumentOf.clear();
         std::map<Sound, std::vector<const Span*>> bySound, byShape; // obwiednia zalezy tylko od ukladu i programu
-        const auto family = [](Sound s) { s.duty = 0, s.chord.resize(s.chord.empty() ? 0 : 1); return s; };
+        const auto family = [](Sound s) { s.duty = 0; return s; };
         for (const auto& list : spans)
             for (const Span& s : list) bySound[s.sound].push_back(&s), byShape[family(s.sound)].push_back(&s);
         std::map<Sound, Shape> shapeBy;
@@ -388,7 +374,7 @@ private:
                     const Sound &x = drafts[a].sound, &y = drafts[b].sound;
                     if (a == b || x.chip != y.chip) continue;
                     const Shape &p = shapeBy[family(x)], &q = shapeBy[family(y)];
-                    double cost = std::abs(x.duty - y.duty) * 1.5 + (x.chord == y.chord ? 0.0 : 60.0) + (x.chip == 4 && drums[static_cast<size_t>(x.program)].shortMode != drums[static_cast<size_t>(y.program)].shortMode ? 30.0 : 0.0);
+                    double cost = std::abs(x.duty - y.duty) * 1.5 + (x.chip == 4 && drums[static_cast<size_t>(x.program)].shortMode != drums[static_cast<size_t>(y.program)].shortMode ? 30.0 : 0.0);
                     for (long t = 0; t < 60; t++) cost += std::abs(p.at(t * grid.hz / 60, -1) - q.at(t * grid.hz / 60, -1)) / 15.0;
                     cost = (cost + 0.1) * static_cast<double>(drafts[a].uses);
                     if (cost < cheapest) cheapest = cost, worst = a, target = b;
@@ -445,11 +431,6 @@ private:
             in.macros[ftm::Duty] = module.addSequence(in.vrc6, ftm::Duty, {.items = {static_cast<int8_t>(s.duty)}});
             static constexpr std::array<const char*, 8> WIDTHS = {"6%", "12%", "19%", "25%", "31%", "37%", "44%", "50%"};
             in.name += std::string(" ") + WIDTHS[static_cast<size_t>(s.chip ? s.duty : s.duty == 0 ? 1 : s.duty == 1 ? 3 : 7)];
-        }
-        if (!s.chord.empty()) {
-            in.macros[ftm::Arpeggio] = module.addSequence(in.vrc6, ftm::Arpeggio, {.items = arpeggioItems(s.chord), .loop = 0});
-            in.name += " arp";
-            for (const int k : s.chord) in.name += " " + std::to_string(k);
         }
         return in;
     }
@@ -748,14 +729,14 @@ private:
         const long b = std::max(a + 1, std::min(end, grid.rows[row + 1].tick)) - 1;
         const Voice &first = voiceAt(s.voice, a), &last = voiceAt(s.voice, b);
         if (!first.program) return; // ptaki i telefon
-        const float octave = static_cast<float>(s.note) - std::round(shownPitch(s.voice, voiceAt(s.voice, s.from).steady)); // poza zasiegiem, arpeggio
-        const auto pitch = [&](const Voice& v) { return s.sound.chord.empty() ? shownPitch(s.voice, v.steady) + octave : static_cast<float>(p.note) + v.steady - std::round(v.steady); };
+        const float octave = static_cast<float>(s.note) - std::round(shownPitch(s.voice, voiceAt(s.voice, s.from).steady)); // poza zasiegiem
+        const auto pitch = [&](const Voice& v) { return shownPitch(s.voice, v.steady) + octave; };
 
         if (onset) { // portamento od poprzedniej nuty
             long arrives = a;
             while (arrives < end && voiceAt(s.voice, arrives).glide != 0.0f) arrives++;
             const int from = std::clamp(p.note + static_cast<int>(std::lround(first.glide)), 0, ftm::NOTES - 1), steps = p.note - from;
-            const bool moves = steps && arrives - a > grid.hz / 50 && s.sound.chord.empty(), slides = moves && before && std::abs(before - from) <= 1;
+            const bool moves = steps && arrives - a > grid.hz / 50, slides = moves && before && std::abs(before - from) <= 1;
             const double perTick = std::abs(periodOf(s.voice, from) - periodOf(s.voice, p.note)) / static_cast<double>(std::max(1l, arrives - a));
             if (slides) add(cell, ftm::Glide, std::clamp(static_cast<int>(std::lround(perTick)), 1, 255));
             else if (p.gliding) add(cell, ftm::Glide, 0);
@@ -766,7 +747,7 @@ private:
             }
         }
         const float target = pitch(last), bend = target - static_cast<float>(p.note);
-        if (std::abs(bend) > 0.6f && s.sound.chord.empty()) { // o cale poltony: zjazd w czasie tego rzedu
+        if (std::abs(bend) > 0.6f) { // o cale poltony: zjazd w czasie tego rzedu
             const int steps = std::clamp(static_cast<int>(std::lround(bend)), -15, 15), goal = std::clamp(p.note + steps, 0, ftm::NOTES - 1);
             const double perTick = std::abs(periodOf(s.voice, goal) - periodOf(s.voice, p.note)) / static_cast<double>(b - a + 1);
             const int speed = std::clamp(static_cast<int>(std::lround((perTick - 1.0) / 2.0)), 0, 15);
@@ -774,7 +755,7 @@ private:
             p.note = goal;
         }
         const Voice& middle = voiceAt(s.voice, (a + b) / 2);
-        const float cents = 100.0f * ((std::abs(bend) > 0.6f ? target : pitch(middle)) - static_cast<float>(p.note)) + (s.sound.chord.empty() ? middle.detune : 0.0f);
+        const float cents = 100.0f * ((std::abs(bend) > 0.6f ? target : pitch(middle)) - static_cast<float>(p.note)) + middle.detune;
         const int base = periodOf(s.voice, p.note);
         const auto units = [&](float c) { return std::clamp(static_cast<int>(std::lround(exactPeriod(s.voice, static_cast<double>(p.note) + c / 100.0))) - base, -127, 127); };
         const int fine = 0x80 - (std::abs(cents) < FEW_CENTS ? 0 : units(cents));

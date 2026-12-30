@@ -24,11 +24,6 @@ struct Voice {
     const Program* program = nullptr;
     bool sounding = true;   // klawisz albo pedal
     float steady = 0.0f, glide = 0.0f, vibrato = 0.0f; // `pitch` bez vibrato i portamento, ile brakuje portamento, glebokosc vibrato
-    struct Chord { // arpeggio: wszystkie nuty kanalu od najnizszej
-        std::array<int8_t, 4> keys{};
-        int size = 0, newest = 0; // newest: numer ostatniej nuty, rozroznia powtorzony akord
-        bool operator==(const Chord&) const = default;
-    } chord;
 };
 
 struct DrumHit {
@@ -346,7 +341,7 @@ private:
         updateDetune();
         std::array<bool, MELODIC_VOICES> used{};
         for (const Note& n : notes) {
-            if (n.voice < 0 || !arpeggioTurn(n))
+            if (n.voice < 0)
                 continue;
             Voice& v = voices[static_cast<size_t>(n.voice)];
             used[static_cast<size_t>(n.voice)] = true;
@@ -359,12 +354,15 @@ private:
             v.key = n.key;
             v.program = n.program;
             v.sounding = n.sounding;
-            v.chord = chordOf(n);
             v.steady = static_cast<float>(n.key) + midi.channels[static_cast<size_t>(n.channel)].pitchOffset();
             v.glide = n.glide;
             v.vibrato = n.vibrato;
             v.duty = dutyOf(n);
             v.pitch = n.pitch + n.glide;
+            if (n.voice == TRIANGLE) {
+                const float shift = loudness::triangleShift(*n.program);
+                v.pitch += shift, v.steady += shift, v.key += static_cast<int>(shift);
+            }
             v.detune = n.detune;
             v.amplitude = v.muteTicks > 0 ? 0.0f : amplitude;
             v.muteTicks = std::max(0, v.muteTicks - 1);
@@ -394,8 +392,7 @@ private:
 
     // Ten sam dzwiek na kilku kanalach, takze w roznych oktawach: najglosniejszy stroi dokladnie, a kazdy cichszy jest coraz
     // bardziej odstrojony, wiec sie nie zlewaja ani nie znosza. Kolejnosc ustala sie od nowa, gdy jakas nuta wchodzi albo
-    // znika; brzmiaca przestraja sie plynnie. Wysoko te same centy dudnia coraz szybciej, stad granica w Hz.
-    // Kroki rejestru sa tam wieksze niz odstrojenie, wiec Synth przelacza dwa sasiednie.
+    // znika; brzmiaca przestraja sie plynnie.
     static constexpr float KEEP_TUNED = 2.0f; // dB przewagi, by rownie glosne dzwieki nie zamienialy sie co chwile
     static constexpr float RETUNE = 50.0f;    // centy na sekunde
     std::vector<int> tuned; // nuty, dla ktorych ustalono odstrojenie
@@ -421,53 +418,22 @@ private:
 
     void chooseDetune(const std::vector<std::pair<float, Note*>>& order, size_t place) const {
         Note& n = *order[place].second;
-        const float hz = 440.0f * std::exp2f((n.pitch - 69.0f) / 12.0f);
-        const float most = detune.value_or(defaultArrange.detune);
-        const float unit = std::min(most, std::max(defaultArrange.detuneMin, 1200.0f * std::log2f(1.0f + defaultArrange.detuneHz / hz)));
+        const float unit = detune.value_or(defaultArrange.detune);
         n.detuneTo = 0.0f;
         for (const int step : {0, 1, -1, 2, -2}) {
             const float cents = static_cast<float>(step) * unit;
             bool taken = false;
             for (size_t o = 0; o < place; o++) { // glosniejsze juz wybraly
                 const Note& m = *order[o].second;
-                if (m.voice == n.voice) continue; // arpeggio
                 const float apart = std::abs(m.pitch - n.pitch);
                 const bool same = std::abs(std::remainder(apart, 12.0f)) < 0.3f;
-                taken |= same && std::abs(m.detuneTo - cents) < 0.3f * std::max(0.5f, unit); // w innej oktawie granica daje inne centy
+                taken |= same && std::abs(m.detuneTo - cents) < 0.3f * std::max(0.5f, unit);
             }
             if (taken) continue;
             n.detuneTo = cents;
             break;
         }
         if (!isTuned(n)) n.detune = n.detuneTo; // nowa nuta od razu stroi, jak trzeba
-    }
-
-    // Nuty arpeggia dziela kanal: kazda gra przez jedna klatke NES (1/60 s).
-    bool arpeggioTurn(const Note& n) const {
-        int count = 0, place = 0;
-        bool shared = false;
-        for (const Note& o : notes)
-            if (o.voice == n.voice) {
-                shared |= o.arpeggio;
-                place += o.pitch < n.pitch || (o.pitch == n.pitch && o.id < n.id);
-                count++;
-            }
-        return !shared || static_cast<int>(time * 60.0 + 0.01) % count == place;
-    }
-
-    // Nuty, ktore dziela kanal z ta; puste, gdy gra sama.
-    Voice::Chord chordOf(const Note& n) const {
-        Voice::Chord c;
-        bool shared = false;
-        for (const Note& o : notes) {
-            if (o.voice != n.voice || c.size >= static_cast<int>(c.keys.size())) continue;
-            shared |= o.arpeggio;
-            c.keys[static_cast<size_t>(c.size++)] = static_cast<int8_t>(o.key);
-            c.newest = std::max(c.newest, o.id);
-        }
-        if (!shared || c.size < 2) return {};
-        std::ranges::sort(c.keys.begin(), c.keys.begin() + c.size);
-        return c;
     }
 
     // Krzywa GM, proporcje instrumentow i wysokosci z Sound Canvas VA, do tego obwiednia instrumentu.

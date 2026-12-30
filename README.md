@@ -36,25 +36,26 @@ The tick rate, 240 per second by default, is how often volume and pitch change; 
 - The tempo is the BPM of the song when a row is a 1/16 (speed 6). Tempo changes are written as Fxx in the DPCM channel, only when they exceed 1.5%.
 - A note between two rows gets Gxx. With exact timing off every note starts on a row.
 - A song of more than 128 patterns gets longer patterns, or two patterns in which every other row is empty become one at half the speed.
-- There is one instrument for each program and pulse width, with the usual envelope of its notes as a volume macro. The volume column changes in the middle of a note only when the note departs from it. Arpeggios are instruments too, one for each chord shape.
+- There is one instrument for each program and pulse width, with the usual envelope of its notes as a volume macro. The volume column changes in the middle of a note only when the note departs from it.
 - Pitch bend is Qxx, Rxx and Pxx, portamento 3xx, vibrato 4xx, detune Pxx. The DPCM drums lie on their General MIDI keys. The plugin mixes DPCM hits, so one drum can need several samples (another volume, or with the tail of the previous hit). A module holds 64: when a song needs more, it is played again with volumes rounded to 2, 3, 4, 8 or 16 dB and shorter tails, and at last with only the loudest of simultaneous hits, until they fit. NSF and .nes files do the same with 126 samples and a limit on their total size.
 - The level of the DPCM channel sets the volume of the triangle and the noise. The plugin moves it back to the middle (64) after each sample; FamiTracker leaves it where the sample ended and jumps to 64 at the next one, with a click. So every sample gets a short tail that returns to 64 by itself, and the song starts with Z40 (without it the triangle was 4.3 dB louder until the first drum). A hit that interrupts a sample still playing uses a second copy, "(joined)", three octaves higher: it starts from the current level, without a jump, and returns to 64 from any level.
 - When two notes of a channel start in the same row one of them is lost. If that happens to more than 2.5% of the notes, denser rows are tried. The program reports the number.
 
-Vibrato and arpeggios start at another phase than in the plugin, and FamiTracker's vibrato at 240 ticks can only be 3.75 or 7.5 Hz instead of 5.5.
+Vibrato starts at another phase than in the plugin, and FamiTracker's vibrato at 240 ticks can only be 3.75 or 7.5 Hz instead of 5.5.
 
 ## How a song is arranged
 
-`Arrangement` decides who plays what before the first note, with one set of rules for every song (`ArrangeParams`). It takes about 3 ms, and 0.25 s for the slowest of 8977 files.
+`Arrangement` decides who plays what before the first note, with one set of rules for every song (`ArrangeParams`). It takes about 3 ms, and 0.03 s for the slowest of 4948 songs.
 
 1. **Voices.** A part is a MIDI channel and its instrument. Its chords are split into voices counted from the top, and a left hand far below the rest becomes a voice of its own. A voice has one importance and one waveform for the whole song.
-2. **Order.** The top line comes first, above all that of a part that is on top for most of the song. Then the bass, then the rest by loudness. The second and further voices of a chord wait behind other parts.
-3. **Channels.** Each voice in turn takes a waveform with room for all of it. Parts that alternate can share a channel. If up to 10% of the notes between two pauses do not fit, only those are dropped. If a part's top voice fits nowhere, the voices in its way move to another waveform they are allowed, whole and unshortened, when that makes room. Otherwise only stretches of at least 2 s are played. A top voice that finds no pulse may use a free saw. The four pulses sound alike and form one pool, so the pulse number may change.
-4. **Repeats.** Where the part plays the same thing again (at least 8 chords with equal keys and rhythm, or everything between two pauses), it is played the same way: what does not fit in every repeat is left out, except stretches of at least 8 s of a top voice.
-5. **Copies and leftovers.** A voice whose notes another part already plays (over 80% of them) moves down the queue. When every voice has had its turn, what is still silent is played wherever a channel stays free for at least 1 s in every repeat, on the waveform the voice already has.
-6. **Arpeggio.** The notes of a chord share one channel and alternate at 60 Hz. This sounds like a different instrument, so all chords of a part are arpeggios, or none. A part qualifies if it plays at least two notes at once for 90% of its time and at least three for half of it, each for 0.15 s or longer, and more than 20% of these chords would lose notes for lack of channels. Chords with a note below C3 (131 Hz) do not count: a turn of 1/60 s is too short for two periods of the tone, so only a buzz is left.
+2. **Importance.** The top line comes first, above all that of a part that is on top for most of the song. Then the bass, then the rest by loudness. The second and further voices of a chord wait behind other parts.
+3. **Waveform.** Starting with the most important, each voice takes the waveform on which the voices before it leave the most room, out of those it may use: the triangle for basses, the saw for saw instruments and for top voices without a free pulse, a pulse for everything except saws and basses that fit elsewhere. The four pulses sound alike and form one pool, so the pulse number may change.
+4. **Notes.** One pass through the song. When all channels of a waveform are busy, a new note replaces the least important one, and a note that is sounding loses 120 dB of importance per second. So new notes usually win and old ones end early, but a note of the melody (the highest loud voice at that moment) is cut only by the next note of its own voice.
+5. **Whole or nothing.** A line full of holes sounds worse than no line. A stretch of a top voice between rests of 1 s is left out when less than 85% of it fits; the others go ahead of everything else, those with the melody first and always. Where a part plays the same thing again (at least 8 chords with equal keys and rhythm, or everything between two pauses), all repeats are judged together, and the same 85% decides about the inner notes of chords. What is left out frees channels, so step 4 is done once more, and whatever still has holes is left out for good.
 
 **Triangle.** Besides parts whose own instrument is the triangle, only a bass line may use it: the top voice of a part or a left hand, not an inner chord voice that is the lowest note only because the bass rests. The line must be steady: it needs at least 80% of the lowest notes of its part (below C4), otherwise the triangle leaves the part alone. Without this rule a ragtime left hand put its bass notes on a pulse and a few chord notes on the triangle, which sounded random.
+
+**Bass an octave up.** The triangle has no even harmonics, but in the basses of Sound Canvas VA the ear hears the second harmonic 1 to 14 dB louder than the fundamental. So the General MIDI basses (33-40, contrabass, tuba, Bass & Lead) sound an octave higher on the triangle.
 
 **Ringing strings.** In a picked guitar, banjo or harp part every string rings on over the next ones. A part in which at least half of the notes start alone and still sound when the next one starts is one line: each note needs its channel only until the next note takes it over, and it rings on only where a channel is left free. In 110 songs with such a part 76% of its notes are heard instead of 51%.
 
@@ -64,17 +65,32 @@ Vibrato and arpeggios start at another phase than in the plugin, and FamiTracker
 
 **Pulse width.** Leading pulse parts play at 12.5%, which sets them apart; every other part keeps the width of its instrument.
 
-**Detune.** When several channels play the same tone, also in different octaves, the loudest one stays in tune and each quieter one is detuned by +1, -1, +2 or -2 steps, so that they do not lock in phase and partly cancel. A step is 10 cents and gets smaller with pitch because high notes beat faster: 1 Hz, but at least 7 cents. It moves to its new pitch smoothly (50 cents per second). Detune is the largest gain of all: about +0.025 in AI score on 200 songs. Periods are rounded to the nearest value of the register. An earlier version switched between two values 240 times a second to hit the exact pitch, which made very high notes crackle. High up the register itself is coarse (15 cents per step at C6, 33 at C7), on VRC6 pulses exactly as on the NES ones: they have the same clock divider and only reach lower, so moving high notes there gains nothing.
+**Detune.** When several channels play the same tone, also in different octaves, the loudest one stays in tune and each quieter one is detuned by +1, -1, +2 or -2 steps, so that they do not lock in phase and partly cancel. A step is 7 cents. It moves to its new pitch smoothly (50 cents per second). The AI score likes detune, and more of it, but to the ear it is only a necessary evil, so its size is not tuned by the score. Periods are rounded to the nearest value of the register. An earlier version switched between two values 240 times a second to hit the exact pitch, which made very high notes crackle. High up the register itself is coarse (15 cents per step at C6, 33 at C7), on VRC6 pulses exactly as on the NES ones: they have the same clock divider and only reach lower, so moving high notes there gains nothing.
 
 **Without VRC6** the same rules arrange the song for two pulses and the triangle. Saw instruments play on a pulse.
 
-### Rules that were removed
+### How the rules were chosen
 
-A rule stays only if it raises the AI score, saves melody notes, or fixes something a listener heard. Each was switched off on 200 songs. These changed nothing and are gone: silence for very quiet phrases, separate limits for chord voices, a shortest length for a bass line, a neural network that adjusted the order, and separate ratings of each phrase before they were averaged. Without them 2.05% of the time of the highest notes is silent instead of 2.45% (900 songs), and the AI score is +0.003 +-0.002 and +0.001 +-0.002 on two sets.
+A rule stays only if it raises the AI score, saves melody notes, or fixes something a listener heard. The present router replaced a longer one, which reserved whole voices one after another and then tried to repair the gaps. Compared with it on songs not used for tuning:
 
-The penalty for copies was removed with them and had to come back: averages hid that in some songs copies pushed other notes out ("VS Susie" from Deltarune lost 42% of its notes instead of 25%). With it and step 5, in 25 Deltarune songs the notes that sound nowhere fell from 23% to 21%, and in 250 other songs the silent highest notes from 1.2% to 0.8%. A stronger penalty saves another 2% but costs 0.003 in AI score. Together with drums 2 phons louder, which brought them to the Sound Canvas VA balance, the AI score rose by 0.004 +-0.0015 (500 songs).
+| | before | now |
+|---|---|---|
+| Score with VRC6 (500 songs) | | +0.064 +-0.013 |
+| Score without VRC6 (150 songs) | | +0.083 +-0.028 |
+| Notes that sound nowhere | 33.6% | 30.3% |
+| Silent highest notes | 2.3% | 2.2% |
+| Melody notes cut short | 0.4% | 0.3% |
+| Repeats played differently | 2.0% | 1.2% |
+| Single holes in top lines | 0.2% | 1.0% |
 
-What did matter: arpeggios (-0.008 without), a free saw for pulse parts (-0.006), stretches of 8 s rather than 2 s (-0.003).
+The score is the mean of three listening models (GroovaScore, Audiobox Aesthetics and TuneJury), each in units of its spread between songs, measured on 30 s of each song. Detune is switched off on both sides when rules are compared.
+
+- Arpeggios are gone: +0.03 without them. They also sound like another instrument.
+- Bass an octave up: +0.01 to +0.04.
+- New notes over old ones: -0.024 when a sounding note does not lose importance.
+- One waveform for a voice and equal repeats: +0.017.
+- A strict order (melody, bass, lines, inner notes) instead of the weights of step 2: first +0.015, on 300 new songs +0.001, with nearly twice as many silent highest notes. Not adopted.
+- No difference: a shorter tolerance for the notes of a chord (now 21 ms), also one that depends on the attack, a limit of voices for a part, a minimum time before a note can be replaced, a penalty for notes doubled by another part.
 
 ## Drums and effects
 
