@@ -230,6 +230,13 @@ static bool playsMegaVoice() {
     ok &= loudness(noise, 98, 100) == 0.0f && loudness(gs, 98, 100) > 0.0f && loudness(live, 98, 100) > 0.0f;
     ok &= loudness(open, 60, 55) > loudness(dead, 60, 65);
     plain.midiMessage(0xB0, 0, 0), plain.midiMessage(0xB0, 32, 0), plain.midiMessage(0xC0, 1, 0); // powrot do zwyklego banku
+    // Utwor bez resetu XG: zdradza go ustawienie XG albo zestaw perkusyjny, takze po wybraniu instrumentu.
+    Arranger setting, kit;
+    start(setting, false, 1, 2), start(kit, false, 1, 2);
+    setting.sysEx(std::vector<uint8_t>{0xF0, 0x7E, 0x7F, 9, 1, 0xF7}), start(setting, false, 1, 2);
+    setting.sysEx(std::vector<uint8_t>{0xF0, 0x43, 0x10, 0x4C, 2, 1, 0x5A, 1, 0xF7});
+    kit.midiMessage(0xB9, 0, 127), kit.midiMessage(0xC9, 0, 0);
+    ok &= loudness(setting, 98, 100) == 0.0f && loudness(kit, 98, 100) == 0.0f;
     return ok && plain.midi.channels[0].program == 1 && plain.midi.channels[0].megaVoice < 0;
 }
 
@@ -269,6 +276,17 @@ static bool recognisesMt32Song() {
         return listen(fileOf(t), true).isMt32;
     };
     return song(1, 33) && !song(0, 33) && !song(1, 65);
+}
+
+// Niska partia pily zostaje na pile takze wtedy, gdy bas milknie; bez VRC6 pily nie ma i nuta idzie na trojkat.
+static bool sawKeepsItsLine() {
+    const auto voiceOf = [](bool vrc6) {
+        Arranger a;
+        a.setVrc6(vrc6);
+        a.midiMessage(0xC0, 81, 0), a.midiMessage(0x90, 41, 100), a.tick();
+        return a.playing().front().voice;
+    };
+    return voiceOf(true) == SAW && voiceOf(false) == TRIANGLE;
 }
 
 // DPCM miksuje uderzenia, ma glosnosc i strojenie, a kazdy zestaw ma swoje brzmienia.
@@ -735,6 +753,10 @@ int main() {
     }
     if (!knowsBanks() || !recognisesMt32Song()) {
         std::printf("zle rozpoznany bank 127, odmiana efektu albo utwor na MT-32\n");
+        failures++;
+    }
+    if (!sawKeepsItsLine()) {
+        std::printf("niska pila przechodzi na trojkat\n");
         failures++;
     }
     if (!cymbalSwells()) {

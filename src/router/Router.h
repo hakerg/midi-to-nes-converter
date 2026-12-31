@@ -109,8 +109,9 @@ private:
         return taken ? Wave::Pulse : own;
     }
     Wave wants(const Note& n) const {
-        if (isBass(n) || (!bassPlays && n.pitch <= BASS_TOP && !isGuitar(n))) return Wave::Triangle;
-        return n.program->wave == Wave::Saw && vrc6 ? Wave::Saw : Wave::Pulse;
+        const bool saw = n.program->wave == Wave::Saw && vrc6; // niska partia pily tez zostaje na pile, gdy bas milknie: inaczej ma dziury
+        if (isBass(n) || (!saw && !bassPlays && n.pitch <= BASS_TOP && !isGuitar(n))) return Wave::Triangle;
+        return saw ? Wave::Saw : Wave::Pulse;
     }
 
     // Bas gra jedna fala: poki brzmi inna nuta tego instrumentu, na przyklad przed jego echem, nie przechodzi na pulse.

@@ -9,7 +9,8 @@
 
 // Stan sterownikow jednego kanalu MIDI (GM/GS/XG w zakresie, ktory wplywa na NES).
 struct MidiChannel {
-    uint8_t program = 0;
+    uint8_t program = 0;  // wedlug GM
+    uint8_t selected = 0; // tak, jak wybral utwor
     uint8_t bankMsb = 0, bankLsb = 0;
     int megaVoice = -1; // program MegaVoice Yamahy; -1 = zwykly instrument
     uint8_t volume = 100;
@@ -96,7 +97,8 @@ public:
 
     void setProgram(int ch, uint8_t program) {
         MidiChannel& c = channels[static_cast<size_t>(ch)];
-        if (c.bankMsb == 127 && (system == System::Unknown || system == System::Gm) && isXgKit(program)) c.xg = true; // utwor XG bez resetu
+        c.selected = program;
+        if (c.bankMsb == 127 && isXgKit(program)) recogniseXg();
         // Bank 8 znaczy to tylko w XG: w GS sa w nim odmiany instrumentow GM.
         const auto yamahas = c.xg && c.bankMsb == 8 ? yamaha::gmProgram(program, c.bankLsb) : std::nullopt;
         c.megaVoice = yamahas && c.bankLsb < 32 ? program : -1;
@@ -148,6 +150,7 @@ public:
             return SysEx::MasterVolume;
         }
         if (d.size() >= 9 && d[1] == 0x43 && (d[2] & 0xF0) == 0x10 && d[3] == 0x4C) { // XG: adres d[4..6], wartosc d[7]
+            recogniseXg();
             if (d[4] == 0 && d[5] == 0 && (d[6] == 0x7E || d[6] == 0x7F))
                 return systemReset(System::Xg);
             if (d[4] == 0 && d[5] == 0 && d[6] == 4) {
@@ -184,6 +187,16 @@ public:
     }
 
 private:
+    // Wiele utworow na keyboardy Yamahy nie wysyla resetu XG albo wysyla po nim reset GM. Zdradza je kazde ustawienie XG i zestaw
+    // perkusyjny z banku 127. Kanaly, ktore maja juz instrument, wybieraja go od nowa.
+    void recogniseXg() {
+        if (system != System::Unknown && system != System::Gm) return;
+        system = System::Xg;
+        for (MidiChannel& c : channels) c.xg = true;
+        for (int ch = 0; ch < CHANNELS; ch++)
+            if (const MidiChannel& c = channels[static_cast<size_t>(ch)]; c.bankMsb == 8) setProgram(ch, c.selected);
+    }
+
     static bool isXgKit(int program) { return program == 0 || program == 8 || program == 16 || (program >= 24 && program <= 28) || program == 40 || program == 48; }
 
     SysEx systemReset(System chosen) {
