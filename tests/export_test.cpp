@@ -79,15 +79,13 @@ void limits(const FamiTrackerExport& e, const std::string& name) {
                 check(c.instrument == ftm::NO_INSTRUMENT || c.instrument < static_cast<int>(m.instruments.size()), name + ": instrument");
                 check(c.note >= 0 && c.note <= 14 && c.octave < 8, name + ": nuta");
             }
-    for (const auto& in : m.instruments) // kazda probka wraca na srodek, a ta bez skoku na poczatku z kazdego poziomu
+    for (const auto& in : m.instruments) // kazda probka wraca na srodek ze swojego poziomu
         for (const auto& [key, k] : in.keys) {
             const auto& sample = m.samples[static_cast<size_t>(k.sample)];
-            for (int start = k.level < 0 ? 0 : k.level; start <= (k.level < 0 ? 126 : k.level); start += 2) {
-                int level = start;
-                for (const uint8_t b : sample.data)
-                    for (int i = 0; i < 8; i++) level += b >> i & 1 ? (level < 126 ? 2 : 0) : level > 1 ? -2 : 0;
-                check(std::abs(level - ftm::DPCM_REST) <= 2, name + ": probka " + sample.name + " od " + std::to_string(start) + " konczy na " + std::to_string(level));
-            }
+            int level = k.level;
+            for (const uint8_t b : sample.data)
+                for (int i = 0; i < 8; i++) level += b >> i & 1 ? (level < 126 ? 2 : 0) : level > 1 ? -2 : 0;
+            check(std::abs(level - ftm::DPCM_REST) <= 2, name + ": probka " + sample.name + " od " + std::to_string(k.level) + " konczy na " + std::to_string(level));
             check(sample.data.size() <= 4081 && sample.data.size() % 16 == 1, name + ": dlugosc probki " + sample.name);
         }
     check(m.samples.size() <= 64, name + ": liczba probek");
@@ -134,6 +132,20 @@ void modules() {
     check(chosen.info.rowsPerBeat == 3 && chosen.module.rows == 24, "wybrane rzedy i takty");
     check(chosen.info.delayed == 0, "bez Gxx");
 
+    Song fast; // jedna krotka przednutka zageszcza rzedy, a takt 12/4 z sama perkusja wciaz sie miesci
+    fast.program(0, 80), fast.meter(0, 12, 2), fast.tempo(0, 90);
+    for (int i = 0; i < 48; i++) fast.note(i * 96, 80, 0, 60 + i % 12), fast.note(i * 96, 20, 9, i % 2 ? 38 : 36);
+    fast.note(20 * 96 + 82, 5, 9, 38), fast.note(20 * 96 + 88, 7, 9, 38);
+    const auto quick = fast.save("g");
+    const MidiFile quickFile(quick);
+    std::filesystem::remove(quick);
+    const auto dense = FamiTrackerExport::make(quickFile, {});
+    limits(*dense, "przednutki");
+    check(dense->info.lost == 0 && dense->info.moved == 0, "przednutki: kazda nuta ma swoj rzad");
+    FamiTrackerOptions coarse;
+    coarse.grid.rowsPerBeat = 4;
+    check(FamiTrackerExport::make(quickFile, coarse)->info.lost > 0 && dense->info.rowsPerBeat > 4, "przednutki: rzedy sa gestsze");
+
     Song s; // za dlugi na 128 patternow po 64 rzedy: puste rzedy znikaja
     s.tempo(0, 200);
     for (int i = 0; i < 4 * 700; i++) s.note(i * 96, 80, 0, 50 + i * 7 % 30);
@@ -159,7 +171,7 @@ void modules() {
     std::filesystem::remove(kit);
     limits(*beats, "perkusja");
     check(beats->module.samples.size() > 10, "perkusja: liczba probek");
-    check(std::ranges::any_of(beats->module.instruments.back().keys, [](const auto& k) { return k.second.level < 0; }), "perkusja: uderzenia bez skoku");
+    check(std::ranges::any_of(beats->module.instruments.back().keys, [](const auto& k) { return k.second.level != ftm::DPCM_REST; }), "perkusja: uderzenia bez skoku");
 }
 
 // Kazdy rodzaj znacznikow, a w module: skok na poczatek petli, tempo i nuty po powrocie.

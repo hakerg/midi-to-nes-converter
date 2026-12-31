@@ -33,12 +33,17 @@ public:
     ftm::Module module;
     struct Info {
         int notes = 0, lost = 0; // lost: druga nuta kanalu w tym samym rzedzie
+        int moved = 0;           // zagrane o rzad pozniej z tego samego powodu
         int delayed = 0;         // nuty z Gxx
         int skipped = 0, merged = 0, rowsPerBeat = 0;
+        int denser = 0; // takty z krotszymi rzedami niz reszta
     } info;
+    std::vector<size_t> crowded; // rzedy, w ktorych nuta przepadla albo sie przesunela
 
-    FamiTrackerExport(const MidiFile& file, const FamiTrackerOptions& options) : o(options), grid(file, options.grid), take(grid.song, takeOptions(options)) {
+    FamiTrackerExport(const MidiFile& file, const FamiTrackerOptions& options) : FamiTrackerExport(RowGrid(file, options.grid), options) {}
+    FamiTrackerExport(RowGrid rows, const FamiTrackerOptions& options) : o(options), grid(std::move(rows)), take(grid.song, takeOptions(options)) {
         info.skipped = take.skipped, info.merged = grid.merged, info.rowsPerBeat = grid.rowsPerBeat;
+        for (const GridPart& p : grid.parts) info.denser += static_cast<double>(p.rows) > p.beats * grid.rowsPerBeat + 1.0;
         module.title = o.title, module.artist = o.artist, module.copyright = o.copyright;
         module.vrc6 = o.vrc6, module.hz = grid.hz, module.speed = grid.speed, module.tempo = grid.tempo;
         module.rows = grid.patternRows, module.beatRows = grid.beatRows, module.barRows = grid.barRows;
@@ -50,7 +55,8 @@ public:
             makeInstruments();
             if (macroBytes() <= MACRO_BYTES || longest < 24) break;
         }
-        writeSamples();
+        for (const int jump : {2, 4, 8, 16, 32, 1000}) // zwykle wystarcza pierwszy; za duzo wersji probek: licznik moze przeskoczyc na poczatku dalej
+            if (writeSamples(jump)) break;
         for (size_t c = 0; c < ftm::CHANNELS; c++) {
             if (c == ftm::Dpcm) continue;
             writeChannel(c);
@@ -60,21 +66,46 @@ public:
         cutPatterns();
     }
 
-    // Gdy siatka jest dobierana, a szybkie nuty nie mieszcza sie w rzedach, probuje dwa i trzy razy gestszych.
+    // Dokladnosc jest wazniejsza od czytelnosci: gdy rzedy sa dobierane, dopoki choc jedna nuta nie ma swojego, sa dwa razy gestsze.
+    // Gdy caly utwor juz sie tak nie miesci, gestsze sa tylko takty, ktore tego potrzebuja, az zabraknie miejsca takze na to.
     static std::unique_ptr<FamiTrackerExport> make(const MidiFile& original, FamiTrackerOptions options) {
         options.loop &= !original.once;
         const MidiFile file = options.loop ? original.looped() : original;
         options.grid.loop = options.loop;
-        auto best = std::make_unique<FamiTrackerExport>(file, options);
-        const auto lost = [](const FamiTrackerExport& e) { return static_cast<double>(e.info.lost) / std::max(1, e.info.notes); };
+        int attempt = 0;
+        const auto play = [&](RowGrid grid) {
+            FamiTrackerOptions now = options;
+            if (options.progress) now.progress = [&options, done = 1.0 - std::exp2(-attempt)](double x) { return options.progress(done + (1.0 - done) * 0.5 * x); };
+            attempt++;
+            return std::make_unique<FamiTrackerExport>(std::move(grid), now);
+        };
+        auto best = play(RowGrid(file, options.grid));
         if (options.grid.rowsPerBeat) return best;
-        const int rows = best->info.rowsPerBeat;
-        for (const int times : {2, 3, 4}) {
-            if (lost(*best) <= 0.025 || rows * times > 16) break;
-            FamiTrackerOptions denser = options;
-            denser.grid.rowsPerBeat = rows * times;
-            auto next = std::make_unique<FamiTrackerExport>(file, denser);
-            if (next->info.rowsPerBeat == rows * times && lost(*next) < 0.6 * lost(*best)) best = std::move(next);
+        std::vector<size_t> crowded = best->crowded;
+        RowGrid grid = best->grid;
+        for (bool everywhere = true, room = true; room && !crowded.empty();) {
+            GridOptions next = options.grid;
+            next.rowsPerBeat = grid.rowsPerBeat * (everywhere ? 2 : 1);
+            RowGrid denser = everywhere ? RowGrid(file, next) : grid;
+            if (everywhere && !denser.fits) {
+                everywhere = false;
+                continue;
+            }
+            if (!everywhere) {
+                denser.fits = false;
+                for (size_t most = grid.parts.size(); most && !denser.fits; most /= 2) {
+                    next.parts = grid.denser(crowded, most);
+                    if (next.parts.empty()) break;
+                    denser = RowGrid(file, next);
+                    room = most == grid.parts.size(); // zmiescily sie tylko niektore: wiecej juz sie nie da
+                }
+                if (!denser.fits) break;
+            }
+            grid = std::move(denser);
+            auto now = play(grid);
+            crowded = now->crowded;
+            const auto worse = [](const FamiTrackerExport& e) { return std::pair(e.info.lost, e.info.moved); };
+            if (worse(*now) < worse(*best)) best = std::move(now);
         }
         return best;
     }
@@ -438,36 +469,30 @@ private:
     // --- DPCM ---
     // We wtyczce poziom DPCM wraca po probce na srodek. FamiTracker tego nie robi: poziom zostaje, gdzie skonczyl sie beben, zmienia
     // glosnosc trojkata i szumu, a nastepne uderzenie skacze na srodek z trzaskiem. Dlatego kazda probka sama wraca lagodnie na srodek.
-    // Uderzenie, ktore przerywa inne, gra druga wersje probki: zaczyna od obecnego poziomu, bez skoku, a na srodek trafia z kazdego.
+    // Uderzenie, ktore przerywa inne, gra wersje probki zaczynajaca sie od poziomu, na ktorym licznik wlasnie stoi, wiec bez skoku.
     static constexpr size_t MOST_BYTES = 4081; // w probce
     static constexpr size_t MOST_SAMPLES = 64; // w module
     static int stepped(int level, bool up) { return up ? level + (level < 126 ? 2 : 0) : level - (level > 1 ? 2 : 0); }
 
-    // `anyStart`: dowolny poziom poczatkowy (parzysty, jak wszystkie na tej drodze), inaczej srodek.
-    static std::vector<uint8_t> returning(std::span<const uint8_t> sample, int rate, bool anyStart) {
+    static std::vector<uint8_t> returning(std::span<const uint8_t> sample, int rate, int start) {
         static constexpr double PER_SECOND = 1000.0; // jednostek $4011; szybciej byloby slychac
         const double change = PER_SECOND * NesChip::DMC_PERIODS[static_cast<size_t>(rate)] / NesChip::CPU_CLOCK;
         for (size_t kept = std::min(sample.size(), MOST_BYTES);; kept -= 32) { // za dluga: skracamy koniec
             std::vector<uint8_t> data(sample.begin(), sample.begin() + static_cast<long long>(kept));
-            int low = anyStart ? 0 : ftm::DPCM_REST, high = anyStart ? 126 : ftm::DPCM_REST; // najnizszy i najwyzszy z mozliwych poziomow
-            const auto step = [&](bool up) { low = stepped(low, up), high = stepped(high, up); };
+            int level = start;
             for (const uint8_t b : data)
-                for (int i = 0; i < 8; i++) step(b >> i & 1);
-            // Najpierw do blizszego kranca, gdzie wszystkie poziomy sie schodza, potem na srodek.
-            const bool down = low + high <= 2 * ftm::DPCM_REST;
-            double wanted = down ? high : low;
+                for (int i = 0; i < 8; i++) level = stepped(level, b >> i & 1);
+            double wanted = level;
             while (data.size() < MOST_BYTES) {
                 uint8_t b = 0;
                 for (int i = 0; i < 8; i++) { // bity 1 i 0 na przemian to stala, przewaga jednych to powolny zjazd
-                    const double goal = low != high ? (down ? 0.0 : 126.0) : ftm::DPCM_REST;
-                    wanted = wanted > goal ? std::max(goal, wanted - change) : std::min(goal, wanted + change);
-                    const int level = down ? high : low;
-                    const bool up = low != high && wanted == goal ? !down : level < wanted || (level == wanted && i % 2 == 0);
-                    step(up);
+                    wanted = wanted > ftm::DPCM_REST ? std::max<double>(ftm::DPCM_REST, wanted - change) : std::min<double>(ftm::DPCM_REST, wanted + change);
+                    const bool up = level < wanted || (level == wanted && i % 2 == 0);
+                    level = stepped(level, up);
                     b = static_cast<uint8_t>(b | up << i);
                 }
                 data.push_back(b);
-                if (low == high && std::abs(low - ftm::DPCM_REST) <= 2 && std::abs(wanted - ftm::DPCM_REST) <= 2.0) break; // 8 bitow nie zmienia parzystosci krokow
+                if (std::abs(level - ftm::DPCM_REST) <= 2 && std::abs(wanted - ftm::DPCM_REST) <= 2.0) break; // 8 bitow nie zmienia parzystosci krokow
             }
             if (data.size() >= MOST_BYTES && kept > 64) continue;
             data.resize((data.size() + 14) / 16 * 16 + 1, 0xAA);
@@ -480,9 +505,8 @@ private:
         double from = 0.0, perTick = 0.0; // takt poczatku, bitow na takt
         size_t bit = 0;
         int value = ftm::DPCM_REST;
-        void play(const std::vector<uint8_t>& sample, long tick, double bits, bool reset) {
-            data = &sample, from = static_cast<double>(tick), perTick = bits, bit = 0;
-            if (reset) value = ftm::DPCM_REST;
+        void play(const std::vector<uint8_t>& sample, long tick, double bits, int start) {
+            data = &sample, from = static_cast<double>(tick), perTick = bits, bit = 0, value = start;
         }
         int at(long tick) {
             if (!data) return value;
@@ -490,13 +514,18 @@ private:
             for (; bit < end; bit++) value = stepped(value, (*data)[bit >> 3] >> (bit & 7) & 1);
             return value;
         }
-        bool playing() const { return data && bit < data->size() * 8; }
         void stop(long tick) { at(tick), data = nullptr; }
     };
 
-    void writeSamples() {
-        static constexpr int SMALL_JUMP = 4;
-        std::map<std::tuple<const uint8_t*, int, bool>, int> keyOf; // probka, predkosc, bez skoku
+    // Kazde uderzenie gra swoja probke w wersji, ktorej poczatek lezy najwyzej `most` krokow od obecnego poziomu licznika.
+    // false: nie zmiescily sie w module.
+    bool writeSamples(int most) {
+        cells[ftm::Dpcm].assign(cells[ftm::Dpcm].size(), {});
+        module.samples.clear(), crowded.clear();
+        info.notes = info.lost = info.moved = info.delayed = 0;
+        bool room = true;
+        struct Version { const uint8_t* sample; int rate, start, key; }; // start: poziom licznika
+        std::vector<Version> versions;
         std::map<int, std::vector<uint8_t>> played;                 // klawisz -> bajty; adresy sie nie zmieniaja
         std::map<const uint8_t*, std::string> soundOf;              // nazwa glownego dzwieku; kolejne odmiany (glosnosc, ogony) maja numery
         std::map<std::string, int> variants;
@@ -505,35 +534,28 @@ private:
         kit.name = "DPCM drums";
         Level level;
         long before = -1;
-        bool entered = !take.loopTick; // pierwsze uderzenie po powrocie moze przerwac ostatnia probke petli
         const auto hit = [&](size_t row, long tick, const ChipState& c, const DrumSound& s) {
-            const bool joins = std::abs(level.at(tick) - ftm::DPCM_REST) > SMALL_JUMP || level.playing() /* fala moze akurat mijac srodek */ || (!entered && tick >= take.loopTick);
-            entered |= tick >= take.loopTick;
-            const std::tuple id{c.sample.data(), static_cast<int>(c.sampleRate), joins};
-            if (!keyOf.contains(id) && module.samples.size() >= MOST_SAMPLES) { // nie ma juz miejsca: zagra podobna, ta sama nazwa i ten sam rodzaj
-                const auto like = std::ranges::find_if(keyOf, [&](const auto& k) { return std::get<2>(k.first) == joins && soundOf[std::get<0>(k.first)] == nameOf(s); });
-                if (like == keyOf.end()) return void(info.lost++);
-                const int k = like->second;
-                keyOf[id] = k;
-            }
-            const auto [key, fresh] = keyOf.try_emplace(id, 0);
-            if (fresh) { // klawisz perkusji GM (wersja bez skoku trzy oktawy wyzej), a gdy zajety, nastepny wolny
-                int k = std::clamp((s.program >= 0 ? s.key : s.setupKey ? s.setupKey : s.key) - 24 + (joins ? 36 : 0), 0, ftm::NOTES - 1);
-                for (int tries = 0; kit.keys.contains(k) && tries < ftm::NOTES; tries++) k = (k + 1) % ftm::NOTES;
-                key->second = k;
+            const int now = level.at(tick), start = std::abs(now - ftm::DPCM_REST) <= most ? ftm::DPCM_REST : now;
+            const auto jump = [&](const Version& v) { return v.sample == c.sample.data() && v.rate == c.sampleRate ? std::abs(v.start - now) : 1001; };
+            auto v = std::ranges::min_element(versions, {}, jump);
+            if (v == versions.end() || jump(*v) > most) {
+                if (module.samples.size() >= MOST_SAMPLES) return void(room = false);
+                int k = std::clamp((s.program >= 0 ? s.key : s.setupKey ? s.setupKey : s.key) - 24 + (start != ftm::DPCM_REST ? 36 : 0), 0, ftm::NOTES - 1);
+                for (int tries = 0; kit.keys.contains(k) && tries < ftm::NOTES; tries++) k = (k + 1) % ftm::NOTES; // klawisz perkusji GM, a gdy zajety, nastepny wolny
                 const std::string sound = nameOf(s);
                 if (soundOf.try_emplace(c.sample.data(), sound).second) {
                     const int number = ++variants[sound];
                     names[c.sample.data()] = sound + (number > 1 ? " " + std::to_string(number) : "");
                 }
-                ftm::Sample out{names[c.sample.data()] + (joins ? " (joined)" : ""), returning(c.sample, c.sampleRate, joins)};
+                ftm::Sample out{names[c.sample.data()] + (start != ftm::DPCM_REST ? " (from " + std::to_string(start) + ")" : ""), returning(c.sample, c.sampleRate, start)};
                 played[k] = out.data;
                 const auto same = std::ranges::find_if(module.samples, [&](const ftm::Sample& x) { return x.data == out.data; });
-                kit.keys[k] = {static_cast<int>(same - module.samples.begin()), c.sampleRate, joins ? -1 : ftm::DPCM_REST};
+                kit.keys[k] = {static_cast<int>(same - module.samples.begin()), c.sampleRate, start};
                 if (same == module.samples.end()) module.samples.push_back(std::move(out));
+                v = versions.insert(versions.end(), {c.sample.data(), static_cast<int>(c.sampleRate), start, k});
             }
-            place(ftm::Dpcm, row, tick, key->second, 0);
-            level.play(played[key->second], tick, NesChip::CPU_CLOCK / NesChip::DMC_PERIODS[static_cast<size_t>(c.sampleRate)] / grid.hz, !joins);
+            place(ftm::Dpcm, row, tick, v->key, 0);
+            level.play(played[v->key], tick, NesChip::CPU_CLOCK / NesChip::DMC_PERIODS[static_cast<size_t>(c.sampleRate)] / grid.hz, v->start);
         };
         for (size_t t = 0; t < take.chip.size(); t++) {
             const ChipState& c = take.chip[t];
@@ -549,8 +571,9 @@ private:
             info.notes++;
             if (cell.note && cell.note < ftm::RELEASE) { // dwa uderzenia w rzedzie: drugie na nastepnym, gdy blizej
                 const bool later = row + 2 < grid.rows.size() && grid.rows[row + 1].tick - tick < tick - before;
-                if (later) hit(row + 1, grid.rows[row + 1].tick, c, s);
+                if (later) hit(row + 1, grid.rows[row + 1].tick, c, s), info.moved++;
                 else info.lost++;
+                crowded.push_back(row);
                 continue;
             }
             hit(row, tick, c, s);
@@ -558,11 +581,13 @@ private:
         }
         // Do pierwszego uderzenia FamiTracker trzyma poziom 0. === dlatego, ze jego odtwarzacz NSF bez zadnej nuty na poczatku zeruje poziom.
         if (Cell& first = cells[ftm::Dpcm][0]; !first.note) first.note = ftm::RELEASE, add(first, ftm::Dac, ftm::DPCM_REST);
-        if (kit.keys.empty()) return;
+        if (!room) return false;
+        if (kit.keys.empty()) return true;
         const int at = static_cast<int>(module.instruments.size());
         for (Cell& c : cells[ftm::Dpcm])
             if (c.note && c.note < ftm::RELEASE) c.instrument = at;
         module.instruments.push_back(std::move(kit));
+        return true;
     }
 
     void place(size_t channel, size_t row, long tick, int note, int instrument) {
@@ -609,9 +634,10 @@ private:
             info.notes++;
             size_t row = grid.rowAt(s.from);
             if (!notes.empty() && notes.back().first >= row) {
+                crowded.push_back(row);
                 const Span& other = *notes.back().second;
                 const bool next = row + 2 < rows.size() && s.to > rows[row + 1].tick + 1 && rows[row + 1].tick - s.from < s.from - other.from;
-                if (notes.back().first == row && next) s.from = rows[++row].tick;
+                if (notes.back().first == row && next) s.from = rows[++row].tick, info.moved++;
                 else {
                     info.lost++;
                     if (s.to - s.from > s.from - other.from) notes.back() = {notes.back().first, &s};

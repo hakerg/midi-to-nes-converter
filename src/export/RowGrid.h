@@ -9,12 +9,19 @@
 // Rzedy i patterny FamiTrackera dla utworu MIDI: rzad jest zawsze ta sama czescia cwiercnuty, pattern obejmuje cale takty,
 // a zmiany tempa i metrum trafiaja na swoje miejsca. Zegar rzedow liczy sie tak samo jak w FamiTrackerze.
 // ============================================================================
+struct GridPart { // takt albo jego czesc
+    double beat, beats;
+    size_t rows;
+    bool first; // od niego zaczyna sie pattern
+};
+
 struct GridOptions {
     int hz = 240;
     int rowsPerBeat = 0;    // na cwiercnute, 0 = dobierz
     int barsPerPattern = 0; // 0 = dobierz
     bool exact = true;      // nuty obok rzedu zostaja na swoim miejscu (Gxx); false = kazda na najblizszym rzedzie
     bool loop = false;      // utwor bedzie sie powtarzal
+    std::vector<GridPart> parts = {}; // podzial z poprzedniej proby: rozna gestosc rzedow w roznych taktach
 };
 
 class RowGrid {
@@ -29,6 +36,8 @@ public:
     std::vector<Row> rows; // i jeden za koncem
     std::vector<Frame> frames;
     int hz, rowsPerBeat = 4, patternRows = 64, barRows = 16, beatRows = 4, speed = 6, tempo = 150;
+    std::vector<GridPart> parts;
+    bool fits = true;     // jest tak gesta, jak chciano, i zadnego rzedu FamiTracker nie gra za wolno
     size_t loopFrame = 0; // dokad wraca zapetlony utwor
     int merged = 0; // ile patternow ma polaczone puste rzedy
     MidiFile song;  // te same zdarzenia przesuniete na zegar FamiTrackera
@@ -37,12 +46,43 @@ public:
         measure(file);
         layOutBars(file);
         rowsPerBeat = o.rowsPerBeat ? o.rowsPerBeat : chooseRows(file);
-        while (!layOutFrames(file)) {
+        if (!o.parts.empty()) {
+            const Bar usual = commonBar();
+            fits = pack(o.parts, true) || pack(o.parts, false);
+            if (!fits) return;
+            highlight(usual);
+        } else while (!layOutFrames(file)) {
+            fits = false;
             if (rowsPerBeat < 2) throw std::runtime_error("the song is too long for a FamiTracker module (128 frames)");
             rowsPerBeat /= rowsPerBeat % 2 ? 3 : 2;
         }
+        if (o.parts.empty()) fits &= std::ranges::none_of(parts, [this](const GridPart& p) { return tooFast(p); });
         runClock();
         warp(file);
+    }
+
+    // Ten sam podzial z dwa razy gestszymi rzedami tam, gdzie leza `crowded` (rzedy, w ktorych cos sie nie zmiescilo). Pusty: gesciej sie nie da.
+    // `most`: najwyzej tyle taktow, od najbardziej zatloczonych.
+    std::vector<GridPart> denser(const std::vector<size_t>& crowded, size_t most) const {
+        std::vector<std::pair<int, size_t>> worst; // -ile, takt
+        std::vector<int> count(parts.size());
+        size_t end = 0;
+        for (size_t i = 0; i < parts.size(); i++) {
+            const size_t begin = std::exchange(end, end + parts[i].rows);
+            count[i] = static_cast<int>(std::ranges::count_if(crowded, [&](size_t r) { return r >= begin && r < end; }));
+            GridPart twice = parts[i];
+            twice.rows *= 2;
+            if (count[i] && !tooFast(twice)) worst.emplace_back(-count[i], i);
+        }
+        std::ranges::sort(worst);
+        if (worst.size() > most) worst.resize(most);
+        std::vector<GridPart> out;
+        if (worst.empty()) return out;
+        for (size_t i = 0; i < parts.size(); i++) {
+            out.push_back(parts[i]);
+            if (std::ranges::contains(worst, i, &std::pair<int, size_t>::second)) out.back().rows *= 2;
+        }
+        return out;
     }
 
     size_t rowAt(long tick) const { // rzad, w ktorym jest takt
@@ -65,6 +105,11 @@ private:
     static bool isOff(const MidiFileEvent& e) { return (e.status & 0xF0) == 0x80 || ((e.status & 0xF0) == 0x90 && !e.d2); }
 
     double secondsAt(double beat) const { return song.secondsAt(beat); }
+    // Rzad krotszy niz takt silnika albo niz pozwala tempo 255 przy speed 1.
+    bool tooFast(const GridPart& p) const {
+        const double row = (secondsAt(p.beat + p.beats) - secondsAt(p.beat)) / static_cast<double>(p.rows);
+        return 2.5 / row > std::min(255.5, 2.5 * hz);
+    }
     bool startsLoop(double beat) const { return song.repeat && std::abs(beat - song.repeat->from) < 1e-6; }
 
     void measure(const MidiFile& file) {
@@ -149,13 +194,16 @@ private:
         size_t longest = 1;
         for (const Bar& b : bars) longest = std::max(longest, rowsIn(b));
         const Bar& usual = commonBar();
-        if (longest > ftm::MAX_ROWS) return false;
+        std::vector<GridPart> whole;
+        for (const Bar& b : bars) whole.push_back({b.beat, b.beats, rowsIn(b), true});
+        const auto packed = [&] { return pack(whole, false) && (highlight(usual), true); };
+        if (longest > ftm::MAX_ROWS) return packed();
 
         size_t count = static_cast<size_t>(o.barsPerPattern);
         if (!count)
             for (count = 8; count > 1 && count * rowsIn(usual) > 64;) count /= 2;
         for (;; count *= 2) {
-            if (count > 1 && count * rowsIn(usual) > ftm::MAX_ROWS) return false;
+            if (count > 1 && count * rowsIn(usual) > ftm::MAX_ROWS) return packed();
             std::vector<Group> groups;
             for (size_t i = 0; i < bars.size(); i++) {
                 const bool room = !groups.empty() && groups.back().bars < count && !startsLoop(bars[i].beat) && bars[groups.back().bar].beats == bars[i].beats
@@ -181,9 +229,40 @@ private:
                 groups = std::move(next);
             }
             if (groups.size() > ftm::MAX_FRAMES) continue;
-            build(groups, usual);
+            build(groups);
+            highlight(usual);
             return true;
         }
+    }
+
+    // Patterny tak pelne, jak sie da; za dlugie takty dziela sie na pol. `same`: patterny zaczynaja sie tam, gdzie zaczynaly sie w `list`.
+    bool pack(const std::vector<GridPart>& list, bool same) {
+        rows.clear(), frames.clear(), parts.clear();
+        merged = 0;
+        for (const GridPart& whole : list) {
+            size_t pieces = 1;
+            while (whole.rows > ftm::MAX_ROWS * pieces) pieces *= 2;
+            for (size_t i = 0, from = 0; i < pieces; i++) {
+                const size_t to = whole.rows * (i + 1) / pieces;
+                const double row = whole.beats / static_cast<double>(whole.rows);
+                const GridPart p{whole.beat + row * static_cast<double>(from), row * static_cast<double>(to - from), to - from, false};
+                add(p, frames.empty() || (same && whole.first && !i) || startsLoop(p.beat) || frames.back().rows + p.rows > ftm::MAX_ROWS);
+                from = to;
+            }
+        }
+        return frames.size() <= ftm::MAX_FRAMES;
+    }
+
+    void add(GridPart p, bool newFrame) {
+        p.first = newFrame;
+        if (newFrame) {
+            if (startsLoop(p.beat)) loopFrame = frames.size();
+            frames.push_back({rows.size(), 0});
+        }
+        const auto n = static_cast<double>(p.rows);
+        for (size_t r = 0; r < p.rows; r++) rows.push_back({p.beat + p.beats * static_cast<double>(r) / n, p.beats / n});
+        frames.back().rows += p.rows;
+        parts.push_back(p);
     }
 
     const Bar& commonBar() const {
@@ -204,21 +283,16 @@ private:
         return true;
     }
 
-    void build(const std::vector<Group>& groups, const Bar& usual) {
-        rows.clear(), frames.clear();
-        patternRows = 1;
+    void build(const std::vector<Group>& groups) {
+        rows.clear(), frames.clear(), parts.clear();
         for (const Group& g : groups) {
-            Frame f{rows.size(), 0};
-            if (startsLoop(bars[g.bar].beat)) loopFrame = frames.size();
-            for (size_t i = g.bar; i < g.bar + g.bars; i++) {
-                const size_t n = rowsIn(bars[i]) / static_cast<size_t>(g.step);
-                for (size_t r = 0; r < n; r++) rows.push_back({bars[i].beat + bars[i].beats * static_cast<double>(r) / static_cast<double>(n), bars[i].beats / static_cast<double>(n)});
-            }
-            f.rows = rows.size() - f.first;
+            for (size_t i = g.bar; i < g.bar + g.bars; i++) add({bars[i].beat, bars[i].beats, rowsIn(bars[i]) / static_cast<size_t>(g.step), false}, i == g.bar);
             merged += g.step > 1;
-            patternRows = std::max(patternRows, static_cast<int>(f.rows));
-            frames.push_back(f);
         }
+    }
+
+    void highlight(const Bar& usual) {
+        patternRows = static_cast<int>(std::ranges::max(frames, {}, &Frame::rows).rows);
         barRows = static_cast<int>(rowsIn(usual));
         const bool compound = usual.denominator == 8 && usual.numerator % 3 == 0; // 6/8 liczy sie na trzy osemki
         beatRows = std::max(1, static_cast<int>(std::lround(rowsPerBeat * (compound ? 1.5 : 4.0 / usual.denominator))));

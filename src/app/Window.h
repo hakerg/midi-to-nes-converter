@@ -161,7 +161,7 @@ private:
 
         const auto module = [this] { return wants({Format::Ftm}); };
         row(L"FTM: one row is", module);
-        choice(L"Auto", 50, L"The longest rows on which the notes of the song still fall.", settings.rowsPerBeat, 0);
+        choice(L"Auto", 50, L"The longest rows in which every note has its own place.", settings.rowsPerBeat, 0);
         for (const int rows : {2, 3, 4, 6, 8, 12, 16}) choice(Exporter::rowName(rows), 52, L"Length of a row as a part of a whole note; T is a triplet. Shorter rows keep fast notes, longer rows are easier to read.", settings.rowsPerBeat, rows);
 
         row(L"FTM: one pattern is", module);

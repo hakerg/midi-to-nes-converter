@@ -25,7 +25,7 @@ struct Sequence {
 };
 
 struct Instrument {
-    struct Key { int sample = -1, rate = 15, level = DPCM_REST; }; // level -1: probka zaczyna od obecnego poziomu
+    struct Key { int sample = -1, rate = 15, level = DPCM_REST; }; // level: poziom licznika na poczatku probki
     std::string name;
     bool vrc6 = false;
     std::array<int, MACROS> macros = {-1, -1, -1, -1, -1};

@@ -231,6 +231,7 @@ private:
         const auto& i = e->info;
         std::wstring text = L"row = " + rowName(i.rowsPerBeat) + L", " + number(e->module.frames.size()) + L" patterns of " + std::to_wstring(e->module.rows) + L" rows, " + number(e->module.instruments.size()) + L" instruments";
         if (s.rowsPerBeat && s.rowsPerBeat != i.rowsPerBeat) text += L" (longer rows than chosen, to fit in 128 patterns)";
+        if (i.denser) text += L"; shorter rows in " + std::to_wstring(i.denser) + (i.denser == 1 ? L" bar" : L" bars") + L", for the fast notes there";
         if (i.merged) text += L"; empty rows left out in " + std::to_wstring(i.merged) + L" patterns to fit in 128";
         if (i.lost) text += L"; " + std::to_wstring(i.lost) + L" of " + std::to_wstring(i.notes) + L" notes were too short for these rows";
         text += loopNote(file);
