@@ -1,6 +1,7 @@
 #pragma once
 #include "../midi/MidiState.h"
 #include "Samples.h"
+#include "YamahaKits.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -148,6 +149,13 @@ inline std::optional<DrumSound> fromKit(const MidiChannel& c, int key) {
     if (c.program == 56 && !c.xg) return fromEffects(key);
     if (c.xg && c.bankMsb == 126 && c.program == 1 && (key == 41 || key == 42)) return fromVariation(key == 41 ? Variation::Chimes : Variation::Phone, 60);
     if (c.program == 57 || c.program == 56 || (c.xg && c.bankMsb == 126 && c.program < 2)) return {}; // zestawy efektow
+    if (const auto* own = c.xg ? yamaha::percussionKit(c.bankMsb, c.program) : nullptr) {
+        const int same = key >= 13 && key <= 91 ? own->keys[static_cast<size_t>(key - 13)] : 0;
+        key = same ? same : keyFromXg(key);
+        auto sound = fromKey(Kit::Standard, key);
+        if (sound) sound->key = key;
+        return sound;
+    }
     Kit kit = kitOf(c.program, c.xg);
     const bool dance = c.program >= 24 && c.program <= 30;
     if (dance && key == (c.xg ? 28 : 52) && (c.xg || c.program != 25)) return fromProgram(119, 60); // talerz od tylu
