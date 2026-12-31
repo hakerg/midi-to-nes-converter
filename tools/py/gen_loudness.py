@@ -28,6 +28,7 @@ for p in NOISE: # jak uderzenia nizej
 for p in range(128):
     if str(p) in nes and (table[p][0] in ('Pulse', 'Saw') or p in NOISE): # te gra szum albo DPCM
         g = gain[p] + np.clip(error[p], -15, 15); mid = np.median(g[1:7][S[p][1:7] > 20]); g = np.clip(g, mid - 6, mid + 6) # poza zakresem instrumentu SCVA bywa cichy
+        # Uwaga: korekty w tablicy sa dopasowane do 22 wysokosci (co 4 poltony), bo same dzwieki C myla: fortepian ma w SCVA na C4 dolek o 2-3 fony.
         gain[p] = np.clip(g, -20, 8) # bez wygladzania: ono samo dawalo do 5 fonow bledu na skrajnych oktawach
 # Glosnosc samych fal: potrzebna, gdy instrument gra na innej niz swoja. Pierwszy raz wedlug brzmien podtrzymywanych. Krzywe w tablicy
 # sa dokladniejsze (dopasowane do 36 instrumentow, z ktorych kazdy gral na kazdej szerokosci), wiec zostaja.

@@ -185,10 +185,10 @@ public:
 
 private:
     static constexpr float MIN_NOTE = 0.03f; // krotsze nuty nie daja wrazenia wysokosci
-    static constexpr float TONES = 2.5f, DRUMS = 2.0f; // +8 i +6 dB; wszystko poza trojkatem, ktory nie ma regulacji i inaczej bylby za glosny
+    static constexpr float TONES = 2.65f, DRUMS = 2.0f; // +8.5 i +6 dB; wszystko poza trojkatem, ktory nie ma regulacji i inaczej bylby za glosny
     static constexpr float SILENT_DB = -28.0f;
     static constexpr float DETUNE = 5.0f;     // centy; wedlug ucha, bo ocena AI nagradza dudnienie
-    static constexpr float SETTLE = 15.0f, SETTLED = 8.0f; // dB na sekunde i dB: kazda trzymana nuta przycicha, bo niezmienna fala zaslania inne. Wedlug oceny AI
+    static constexpr float SETTLE = 15.0f, SETTLED = 12.0f; // dB na sekunde i dB: kazda trzymana nuta przycicha, bo niezmienna fala zaslania inne. Wedlug oceny AI
     static constexpr float ACCENT = 1.0f;       // o ile glosniejszy jest sam poczatek nuty
     static constexpr float ACCENT_TIME = 0.06f; // s
 
