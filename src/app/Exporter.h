@@ -54,7 +54,7 @@ inline std::vector<std::filesystem::path> findSongs(const std::vector<std::files
     const auto isMidi = [](const fs::path& p) {
         std::wstring e = p.extension().wstring();
         std::ranges::transform(e, e.begin(), [](wchar_t c) { return c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c + 32) : c; });
-        return e == L".mid" || e == L".midi" || e == L".kar";
+        return e == L".mid" || e == L".midi" || e == L".kar" || e == L".rmi";
     };
     for (const auto& p : from) {
         std::error_code e;

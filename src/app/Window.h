@@ -232,7 +232,7 @@ private:
         DWORD options = 0;
         dialog->GetOptions(&options);
         dialog->SetOptions(options | FOS_FORCEFILESYSTEM | (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST) | (many ? FOS_ALLOWMULTISELECT : FOS_PATHMUSTEXIST));
-        static constexpr std::array<COMDLG_FILTERSPEC, 2> TYPES = {{{L"MIDI files", L"*.mid;*.midi;*.kar"}, {L"All files", L"*.*"}}};
+        static constexpr std::array<COMDLG_FILTERSPEC, 2> TYPES = {{{L"MIDI files", L"*.mid;*.midi;*.kar;*.rmi"}, {L"All files", L"*.*"}}};
         if (!folder) dialog->SetFileTypes(static_cast<UINT>(TYPES.size()), TYPES.data());
         IShellItemArray* list = nullptr;
         if (SUCCEEDED(dialog->Show(window)) && SUCCEEDED(dialog->GetResults(&list))) {
