@@ -58,7 +58,7 @@ public:
 private:
     static constexpr float TOP = 40.0f, BASS = 15.0f;       // dB
     static constexpr float SECOND = 45.0f, FURTHER = 10.0f; // dB; druga nuta akordu i kazda nastepna
-    static constexpr float FADE = 120.0f;                   // dB na sekunde
+    static constexpr float FADE = 120.0f, HELD = 25.0f;     // dB na sekunde i najwyzej tyle dB: dalej trwajacej nuty nie ucina nic mniej waznego
     static constexpr float LEADS = 20.0f;                   // dB; partia, ktora prowadzi przez caly utwor
     static constexpr float FITS = 80.0f, INNER_FITS = 40.0f; // dB miedzy partia, ktora miesci sie cala, a ta, ktora wcale
     static constexpr float LOUD = 13.0f;                    // dB; nuta cichsza od najglosniejszej o wiecej nie jest basem
@@ -99,7 +99,7 @@ private:
             }));
         }
         Note* melody = nullptr; // najglosniejsza z tych, ktore leza tam, gdzie melodia; z akordu tylko najwyzsza nuta
-        const auto sings = [](const Note& n) { return n.level + 0.5f * n.envelope + suits(n); };
+        const auto sings = [](const Note& n) { return n.level + suits(n); };
         for (Note& n : sounding)
             if (!isBass(n) && !n.layer && (!melody || sings(n) > sings(*melody))) melody = &n;
         if (melody) melody->top = true;
@@ -125,10 +125,12 @@ private:
     }
 
     // Brzmiaca nuta z czasem ustepuje nowym, ale nie wtedy, gdy jest melodia, ani na pile i trojkacie: bas ustepowalby swojemu echu.
-    static float worth(const Note& n, const std::vector<Note>& notes, double now) {
+    // Gdy nie gra instrument basowy, basem jest niska nuta: skoro juz brzmi, ani czas, ani wysokosc nie obnizaja jej waznosci.
+    float worth(const Note& n, const std::vector<Note>& notes, double now) const {
         if (!n.sounding || isOver(n, notes)) return -1e6f + n.envelope;
+        if (!bassPlays && n.voice >= 0 && !n.top && !n.layer && n.pitch <= BASS_TOP) return n.level + BASS;
         return n.level + suits(n) + fits(n) + (n.top ? TOP : 0.0f) + (isBass(n) || n.low ? BASS : 0.0f) - (n.layer ? SECOND + FURTHER * static_cast<float>(n.layer - 1) : 0.0f) -
-               (n.top || n.voice >= SAW ? 0.0f : FADE * std::max(0.0f, static_cast<float>(now - n.start) - 0.05f));
+               (n.top || n.voice >= SAW ? 0.0f : std::min(HELD, FADE * std::max(0.0f, static_cast<float>(now - n.start) - 0.05f)));
     }
 
     // Bez pliku zostaje szerokosc, z ktora mierzono glosnosc instrumentu.

@@ -543,13 +543,13 @@ static bool loudestIsInTune() {
     const auto run = [&a](double seconds) { for (const double end = a.now() + seconds; a.now() < end;) a.tick(); };
     const auto detune = [&a](int channel) { for (const Voice& v : a.voices) if (v.noteId > 0 && v.channel == channel) return v.detune; return 99.0f; };
     for (int ch = 0; ch < 3; ch++) send(0xC0 | ch, 80, 0);
-    send(0x90, 48, 60);
+    send(0x90, 53, 60);
     run(0.3);
     bool ok = detune(0) == 0.0f;
-    send(0x91, 48, 90);
+    send(0x91, 53, 90);
     run(0.3);
     ok &= detune(1) == 0.0f && std::abs(detune(0)) > 4.9f;
-    send(0x92, 60, 120);
+    send(0x92, 65, 120);
     run(0.02);
     ok &= std::abs(detune(1)) > 0.0f && std::abs(detune(1)) < 3.0f; // plynnie
     run(0.3);
@@ -742,6 +742,19 @@ static bool partsKeepOneWave() {
     return true;
 }
 
+// Dlugi bas fortepianu, bez instrumentu basowego, gra do konca, choc nad nim biegnie ciche, szybkie tlo na wielu kanalach.
+static bool longBassIsWhole() {
+    std::vector<TestNote> notes;
+    for (int bar = 0; bar < 8; bar++) {
+        const int at = bar * 2880;
+        notes.push_back({0, 40 + bar % 3, 100, at, 2800});
+        for (int i = 0; i < 12; i++)
+            for (int ch = 1; ch < 6; ch++) notes.push_back({ch, 60 + 4 * ch + (i + ch) % 5, 100, at + 60 + i * 230 + 20 * ch, 220});
+    }
+    const auto played = play(notes, std::array<uint8_t, 6>{0, 11, 11, 103, 98, 14}, true, std::array<uint8_t, 6>{100, 60, 60, 60, 60, 60});
+    return count(played, [](const Played& n) { return n.channel == 0 && n.seconds > 2.8; }) == 8;
+}
+
 // Velocity pojedynczej nuty nie decyduje, kto gra. Pedalowy hi-hat zostaje caly, gdy tuz obok trafia ride, w kazdej kolejnosci.
 static bool velocityDoesNotRoute() {
     const auto voicesFor = [](bool uneven) {
@@ -839,6 +852,10 @@ int main() {
     }
     if (!partsKeepOneWave()) {
         std::puts("partia zmienia fale albo wolna pila nie trafia do tej, ktorej nuty przepadaja");
+        failures++;
+    }
+    if (!longBassIsWhole()) {
+        std::puts("ciche tlo ucina dlugi bas");
         failures++;
     }
     if (!velocityDoesNotRoute()) {
