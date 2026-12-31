@@ -238,7 +238,7 @@ private:
         synth.arranger.setVrc6(settings.on(Settings::Vrc6));
         if (knownFor != settings.on(Settings::Vrc6)) { // dopiero przed graniem, bo host najpierw tworzy wtyczke, a potem przywraca jej ustawienia
             knownFor = settings.on(Settings::Vrc6);
-            synth.arranger.song = announcedSong(*knownFor).value_or(SongFacts{});
+            synth.arranger.know(announcedSong(*knownFor).value_or(SongFacts{}));
         }
         size_t next = 0;
         status::Slot* const s = slot();

@@ -233,6 +233,44 @@ static bool playsMegaVoice() {
     return ok && plain.midi.channels[0].program == 1 && plain.midi.channels[0].megaVoice < 0;
 }
 
+// MT-32: wlasne numery brzmien od chwili, gdy utwor wysle dane tylko dla niego; reset GM albo GS wraca do numerow GM.
+static bool playsMt32() {
+    const std::vector<uint8_t> display{0xF0, 0x41, 0x10, 0x16, 0x12, 0x20, 0, 0, 0x41, 0x1F, 0xF7}, volume{0xF0, 0x41, 0x10, 0x16, 0x12, 0x10, 0, 0x16, 0x64, 0x76, 0xF7};
+    const std::vector<uint8_t> gm{0xF0, 0x7E, 0x7F, 9, 1, 0xF7};
+    const auto program = [](Arranger& a) { return a.midiMessage(0xC1, 64, 0), a.midi.channels[1].program; };
+    Arranger mt, plain, back;
+    mt.sysEx(display), plain.sysEx(volume), back.sysEx(display), back.sysEx(gm), back.sysEx(display);
+    return mt.midi.channels[1].program == 36 && mt.midi.channels[1].bendRange == 12.0f && program(mt) == 32 && program(plain) == 64 && program(back) == 64;
+}
+
+// Bank 127 to w GS brzmienia MT-32, a bez resetu GS zestaw perkusyjny XG. Z odmian efektow graja tylko dzwonki wietrzne i telefon.
+static bool knowsBanks() {
+    const std::vector<uint8_t> gs{0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0, 0x7F, 0, 0x41, 0xF7};
+    const auto play = [](Arranger& a, uint8_t bank, uint8_t program) {
+        a.midiMessage(0xB0, 0, bank), a.midiMessage(0xC0, program, 0), a.midiMessage(0x90, 60, 100);
+        for (int i = 0; i < 24; i++) a.tick(); // efekty narastaja
+        return std::ranges::any_of(a.voices, [](const Voice& v) { return v.amplitude > 0.0f; }) || a.noiseHit.sound;
+    };
+    Arranger roland, yamaha, chimes, laugh, rain, sea;
+    for (Arranger* a : {&roland, &chimes, &laugh, &rain, &sea}) a->sysEx(gs);
+    play(roland, 127, 64), play(yamaha, 127, 25);
+    return roland.midi.channels[0].program == 32 && !roland.midi.channels[0].drums && yamaha.midi.channels[0].drums && yamaha.midi.channels[0].xg &&
+           play(chimes, 5, 124) && !play(laugh, 1, 126) && !play(rain, 1, 122) && play(sea, 0, 122);
+}
+
+static MidiFile fileOf(std::vector<uint8_t> track, bool riff = false);
+
+// Utwor na MT-32 bez zadnego podpisu poznaje sie po basie na numerze saksofonu, tylko gdy caly gra na kanalach 2..10.
+static bool recognisesMt32Song() {
+    const auto song = [](uint8_t channel, uint8_t key) {
+        std::vector<uint8_t> t{0, static_cast<uint8_t>(0xC0 | channel), 68};
+        for (int i = 0; i < 12; i++) t.insert(t.end(), {0, static_cast<uint8_t>(0x90 | channel), key, 100, 48, static_cast<uint8_t>(0x80 | channel), key, 0});
+        t.insert(t.end(), {0, 0xFF, 0x2F, 0});
+        return listen(fileOf(t), true).isMt32;
+    };
+    return song(1, 33) && !song(0, 33) && !song(1, 65);
+}
+
 // DPCM miksuje uderzenia, ma glosnosc i strojenie, a kazdy zestaw ma swoje brzmienia.
 static bool samplesMix() {
     const auto hit = [](Arranger& a, int key, int velocity) { a.midiMessage(0x99, static_cast<uint8_t>(key), static_cast<uint8_t>(velocity)); };
@@ -550,7 +588,7 @@ static int repeatedDifferently() {
 }
 
 // Zapisuje jedna sciezke (bez naglowka i konca) jako plik i go czyta. `riff`: w opakowaniu .rmi
-static MidiFile fileOf(std::vector<uint8_t> track, bool riff = false) {
+static MidiFile fileOf(std::vector<uint8_t> track, bool riff) {
     track.insert(track.end(), {0, 0xFF, 0x2F, 0});
     std::vector<uint8_t> data{'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 'M', 'T', 'r', 'k', 0, 0, static_cast<uint8_t>(track.size() >> 8), static_cast<uint8_t>(track.size())};
     data.insert(data.end(), track.begin(), track.end());
@@ -689,6 +727,14 @@ int main() {
     }
     if (!playsMegaVoice()) {
         std::printf("bank 8 Yamahy gra zle instrumenty, szumy albo sile\n");
+        failures++;
+    }
+    if (!playsMt32()) {
+        std::printf("MT-32 gra zle instrumenty albo wlacza sie w utworze GM\n");
+        failures++;
+    }
+    if (!knowsBanks() || !recognisesMt32Song()) {
+        std::printf("zle rozpoznany bank 127, odmiana efektu albo utwor na MT-32\n");
         failures++;
     }
     if (!cymbalSwells()) {

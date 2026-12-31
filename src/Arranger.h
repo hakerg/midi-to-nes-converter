@@ -12,7 +12,10 @@
 #include <vector>
 
 using SongFactsKey = std::pair<int, const Program*>; // kanal MIDI i instrument
-struct SongFacts : std::map<SongFactsKey, PartFacts> { using Key = SongFactsKey; }; // puste: utworu nie znamy
+struct SongFacts : std::map<SongFactsKey, PartFacts> { // puste: utworu nie znamy
+    using Key = SongFactsKey;
+    bool isMt32 = false;
+};
 
 // Co ma w danej chwili zagrac kanal NES.
 struct Voice {
@@ -70,6 +73,13 @@ public:
     SongFacts song;
 
     Arranger() { reset(); }
+
+    void know(SongFacts facts) { // przed pierwszym zdarzeniem utworu
+        song = std::move(facts);
+        if (midi.songIsMt32 == song.isMt32) return; // zmiana ustawien w trakcie utworu nie gubi stanu kanalow
+        midi.songIsMt32 = song.isMt32;
+        midi.reset();
+    }
 
     void reset() {
         midi.reset();
@@ -311,7 +321,7 @@ private:
     // Przerwa miedzy cwierknieciami milczy, ale kanal zostaje.
     void playEffect(Note& n, const MidiChannel& c) const {
         const float age = n.age(time), after = n.releaseTime >= 0.0 ? static_cast<float>(time - n.releaseTime) * 60.0f : 0.0f;
-        const auto tone = drums::tonePitch(n.effect->program, age, n.effect->key);
+        const auto tone = drums::tonePitch(*n.effect, age);
         const float envelope = n.effect->envelope(static_cast<int>(age * 60.0f + 0.01f)) * (after <= 0.0f ? 1.0f : 1.0f - after / static_cast<float>(std::max(1, n.effect->releaseFrames)));
         n.envelope = age > n.effect->seconds() ? -100.0f : tone && envelope > 0.01f ? loudness::decibels(envelope) : -40.0f;
         if (tone) n.pitch = *tone + c.pitchOffset();

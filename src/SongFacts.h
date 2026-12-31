@@ -69,7 +69,7 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
     PulseCounts counts;
     auto arranger = std::make_unique<Arranger>();
     arranger->setVrc6(vrc6);
-    arranger->song = known;
+    arranger->know(known);
     const int port = file.mainPort();
     size_t next = 0;
     const double length = std::min(file.duration, LONGEST);
@@ -112,6 +112,7 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
         p.key += h.key * h.audible, p.top += h.top, p.audible[h.inner] += h.audible, p.plays[h.inner] += h.plays;
     }
     SongFacts facts;
+    facts.isMt32 = known.isMt32;
     for (const auto& [key, p] : totals) {
         const double all = p.audible[0] + p.audible[1];
         const auto fits = [&p](size_t i) { return p.audible[i] > 0.0 ? static_cast<float>(p.plays[i] / p.audible[i]) : 0.5f; };
@@ -121,8 +122,34 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
     return facts;
 }
 
+// Utwor na MT-32, ktory sam tego nie mowi: gra tylko na kanalach 2..10, nie wybiera GM, GS ani XG, a nuty ma tak niskie, jak basy MT-32,
+// na numerach 64..69, gdzie w GM sa saksofony, oboj i rozek. Wlasnego basu GM w nim nie slychac.
+inline bool isMt32Song(const MidiFile& file) {
+    constexpr std::array LOWEST{39, 44, 39, 31, 53, 47}; // tych instrumentow GM, z zapasem 5 poltonow
+    std::array<int, MidiState::CHANNELS> program{};
+    int low = 0, all = 0;
+    for (const MidiFileEvent& e : file.events) {
+        const int ch = e.status & 15, kind = e.status & 0xF0;
+        if (e.status == 0xF0) {
+            MidiState midi;
+            if (midi.sysEx(e.sysex) == MidiState::SysEx::SystemReset) return false; // takze dane dla MT-32: te rozpozna sam stan MIDI
+        } else if (kind == 0xC0) {
+            program[static_cast<size_t>(ch)] = e.d1;
+        } else if (kind == 0xB0 && e.d1 == 0 && e.d2) {
+            return false;
+        } else if (kind == 0x90 && e.d2 && ch != 9) {
+            const int p = program[static_cast<size_t>(ch)];
+            if (ch == 0 || ch > 9 || (p >= 32 && p < 40 && e.d1 < 48)) return false;
+            if (p < 64 || p > 69) continue;
+            all++, low += e.d1 < LOWEST[static_cast<size_t>(p - 64)];
+        }
+    }
+    return low > 8 && low * 2 > all;
+}
+
 inline SongFacts listen(const MidiFile& file, bool vrc6) {
     SongFacts facts;
+    facts.isMt32 = isMt32Song(file);
     for (int i = 0; i < 3; i++) facts = listenOnce(file, vrc6, facts);
     return facts;
 }

@@ -79,7 +79,7 @@ private:
         auto synth = std::make_unique<Synth>();
         Arranger& arranger = synth->arranger;
         arranger.setVrc6(o.vrc6);
-        arranger.song = song;
+        arranger.know(song);
         arranger.detail = detail;
         arranger.detune = o.detune;
         synth->gain = o.gain;

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <span>
+#include "Mt32.h"
 #include "YamahaArticulation.h"
 
 // Stan sterownikow jednego kanalu MIDI (GM/GS/XG w zakresie, ktory wplywa na NES).
@@ -74,6 +75,8 @@ public:
 
     std::array<MidiChannel, CHANNELS> channels;
     float masterVolume = 1.0f;
+    enum class System { Unknown, Gm, Gs, Xg, Mt32 } system = System::Unknown; // co utwor sam wybral
+    bool songIsMt32 = false; // rozpoznane po calym pliku (SongFacts.h): plik nic nie wybral, wiec kazdy reset wyslal odtwarzacz
 
     MidiState() { reset(); }
 
@@ -81,17 +84,27 @@ public:
         channels = {};
         channels[9].drums = true;
         masterVolume = 1.0f;
+        system = System::Unknown;
+        if (songIsMt32) startMt32();
+    }
+
+    void startMt32() {
+        system = System::Mt32;
+        for (MidiChannel& c : channels) c.bendRange = mt32::BEND_RANGE;
+        for (size_t i = 0; i < mt32::START_PROGRAMS.size(); i++) channels[i + 1].program = mt32::GM_PROGRAM[mt32::START_PROGRAMS[i]];
     }
 
     void setProgram(int ch, uint8_t program) {
         MidiChannel& c = channels[static_cast<size_t>(ch)];
+        if (c.bankMsb == 127 && (system == System::Unknown || system == System::Gm) && isXgKit(program)) c.xg = true; // utwor XG bez resetu
         // Bank 8 znaczy to tylko w XG: w GS sa w nim odmiany instrumentow GM.
         const auto yamahas = c.xg && c.bankMsb == 8 ? yamaha::gmProgram(program, c.bankLsb) : std::nullopt;
-        c.program = yamahas.value_or(program);
         c.megaVoice = yamahas && c.bankLsb < 32 ? program : -1;
         // W XG kanal perkusyjny wybiera sie bankiem, a bank zaczyna dzialac przy zmianie programu.
         if (c.xg)
             c.drums = c.bankMsb == 127 || c.bankMsb == 126 || (ch == 9 && c.bankMsb == 0);
+        const bool mt32Sound = !c.drums && (system == System::Mt32 || c.bankMsb == 127); // w GS bank 127 to brzmienia MT-32
+        c.program = mt32Sound ? mt32::GM_PROGRAM[program & 127] : yamahas.value_or(program);
     }
 
     void controlChange(int ch, uint8_t number, uint8_t value) {
@@ -123,15 +136,20 @@ public:
     }
 
     SysEx sysEx(std::span<const uint8_t> d) {
+        if (system == System::Unknown && mt32::isOwnData(d)) {
+            reset();
+            startMt32();
+            return SysEx::SystemReset;
+        }
         if (d.size() >= 6 && d[0] == 0xF0 && d[1] == 0x7E && d[3] == 0x09) // GM / GM2 / GM off
-            return systemReset(false);
+            return systemReset(System::Gm);
         if (d.size() >= 8 && d[1] == 0x7F && d[3] == 0x04 && d[4] == 0x01) {
             masterVolume = static_cast<float>(d[6]) / 127.0f;
             return SysEx::MasterVolume;
         }
         if (d.size() >= 9 && d[1] == 0x43 && (d[2] & 0xF0) == 0x10 && d[3] == 0x4C) { // XG: adres d[4..6], wartosc d[7]
             if (d[4] == 0 && d[5] == 0 && (d[6] == 0x7E || d[6] == 0x7F))
-                return systemReset(true);
+                return systemReset(System::Xg);
             if (d[4] == 0 && d[5] == 0 && d[6] == 4) {
                 masterVolume = static_cast<float>(d[7] & 127) / 127.0f;
                 return SysEx::MasterVolume;
@@ -147,7 +165,7 @@ public:
         }
         if (d.size() >= 11 && d[1] == 0x41 && d[3] == 0x42 && d[4] == 0x12) {
             if ((d[5] == 0x40 || d[5] == 0x00) && d[6] == 0x00 && d[7] == 0x7F)
-                return systemReset(false);
+                return systemReset(System::Gs);
             if (d[5] == 0x40 && d[6] == 0x00 && d[7] == 0x04) {
                 masterVolume = static_cast<float>(d[8] & 127) / 127.0f;
                 return SysEx::MasterVolume;
@@ -166,9 +184,13 @@ public:
     }
 
 private:
-    SysEx systemReset(bool isXg) {
+    static bool isXgKit(int program) { return program == 0 || program == 8 || program == 16 || (program >= 24 && program <= 28) || program == 40 || program == 48; }
+
+    SysEx systemReset(System chosen) {
         reset();
-        for (MidiChannel& c : channels) c.xg = isXg;
+        if (songIsMt32) return SysEx::SystemReset;
+        system = chosen;
+        for (MidiChannel& c : channels) c.xg = chosen == System::Xg;
         return SysEx::SystemReset;
     }
 

@@ -14,6 +14,8 @@ enum class Kit { Standard, Room, HipHop, Techno, Power, Electronic, Analog, Danc
 inline constexpr size_t KITS = 11;
 }
 
+enum class Variation : uint8_t { None, Phone, Chimes }; // efekty spoza GM, ktore graja
+
 // Uderzenie grane na kanale szumu albo DPCM.
 // Dobor brzmien i ich kolejnosc waznosci pochodza z InstrumentBase.h konwertera; dopisane sa
 // instrumenty, ktorych tam brakowalo, a ktore w kolekcji MIDI wystepuja czesto (konga, marakasy...).
@@ -30,6 +32,7 @@ struct DrumSound {
     bool tone = false;      // efekt o okreslonej wysokosci (tonePitch): gra na wolnym pulse zamiast na szumie
     int peakVolume = 15;
     float weight = 0.5f; // istotnosc rytmiczna 0..1
+    Variation variation = Variation::None; // odmiana telefonu (program 124)
     int program = -1;    // >= 0: efekt GM, takze wziety przez zestaw perkusyjny
     drums::Kit kit = drums::Kit::Standard;
     int key = 60;        // klawisz wedlug GS: po nim i po zestawie znajduje sie korekte glosnosci
@@ -128,21 +131,22 @@ inline int keyFromXg(int key) {
     return key >= 13 && key <= 34 ? KEYS[static_cast<size_t>(key - 13)] : key;
 }
 // Zestaw efektow GS (program 57): te same dzwieki, co w programach od 120.
+inline std::optional<DrumSound> fromVariation(Variation variation, int key);
 inline std::optional<DrumSound> fromEffects(int key) {
     switch (key) {
     case 58: return fromProgram(126, 60); // oklaski
     case 70: return fromProgram(125, 60); // helikopter
     case 72: return fromProgram(127, 60); // strzal
     case 78: return fromProgram(123, 60); // ptaki
-    case 79:
-    case 80:
-    case 82: return fromProgram(122, 60); // deszcz, wiatr, morze
+    case 62: return fromVariation(Variation::Chimes, 60);
+    case 82: return fromProgram(122, 60); // morze
     default: return {};
     }
 }
 
 inline std::optional<DrumSound> fromKit(const MidiChannel& c, int key) {
     if (c.program == 56 && !c.xg) return fromEffects(key);
+    if (c.xg && c.bankMsb == 126 && c.program == 1 && (key == 41 || key == 42)) return fromVariation(key == 41 ? Variation::Chimes : Variation::Phone, 60);
     if (c.program == 57 || c.program == 56 || (c.xg && c.bankMsb == 126 && c.program < 2)) return {}; // zestawy efektow
     Kit kit = kitOf(c.program, c.xg);
     const bool dance = c.program >= 24 && c.program <= 30;
@@ -285,7 +289,13 @@ inline std::optional<DrumSound> bodyOf(const MidiChannel& c, const DrumSound& ma
 
 // Swiergot ptakow (program 123) wedlug nagrania z Sound Canvas VA: gwizd, seria coraz nizszych cwierkniec i wysoki ton.
 // Dzwonek telefonu (124) to dwa tony naraz, tu grane na przemian co klatke. Wysokosc MIDI w `t` sekundzie; brak = przerwa.
-inline std::optional<float> tonePitch(int program, float t, int key) {
+inline std::optional<float> tonePitch(const DrumSound& sound, float t) {
+    const int program = sound.program, key = sound.key;
+    if (sound.variation == Variation::Phone) return 0.3f * static_cast<float>(key - 60) + (static_cast<int>(t * 30.0f) % 2 ? 81.5f : 78.0f);
+    if (sound.variation == Variation::Chimes) {
+        static constexpr std::array BELLS{107, 110, 103, 108, 101, 105, 112, 103, 106, 100};
+        return 0.3f * static_cast<float>(key - 60) + static_cast<float>(BELLS[static_cast<size_t>(t / 0.08f) % BELLS.size()]);
+    }
     if (program == 124) return 89.0f + 0.2f * static_cast<float>(key - 60) + (static_cast<int>(t * 60.0f) % 2 ? 26.7f : 0.0f);
     const float higher = 0.3f * static_cast<float>(key - 60), whistle = 101.7f + higher; // klawisz przestraja o 0,3 poltonu
     t = std::fmod(t * std::exp2(higher / 12.0f), 1.5f);
@@ -337,14 +347,20 @@ inline std::optional<DrumSound> fromProgram(int program, int key) {
     return sound;
 }
 
-// Efekty GM (od 119) maja w bankach GS odmiany. Morze, helikopter i strzal to takze deszcz, wiatr, odrzutowiec czy wybuch, wiec
-// szum do nich pasuje, ale telefon to tez drzwi i skrecze, a oklaski smiech. Banki od 64, np. 99 w Roland SD-90, to inne instrumenty.
-inline bool isEffect(const MidiChannel& c) {
-    const bool noisy = c.program == 119 || c.program == 122 || c.program == 125 || c.program == 127;
-    return c.bankMsb == 0 || c.bankMsb == 121 || (noisy && c.bankMsb < 64);
-}
-// Bank 64 w XG to same efekty; w Yamaha S-YXG2006LE szumi z nich tylko deszcz (32), pozostalych nie ma czym zagrac.
+// Efekty GM (od 119) maja w bankach GS odmiany, a XG trzyma te same efekty w banku 64. Z nich graja tylko dzwonki wietrzne i drugi
+// telefon: deszcz, silnik, smiech czy wybuch na szumie i pulse sa w utworze wedlug oceny AI gorsze niz cisza.
+inline bool isEffect(const MidiChannel& c) { return c.bankMsb == 0 || c.bankMsb == 121 || (c.program == 119 && c.bankMsb < 64); }
 inline bool isXgEffect(const MidiChannel& c) { return c.xg && c.bankMsb == 64; }
+inline std::optional<DrumSound> fromVariation(Variation variation, int key) {
+    if (variation == Variation::None) return {};
+    DrumSound s = held(2.0f, 1, FOREVER, variation == Variation::Chimes ? 40 : 3);
+    s.tone = true, s.variation = variation, s.program = 124, s.key = key;
+    return s;
+}
+inline Variation variationOf(const MidiChannel& c) {
+    if (isXgEffect(c)) return c.program == 69 ? Variation::Chimes : c.program == 70 ? Variation::Phone : Variation::None;
+    return c.xg || c.program != 124 ? Variation::None : c.bankMsb == 5 ? Variation::Chimes : c.bankMsb == 1 ? Variation::Phone : Variation::None;
+}
 
 // Dzwiek szumu, DPCM albo efekt, ktory kanal zagra zamiast zwyklej nuty.
 inline std::optional<DrumSound> soundOf(const MidiChannel& c, int key) {
@@ -355,8 +371,8 @@ inline std::optional<DrumSound> soundOf(const MidiChannel& c, int key) {
         if (const float semitones = c.drumSemitones(key); semitones != 0.0f) tune(*sound, semitones);
         return c.drumLevel[static_cast<size_t>(key)] == 0 ? std::nullopt : sound; // wyciszony takze na DPCM
     }
-    if (isXgEffect(c)) return c.program == 32 ? fromProgram(122, key) : std::nullopt;
-    return c.program >= 119 && !isEffect(c) ? std::nullopt : fromProgram(c.program, key);
+    if (const Variation v = variationOf(c); v != Variation::None) return fromVariation(v, key);
+    return isXgEffect(c) || (c.program >= 119 && !isEffect(c)) ? std::nullopt : fromProgram(c.program, key);
 }
 // Fabryczna glosnosc bebnow w Sound Canvas VA (NRPN 1Ah, zestaw Standard, klawisze 27..87). W XG kazdy ma 127.
 inline int factoryLevel(int key) {
@@ -370,6 +386,7 @@ inline bool sameHat(int a, int b) { return isHat(a) && isHat(b); } // otwarty hi
 // O ile dB glosniej niz w Sound Canvas VA, w proporcji do melodii. Wybrane ocena AI na 1100 utworach; o reszcie dzwiekow i o zestawach
 // z osobna modele milcza albo sie spieraja. Hi-hat bez tego gra na stopniach 1-5 z 15 i ginie w utworze.
 inline float louder(const DrumSound& s) {
+    if (s.variation != Variation::None) return s.variation == Variation::Chimes ? -4.0f : -7.0f; // cichsze od pierwszego telefonu
     switch (s.program) { // orchestra hit, kotly i te bebny byly na sluch za ciche; w fonach brakowalo im 3-5
     case 55: return 4.0f;
     case 47: return 2.0f;
