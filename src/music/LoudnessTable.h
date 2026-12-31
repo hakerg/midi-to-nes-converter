@@ -284,8 +284,8 @@ inline constexpr std::array<float, 128> PROGRAM_IMPORTANCE = {{
 // glosnosc fal ukladu bez korekty, fony: pulse 1/8, 1/4, 1/2, pila, trojkat
 inline constexpr std::array<LoudnessCurve, 5> WAVE_LOUDNESS = {{
     {73.4f, 75.1f, 79.2f, 79.7f, 79.8f, 77.7f, 75.9f, 70.6f},
-    {73.6f, 76.0f, 79.8f, 80.7f, 81.2f, 79.4f, 77.8f, 72.1f},
-    {74.1f, 75.9f, 80.2f, 80.4f, 80.7f, 79.6f, 77.3f, 75.2f},
+    {73.6f, 76.0f, 79.9f, 80.8f, 81.5f, 79.7f, 78.1f, 72.4f},
+    {74.1f, 75.9f, 80.0f, 80.7f, 81.3f, 80.0f, 77.7f, 75.6f},
     {73.5f, 77.5f, 80.5f, 82.6f, 82.5f, 82.1f, 80.5f, 81.0f},
     {59.5f, 64.4f, 69.1f, 71.7f, 72.1f, 73.4f, 71.6f, 70.7f},
 }};
