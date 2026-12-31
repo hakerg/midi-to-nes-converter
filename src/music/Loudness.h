@@ -46,15 +46,22 @@ inline float midiDb(int velocity, const MidiChannel& c, float masterVolume) {
 inline constexpr float MEASURED = -8.3f; // midiDb przy velocity i volume 100: wtedy powstaly pomiary
 inline constexpr float REFERENCE = 0.62f; // amplituda pulse, przy ktorej je zrobiono
 
+// O ile dB glosniej niz w Sound Canvas VA: fortepiany, dzwonki, pizzicato, harfa i instrumenty ludowe szybko gasna i gina
+// pod tymi, ktore trwaja. Wybrane ocena AI; dla pozostalych grup nic sie nie potwierdzilo. Waznosci partii to nie zmienia.
+inline float louder(const Program& p) {
+    const size_t i = indexOf(p);
+    return i < 16 || i == 45 || i == 46 || (i >= 104 && i < 112) ? 2.0f : 0.0f;
+}
+
 // Korekta dB, gdy instrument gra na fali `wave`, a na pulse z wypelnieniem `duty`.
 // `shift`: o ile poltonow wyzej, niz zapisano, zabrzmi; glosnosc zostaje jak dla `key`.
 inline float gainDb(const Program& p, Wave wave, float key, int duty, float shift = 0.0f) {
-    const float own = at(PROGRAM_GAIN[indexOf(p)], key);
+    const float own = at(PROGRAM_GAIN[indexOf(p)], key), more = louder(p);
     if (shift == 0.0f && wave == p.wave && (wave != Wave::Pulse || duty == p.duty))
-        return own;
+        return own + more;
     // Trojkat nie ma regulacji, wiec jego instrumenty nie maja tez korekty: na innej fali celem jest glosnosc z SCVA.
     const float target = p.wave == Wave::Triangle ? at(PROGRAM_LOUDNESS[indexOf(p)], key) : own + at(curveOf(p.wave, p.duty), key);
-    return std::clamp(target - at(curveOf(wave, duty), key + shift), -20.0f, 8.0f);
+    return std::clamp(target - at(curveOf(wave, duty), key + shift), -20.0f, 8.0f) + more;
 }
 
 // Trojkat nie ma parzystych harmonicznych, a w Sound Canvas VA druga harmoniczna basow GM (32-39, takze kontrabas, tuba i Bass & Lead)

@@ -370,7 +370,12 @@ inline bool sameHat(int a, int b) { return isHat(a) && isHat(b); } // otwarty hi
 // O ile dB glosniej niz w Sound Canvas VA, w proporcji do melodii. Wybrane ocena AI na 1100 utworach; o reszcie dzwiekow i o zestawach
 // z osobna modele milcza albo sie spieraja. Hi-hat bez tego gra na stopniach 1-5 z 15 i ginie w utworze.
 inline float louder(const DrumSound& s) {
-    if (s.program >= 0) return s.program == 116 || s.program == 118 ? -7.0f : 0.0f; // taiko i tom syntetyczny
+    switch (s.program) { // orchestra hit, kotly i te bebny byly na sluch za ciche; w fonach brakowalo im 3-5
+    case 55: return 4.0f;
+    case 47: return 2.0f;
+    case 116: case 118: return -5.0f; // taiko i tom syntetyczny
+    default: if (s.program >= 0) return 0.0f;
+    }
     switch (s.key) {
     case 42: case 44: return 13.0f;                          // zamkniety hi-hat
     case 46: return 10.0f;                                   // otwarty
