@@ -348,8 +348,8 @@ static bool samplesMix() {
     simple.detail = dpcm::DETAILS.back();
     hit(simple, 36, 100), simple.tick(), hit(simple, 45, 100), simple.tick();
     ok &= size(simple) == 1;
-    const dpcm::Bits &fresh = dpcm::encode(one.sampleMix()), &tail = dpcm::encode({{one.sampleMix()[0].sound, 0, 0, 40}});
-    ok &= fresh.start == dpcm::REST && tail.start != dpcm::REST; // ogon zaczyna sie w srodku fali
+    const int fresh = dpcm::encode(one.sampleMix()).start, tail = dpcm::encode({{one.sampleMix()[0].sound, 0, 0, 40}}).start;
+    ok &= fresh == dpcm::REST && tail != dpcm::REST; // ogon zaczyna sie w srodku fali
     hit(a, 62, 100), a.tick();
     ok &= size(a) == 3; // ten sam beben zastepuje siebie
     for (int i = 0; i < 480; i++) a.tick();
@@ -697,6 +697,41 @@ static bool partKeepsWidth() {
     return widths.size() >= 3 && chips.size() == 2;
 }
 
+// Gdy pulse brakuje, partia, ktorej nuty przepadaja, dostaje wolna pile na caly utwor i nigdy nie wraca na pulse. Gdy pila ma juz
+// wlasciciela, nic sie nie zmienia.
+static bool crowdedPartGetsSaw() {
+    for (const bool owner : {false, true}) {
+        std::vector<uint8_t> track;
+        const std::array<uint8_t, 6> keys{76, 72, 67, 64, 60, 55};
+        for (uint8_t c = 0; c < 6; c++) track.insert(track.end(), {0, static_cast<uint8_t>(0xC0 | c), static_cast<uint8_t>(c == 0 && owner ? 81 : 73 - c)});
+        for (int beat = 0; beat < 24; beat++) {
+            for (uint8_t c = 0; c < 6; c++) track.insert(track.end(), {static_cast<uint8_t>(c ? 6 : 0), static_cast<uint8_t>(0x90 | c), static_cast<uint8_t>(keys[c] + beat % 3), static_cast<uint8_t>(100 - 4 * c)});
+            for (uint8_t c = 0; c < 6; c++) track.insert(track.end(), {static_cast<uint8_t>(c ? 0 : 60), static_cast<uint8_t>(0x80 | c), static_cast<uint8_t>(keys[c] + beat % 3), 0});
+        }
+        const MidiFile file = fileOf(track);
+        const SongFacts song = listen(file, true);
+        const auto onSaw = std::ranges::count_if(song, [](const auto& p) { return p.second.saw; });
+        if (onSaw != (owner ? 0 : 1)) return false;
+        if (owner) continue;
+        const int part = std::ranges::find_if(song, [](const auto& p) { return p.second.saw; })->first.first;
+        Arranger a;
+        a.know(song);
+        size_t next = 0;
+        int played = 0;
+        for (int t = 0; t < static_cast<int>(file.duration * Arranger::TICK_RATE); t++) {
+            for (; next < file.events.size() && file.events[next].seconds * Arranger::TICK_RATE < t + 0.5; next++) a.midiMessage(file.events[next].status, file.events[next].d1, file.events[next].d2);
+            a.tick();
+            for (size_t v = 0; v < MELODIC_VOICES; v++) {
+                if (a.voices[v].noteId == 0 || a.voices[v].channel != part) continue;
+                if (v != SAW) return false;
+                played++;
+            }
+        }
+        if (!played) return false;
+    }
+    return true;
+}
+
 // Z pliku wiadomo, kto prowadzi, kto jest basem i jakie szerokosci odroznia partie, ale glosnosc zostaje taka, jak zapisano. Ozdobnik wysoko nad melodia nia nie jest,
 // a instrument basowy, ktory gra wysoko, nie wchodzi na trojkat.
 static bool fileOnlyChoosesNotes() {
@@ -741,6 +776,10 @@ int main() {
     }
     if (!partKeepsWidth()) {
         std::puts("partia zmienia szerokosc pulse");
+        failures++;
+    }
+    if (!crowdedPartGetsSaw()) {
+        std::puts("wolna pila nie trafia do partii, ktorej nuty przepadaja");
         failures++;
     }
     if (!fileOnlyChoosesNotes()) {

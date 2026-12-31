@@ -16,6 +16,7 @@ struct PartFacts {
     bool bass = false;                     // gra nisko
     float underBass = 0.0f;                // przez jaka czesc czasu gra tez linia instrumentu basowego, razem z jej krotkimi przerwami
     int width = QUARTER;                   // szerokosc pulse
+    bool saw = false;                      // gra na wolnej pile, choc to nie instrument pily; dalsze nuty akordow zostaja na pulse
 };
 
 // Grajaca nuta MIDI. Istnieje takze wtedy, gdy zaden kanal NES jej nie gra.

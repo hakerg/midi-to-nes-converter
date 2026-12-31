@@ -58,6 +58,34 @@ inline void chooseWidths(const std::map<SongFacts::Key, PulseUse>& pulses, const
     for (const auto& part : full) facts[part].width = facts[part].width == QUARTER ? FULL_QUARTER : FULL_HALF;
 }
 
+struct Line { // nuty partii bez dalszych nut akordow
+    double time = 0.0, doubled = 0.0, silent = 0.0; // jak dlugo gra, jak dlugo kilkoma nutami naraz i ile czasu nut milczy
+    std::map<SongFacts::Key, double> with;          // jak dlugo razem z innymi
+};
+
+// Pila zwykle stoi wolna, a pulse brakuje. Dostaja ja partie, ktorym przepada najwiecej nut, o ile prawie nie graja razem ani ze soba,
+// ani z instrumentami pily. Partia ma jedna fale przez caly utwor: pojedyncze nuty przerzucane na pile zmienialyby jej barwe.
+// Kanaly, ktore tym samym instrumentem graja na przemian, slychac jako jedna linie, wiec zostaja razem na pulse.
+inline void chooseSaws(const std::map<SongFacts::Key, Line>& lines, SongFacts& facts) {
+    constexpr double LONG = 3.0 * Arranger::TICK_RATE, TOGETHER = 0.05, DOUBLED = 0.1, SILENT = 0.05, APART = 0.3;
+    std::vector<std::pair<double, SongFacts::Key>> order;
+    for (const auto& [part, line] : lines)
+        if (part.second->wave == Wave::Pulse && line.time >= LONG && line.doubled <= DOUBLED * line.time && line.silent > SILENT * line.time) order.push_back({line.silent, part});
+    std::ranges::stable_sort(order, std::greater{}, [](const auto& o) { return o.first; });
+    for (const auto& [_, part] : order) {
+        const Line& own = lines.at(part);
+        const auto together = [&own](const SongFacts::Key& other) { const auto w = own.with.find(other); return w == own.with.end() ? 0.0 : w->second; };
+        double taken = 0.0;
+        bool alternates = false;
+        for (const auto& [other, line] : lines) {
+            if (other == part) continue;
+            if (other.second->wave == Wave::Saw || facts[other].saw) taken += together(other);
+            alternates |= other.second == part.second && together(other) < APART * std::min(own.time, line.time);
+        }
+        facts[part].saw = !alternates && taken <= TOGETHER * own.time;
+    }
+}
+
 inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& known) {
     constexpr double LONGEST = 600.0;    // s; tyle utworu wystarczy
     constexpr double BASS_REST = 1.0;    // s; tyle moze trwac przerwa w linii basu
@@ -68,6 +96,7 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
     std::vector<Heard> notes;
     std::map<SongFacts::Key, PulseUse> pulses;
     PulseCounts counts;
+    std::map<SongFacts::Key, Line> lines;
     auto arranger = std::make_unique<Arranger>();
     arranger->setVrc6(vrc6);
     arranger->know(known);
@@ -85,7 +114,7 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
         const double seconds = static_cast<double>(t) / Arranger::TICK_RATE;
         if (std::ranges::any_of(arranger->playing(), [](const Note& n) { return n.sounding && Router::isBass(n); })) lastBass = seconds;
         std::vector<SongFacts::Key> now;
-        std::map<SongFacts::Key, int> plays;
+        std::map<SongFacts::Key, int> plays, single;
         for (const Note& n : arranger->playing()) {
             const bool onPulse = n.voice >= 0 && n.voice != TRIANGLE && n.voice != SAW;
             if (onPulse && !n.effect) plays[{n.channel, n.program}]++; // takze ta, ktora juz wybrzmiewa
@@ -93,6 +122,7 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
             if (static_cast<size_t>(n.id) > notes.size()) notes.resize(static_cast<size_t>(n.id));
             Heard& h = notes[static_cast<size_t>(n.id) - 1];
             if (h.audible == 0.0) h.part = {n.channel, n.program}, h.inner = n.layer > 0, h.key = n.key;
+            if (!n.layer) single[h.part]++, lines[h.part].silent += n.voice < 0;
             h.audible += 1.0, h.top += n.top, h.plays += n.voice >= 0, h.underBass += seconds - lastBass < BASS_REST;
             if (!onPulse) continue;
             PulseUse& use = pulses[h.part];
@@ -100,6 +130,12 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
             if (std::ranges::find(now, h.part) == now.end()) now.push_back(h.part);
         }
         if (!plays.empty()) counts[plays] += 1.0;
+        for (const auto& [a, count] : single) {
+            Line& line = lines[a];
+            line.time += 1.0, line.doubled += count > 1;
+            for (const auto& [b, _] : single)
+                if (a != b) line.with[b] += 1.0;
+        }
         for (const SongFacts::Key& a : now) {
             PulseUse& use = pulses[a];
             use.time += 1.0;
@@ -121,6 +157,12 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
         const double all = p.audible[0] + p.audible[1];
         const auto fits = [&p](size_t i) { return p.audible[i] > 0.0 ? static_cast<float>(p.plays[i] / p.audible[i]) : 0.5f; };
         facts[key] = {.leads = static_cast<float>(p.top / all), .fits = fits(0), .innerFits = fits(1), .bass = p.key / all <= BASS_TOP, .underBass = static_cast<float>(p.underBass / all)};
+    }
+    if (known.empty()) {
+        if (vrc6) chooseSaws(lines, facts);
+    } else {
+        for (auto& [part, fact] : facts)
+            if (const auto before = known.find(part); before != known.end()) fact.saw = before->second.saw; // wybrane za pierwszym razem, gdy jeszcze nikt nie ustepowal
     }
     chooseWidths(pulses, counts, facts);
     return facts;

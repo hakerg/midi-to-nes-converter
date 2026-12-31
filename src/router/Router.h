@@ -17,7 +17,7 @@ enum VoiceId { PULSE1, PULSE2, VRC_PULSE1, VRC_PULSE2, SAW, TRIANGLE, MELODIC_VO
 // Stan MIDI to nuty, ktore brzmia teraz: instrument, wysokosc, glosnosc i czas od uderzenia. Numer kanalu MIDI ani to,
 // co gralo wczesniej, nic nie znaczy, wiec ten sam stan daje zawsze to samo.
 //   1. opis:      ktora nuta jest melodia, ktora najnizsza, ktora to z kolei nuta akordu, czy gra instrument basowy
-//   2. fala:      trojkat dla basu, pila dla instrumentow pily, pulse dla reszty; trojkat i pila naleza do najglosniejszego
+//   2. fala:      trojkat dla basu, pila dla instrumentow pily i partii, ktore ja dostaly (SongFacts), pulse dla reszty; trojkat i pila naleza do najglosniejszego
 //                 z chetnych. Nuta trzyma swoja fale do konca
 //   3. waznosc:   od najwazniejszej kazda dostaje miejsce na swojej fali, a gdy go nie ma, na pulse, a gdy i tam nie ma, milczy
 //   4. przejscie: kto juz gra, zostaje na swoim kanale, a nowi zajmuja wolne. Nuta, ktora zamilkla, nie wraca w polowie
@@ -110,6 +110,7 @@ private:
         return taken ? Wave::Pulse : own;
     }
     Wave wants(const Note& n) const {
+        if (onSaw(n) && vrc6) return Wave::Saw;
         const bool saw = n.program->wave == Wave::Saw && vrc6; // niska partia pily tez zostaje na pile, gdy bas milknie: inaczej ma dziury
         if (isBass(n) || (!saw && !isGuitar(n) && !hasBass(n) && isLow(n))) return Wave::Triangle;
         return saw ? Wave::Saw : Wave::Pulse;
@@ -119,8 +120,12 @@ private:
     bool hasBass(const Note& n) const { return bassPlays || (n.part && n.part->underBass >= 0.5f); }
     static bool isLow(const Note& n) { return n.pitch <= BASS_TOP || (n.part && n.part->bass && n.low); }
 
-    // Bas gra jedna fala: poki brzmi inna nuta tego instrumentu, na przyklad przed jego echem, nie przechodzi na pulse.
+    static bool onSaw(const Note& n) { return n.part && n.part->saw && !n.layer; }
+
+    // Partia, ktora dostala pile, ma ja przez caly utwor. Bas tez gra jedna fala: poki brzmi inna nuta tego instrumentu, na przyklad
+    // przed jego echem, nie przechodzi na pulse.
     static bool mayPulse(const Note& n, const std::vector<Note>& notes) {
+        if (onSaw(n)) return false;
         return !isBass(n) || std::ranges::none_of(notes, [&n](const Note& o) { return &o != &n && o.sounding && o.program == n.program; });
     }
 
