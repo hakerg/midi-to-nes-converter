@@ -17,8 +17,8 @@ enum VoiceId { PULSE1, PULSE2, VRC_PULSE1, VRC_PULSE2, SAW, TRIANGLE, MELODIC_VO
 // Stan MIDI to nuty, ktore brzmia teraz: instrument, wysokosc, glosnosc i czas od uderzenia. Numer kanalu MIDI ani to,
 // co gralo wczesniej, nic nie znaczy, wiec ten sam stan daje zawsze to samo.
 //   1. opis:      ktora nuta jest melodia, ktora najnizsza, ktora to z kolei nuta akordu, czy gra instrument basowy
-//   2. fala:      trojkat dla basu, pila dla instrumentow pily, pulse dla reszty; trojkat i pila naleza do najglosniejszego
-//                 z chetnych. Nuta trzyma swoja fale do konca. Gdy plik jest znany, partia ma jedna fale (SongFacts)
+//   2. fala:      trojkat dla basu, pila dla instrumentow pily, pulse dla reszty. Nuta trzyma swoja fale do konca.
+//                 Gdy plik jest znany, partia ma jedna fale (SongFacts)
 //   3. waznosc:   od najwazniejszej kazda dostaje miejsce na swojej fali, a gdy go nie ma, na pulse, a gdy i tam nie ma, milczy
 //   4. przejscie: kto juz gra, zostaje na swoim kanale, a nowi zajmuja wolne. Nuta, ktora zamilkla, nie wraca w polowie
 // ============================================================================
@@ -36,7 +36,7 @@ public:
         struct Wish { Note* note; Wave wave; float worth; };
         std::vector<Wish> wishes;
         for (Note& n : notes)
-            if (!n.decided || n.voice >= 0) wishes.push_back({&n, n.voice >= 0 ? waveOf(n.voice) : wave(n, notes), worth(n, now)});
+            if (!n.decided || n.voice >= 0) wishes.push_back({&n, n.voice >= 0 ? waveOf(n.voice) : wants(n), worth(n, notes, now)});
         std::ranges::stable_sort(wishes, std::greater{}, &Wish::worth);
 
         std::array<int, 3> room{vrc6 ? 4 : 2, vrc6 ? 1 : 0, 1}; // pulse, pila, trojkat
@@ -105,11 +105,6 @@ private:
         if (melody) melody->top = true;
     }
 
-    Wave wave(const Note& n, const std::vector<Note>& notes) const {
-        const Wave own = wants(n);
-        const bool taken = own != Wave::Pulse && std::ranges::any_of(notes, [&](const Note& o) { return o.sounding && o.level > n.level + 0.1f && wants(o) == own; });
-        return taken ? Wave::Pulse : own;
-    }
     Wave wants(const Note& n) const {
         if (n.part && (!n.layer || n.part->wave != Wave::Pulse)) return n.part->wave;
         const bool saw = !n.part && n.program->wave == Wave::Saw && vrc6; // niska partia pily tez zostaje na pile, gdy bas milknie: inaczej ma dziury
@@ -124,11 +119,16 @@ private:
         return !isBass(n) || std::ranges::none_of(notes, [&n](const Note& o) { return &o != &n && o.sounding && o.program == n.program; });
     }
 
-    // Brzmiaca nuta z czasem ustepuje nowym, ale nie wtedy, gdy jest melodia.
-    static float worth(const Note& n, double now) {
-        if (!n.sounding) return -1e6f + n.envelope;
+    // Pila i trojkat graja po jednej nucie. Nastepna nuta tej samej partii zwalnia je, zanim jeszcze puszczono poprzednia.
+    static bool isOver(const Note& n, const std::vector<Note>& notes) {
+        return n.voice >= SAW && std::ranges::any_of(notes, [&n](const Note& o) { return o.sounding && o.channel == n.channel && o.program == n.program && o.start > n.start + CHORD; });
+    }
+
+    // Brzmiaca nuta z czasem ustepuje nowym, ale nie wtedy, gdy jest melodia, ani na pile i trojkacie: bas ustepowalby swojemu echu.
+    static float worth(const Note& n, const std::vector<Note>& notes, double now) {
+        if (!n.sounding || isOver(n, notes)) return -1e6f + n.envelope;
         return n.level + suits(n) + fits(n) + (n.top ? TOP : 0.0f) + (isBass(n) || n.low ? BASS : 0.0f) - (n.layer ? SECOND + FURTHER * static_cast<float>(n.layer - 1) : 0.0f) -
-               (n.top ? 0.0f : FADE * std::max(0.0f, static_cast<float>(now - n.start) - 0.05f));
+               (n.top || n.voice >= SAW ? 0.0f : FADE * std::max(0.0f, static_cast<float>(now - n.start) - 0.05f));
     }
 
     // Bez pliku zostaje szerokosc, z ktora mierzono glosnosc instrumentu.

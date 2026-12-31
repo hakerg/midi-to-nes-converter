@@ -741,6 +741,32 @@ static bool partsKeepOneWave() {
     return true;
 }
 
+// Nuty linii na pile zachodza na siebie, a kazda nastepna jest cichsza: zadna nie moze przepasc, gdy poprzednia jeszcze trwa.
+static bool legatoKeepsEveryNote() {
+    std::vector<uint8_t> track{0, 0xC0, 87};
+    constexpr std::array<uint8_t, 8> KEYS{65, 63, 62, 60, 58, 55, 56, 58};
+    for (uint8_t i = 0; i < KEYS.size(); i++) {
+        track.insert(track.end(), {static_cast<uint8_t>(i ? 40 : 0), 0x90, KEYS[i], static_cast<uint8_t>(110 - 5 * i)});
+        if (i) track.insert(track.end(), {8, 0x80, KEYS[i - 1U], 0});
+    }
+    track.insert(track.end(), {40, 0x80, KEYS.back(), 0});
+    const MidiFile file = fileOf(track);
+    SongFacts song = listen(file, true);
+    for (auto& [_, fact] : song) fact.wave = Wave::Saw;
+    Arranger a;
+    a.know(song);
+    size_t next = 0;
+    std::set<int> played;
+    for (int t = 0; t < static_cast<int>(file.duration * Arranger::TICK_RATE); t++) {
+        for (; next < file.events.size() && file.events[next].seconds * Arranger::TICK_RATE < t + 0.5; next++)
+            a.midiMessage(file.events[next].status, file.events[next].d1, file.events[next].d2);
+        a.tick();
+        for (const Note& n : a.playing())
+            if (n.voice == SAW && n.sounding) played.insert(n.id);
+    }
+    return played.size() == KEYS.size();
+}
+
 // Z pliku wiadomo, kto prowadzi, kto jest basem i jakie szerokosci odroznia partie, ale glosnosc zostaje taka, jak zapisano. Ozdobnik wysoko nad melodia nia nie jest,
 // a instrument basowy, ktory gra wysoko, nie wchodzi na trojkat.
 static bool fileOnlyChoosesNotes() {
@@ -789,6 +815,10 @@ int main() {
     }
     if (!partsKeepOneWave()) {
         std::puts("partia zmienia fale albo wolna pila nie trafia do tej, ktorej nuty przepadaja");
+        failures++;
+    }
+    if (!legatoKeepsEveryNote()) {
+        std::puts("nuta na pile przepada, gdy poprzednia jeszcze trwa");
         failures++;
     }
     if (!fileOnlyChoosesNotes()) {

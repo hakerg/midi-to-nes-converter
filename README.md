@@ -48,13 +48,15 @@ Vibrato starts at another phase than in the plugin, and FamiTracker's vibrato at
 `Router` turns one state into another. The MIDI state is the set of notes that sound now, each with its instrument, pitch, loudness and time since it was struck. Whenever a note starts, this state is rewritten into the NES state, which note plays on which waveform, and the difference between the new NES state and the old one is what the channels do next. Only things that change the sound count: not the number of the MIDI channel, not what played before, and not what comes later. So the same notes always get the same channels, and the plugin and the converter play the same.
 
 1. **Description.** Which note is the melody (below), which is the lowest among the loud ones (at most 13 dB below the loudest), the place of each note in its chord (notes of one instrument struck within 21 ms), and whether a bass instrument sounds.
-2. **Waveform.** Bass instruments want the triangle, saw instruments the saw, all others the pulses. With the file known, each part has one waveform for the whole song instead (below). The triangle and the saw belong to the loudest note that wants them; the rest use the pulses. A note keeps its waveform to the end. Among the four pulses, notes below A3 try the VRC6 ones first, which reach an octave lower and are tuned more finely, and so do notes with a width that only the VRC6 has. A note that an NES pulse cannot play takes the place of one that can, which moves there.
-3. **Importance.** The loudness of the note (velocity, volume, expression and the typical loudness of its instrument), plus 40 dB for the melody, plus 15 dB for a bass instrument or the lowest note. The second note of a chord from the top loses 45 dB and each further one 10 dB more. A sounding note loses 120 dB per second, unless it is the melody: that one may last. Notes far from the range of a melody lose some more, and with the file known the part counts too (both below).
+2. **Waveform.** Bass instruments want the triangle, saw instruments the saw, all others the pulses. With the file known, each part has one waveform for the whole song instead (below). The triangle and the saw go to the most important note that wants them; the rest use the pulses. A note keeps its waveform to the end. Among the four pulses, notes below A3 try the VRC6 ones first, which reach an octave lower and are tuned more finely, and so do notes with a width that only the VRC6 has. A note that an NES pulse cannot play takes the place of one that can, which moves there.
+3. **Importance.** The loudness of the note (velocity, volume, expression and the typical loudness of its instrument), plus 40 dB for the melody, plus 15 dB for a bass instrument or the lowest note. The second note of a chord from the top loses 45 dB and each further one 10 dB more. A sounding note loses 120 dB per second, unless it is the melody, which may last, or plays on the triangle or the saw (below). Notes far from the range of a melody lose some more, and with the file known the part counts too (both below).
 4. **Places.** From the most important note down, each takes a place on its waveform, or else on a pulse, or else is silent. Notes that already play stay on their channels. A note that lost its place does not come back in the middle.
 
 **One bass, one waveform.** While another note of the same bass instrument sounds, a bass note does not move to a pulse; it is left out. Otherwise a bass with an echo (the Kahoot lobby music) mixes triangle and pulse.
 
 **Triangle without a bass.** When no bass instrument sounds, notes up to D3 of the other instruments want the triangle. Saw instruments keep the saw, or their line would have a hole in every rest of the bass. Guitars do not want it either: their riffs fill the rests of the bass, and would change waveform every few notes.
+
+**The next note of a line takes over.** The triangle and the saw play one note at a time, so a new note of the same channel and instrument gets them at once, even if the one before is still held. The louder of the two used to win, and where the notes of a line overlap a little, whole notes were missing (the saw melody of Onestop; 1689 notes in 300 songs). Another part does not get in that way: a note there does not lose importance with time, so a bass is not cut by its own quieter echo on another channel. Score +0.008 +-0.003 on 619 fragments.
 
 **Bass an octave up.** In the basses of Sound Canvas VA the ear hears the second harmonic 1 to 14 dB louder than the fundamental, and the triangle has no even harmonics at all. So the General MIDI basses (33-40, contrabass, tuba, Bass & Lead) sound an octave higher, on every channel, so that a line does not change octave with its channel.
 
@@ -78,13 +80,13 @@ Before a song plays, `listen` (`SongFacts.h`) runs it through the engine without
 - **One waveform per part.** A line that jumps between pulse, saw and triangle changes its timbre, so each part gets one of them for the whole song: the one on which it played the longest when the router decided note by note. A part on the saw or the triangle never uses a pulse, not even for chords; it waits or stays silent. Only the lower notes of chords from the pulses may take the triangle while there is no bass: without that the score falls by 0.008 +-0.004. The triangle is only for parts that play low and do not accompany another bass, or they would fill its rests. The same instrument on another MIDI channel may get another waveform.
 - **A free saw** goes to the parts of pulse instruments that lose the most notes, if they play one note at a time and hardly ever sound together with another part on the saw.
 
-  | 300 songs | note by note | free saw only | one waveform per part |
-  |---|---|---|---|
-  | Notes played | 71.4% | 72.8% | 72.8% |
-  | Notes cut | 6.9% | 6.8% | 6.5% |
-  | Melody notes played | 98.9% | 98.9% | 98.6% |
-  | Lines that mix waveforms, of about 2200 | not counted | 110 | 0 |
-  | Score against the column before | | +0.005 +-0.002 | +0.006 +-0.004 |
+  | 300 songs | note by note | free saw only | one waveform per part | next note takes over |
+  |---|---|---|---|---|
+  | Notes played | 71.4% | 72.8% | 72.8% | 73.4% |
+  | Notes cut | 6.9% | 6.8% | 6.5% | 6.7% |
+  | Melody notes played | 98.9% | 98.9% | 98.6% | 99.1% |
+  | Lines that mix waveforms, of about 2200 | not counted | 110 | 0 | 0 |
+  | Score against the column before | | +0.005 +-0.002 | +0.006 +-0.004 | +0.008 +-0.003 |
 
 - **Pulse widths** keep the parts apart, see below.
 - **A bass instrument that plays high** (on average above A3) is not a bass in this song: no triangle and no octave shift.
