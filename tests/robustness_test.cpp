@@ -290,6 +290,33 @@ static bool recognisesMt32Song() {
     return song(1, 33) && !song(0, 33) && !song(1, 65);
 }
 
+// Niski riff przechodzacy przez granice trojkata (D3) gra jedna fala: trojkatem, gdy gra sam, a pulse, gdy w przerwach miedzy jego nutami gra bas.
+static bool lowRiffKeepsItsWave() {
+    const auto waves = [](bool bass) {
+        std::vector<uint8_t> t{0, 0xC0, 2, 0, 0xC1, 38};
+        for (int i = 0; i < 24; i++) {
+            const uint8_t key = i % 2 ? 56 : 44;
+            t.insert(t.end(), {0, 0x90, key, 100, 24, 0x80, key, 0});
+            if (bass) t.insert(t.end(), {0, 0x91, 32, 100, 24, 0x81, 32, 0});
+        }
+        t.insert(t.end(), {0, 0xFF, 0x2F, 0});
+        const MidiFile file = fileOf(t);
+        Arranger a;
+        a.know(listen(file, true));
+        std::set<bool> triangle;
+        size_t next = 0;
+        for (long tick = 0; tick < static_cast<long>(file.duration * Arranger::TICK_RATE); tick++) {
+            for (; next < file.events.size() && file.events[next].seconds * Arranger::TICK_RATE < static_cast<double>(tick) + 0.5; next++)
+                a.midiMessage(file.events[next].status, file.events[next].d1, file.events[next].d2);
+            a.tick();
+            for (const Note& n : a.playing())
+                if (n.channel == 0 && n.sounding) triangle.insert(n.voice == TRIANGLE);
+        }
+        return triangle;
+    };
+    return waves(false) == std::set{true} && waves(true) == std::set{false};
+}
+
 // Niska partia pily zostaje na pile takze wtedy, gdy bas milknie; bez VRC6 pily nie ma i nuta idzie na trojkat.
 static bool sawKeepsItsLine() {
     const auto voiceOf = [](bool vrc6) {
@@ -769,6 +796,10 @@ int main() {
     }
     if (!knowsYamahaKits()) {
         std::printf("zestaw perkusyjny Yamahy z banku 126 gra zle klawisze\n");
+        failures++;
+    }
+    if (!lowRiffKeepsItsWave()) {
+        std::printf("niski riff zmienia fale\n");
         failures++;
     }
     if (!sawKeepsItsLine()) {

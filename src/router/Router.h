@@ -26,6 +26,9 @@ class Router {
 public:
     bool vrc6 = true; // false = tylko kanaly samego NES: dwa pulse i trojkat
 
+    // Instrument basowy, ktory w tym utworze gra wysoko, nie jest basem.
+    static bool isBass(const Note& n) { return (n.program->wave == Wave::Triangle || loudness::bassShift(*n.program) > 0.0f) && (!n.part || n.part->bass); }
+
     void route(std::vector<Note>& notes, double now) {
         if (std::ranges::all_of(notes, &Note::decided)) return;
         describe(notes);
@@ -64,8 +67,6 @@ private:
 
     bool bassPlays = false;
 
-    // Instrument basowy, ktory w tym utworze gra wysoko, nie jest basem.
-    static bool isBass(const Note& n) { return (n.program->wave == Wave::Triangle || loudness::bassShift(*n.program) > 0.0f) && (!n.part || n.part->bass); }
     static float shiftOf(const Note& n) { return isBass(n) ? loudness::bassShift(*n.program) : 0.0f; }
 
     // Melodia lezy zwykle w srodku skali, a nie najwyzej. Granica jest rozmyta: im dalej od C5-C6, tym mniej nuta sie na nia nadaje. dB
@@ -110,9 +111,13 @@ private:
     }
     Wave wants(const Note& n) const {
         const bool saw = n.program->wave == Wave::Saw && vrc6; // niska partia pily tez zostaje na pile, gdy bas milknie: inaczej ma dziury
-        if (isBass(n) || (!saw && !bassPlays && n.pitch <= BASS_TOP && !isGuitar(n))) return Wave::Triangle;
+        if (isBass(n) || (!saw && !isGuitar(n) && !hasBass(n) && isLow(n))) return Wave::Triangle;
         return saw ? Wave::Saw : Wave::Pulse;
     }
+    // Riff ma jedna fale: gdy zwykle towarzyszy mu bas, nie bierze trojkata w przerwach miedzy nutami basu, a gdy sam jest basem,
+    // nie oddaje pulse nut, ktore wychodza ponad granice.
+    bool hasBass(const Note& n) const { return bassPlays || (n.part && n.part->underBass >= 0.5f); }
+    static bool isLow(const Note& n) { return n.pitch <= BASS_TOP || (n.part && n.part->bass && n.low); }
 
     // Bas gra jedna fala: poki brzmi inna nuta tego instrumentu, na przyklad przed jego echem, nie przechodzi na pulse.
     static bool mayPulse(const Note& n, const std::vector<Note>& notes) {

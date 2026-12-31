@@ -60,9 +60,10 @@ inline void chooseWidths(const std::map<SongFacts::Key, PulseUse>& pulses, const
 
 inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& known) {
     constexpr double LONGEST = 600.0;    // s; tyle utworu wystarczy
+    constexpr double BASS_REST = 1.0;    // s; tyle moze trwac przerwa w linii basu
     constexpr float QUIET = -28.0f;      // dB; dalej nuta juz wybrzmiala
     constexpr double BASS_TOP = 57.0;    // srednia wysokosc; wyzej gra melodie takze instrument basowy
-    struct Heard { SongFacts::Key part; bool inner = false; double key = 0.0, audible = 0.0, top = 0.0, plays = 0.0; };
+    struct Heard { SongFacts::Key part; bool inner = false; double key = 0.0, audible = 0.0, top = 0.0, plays = 0.0, underBass = 0.0; };
 
     std::vector<Heard> notes;
     std::map<SongFacts::Key, PulseUse> pulses;
@@ -72,6 +73,7 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
     arranger->know(known);
     const int port = file.mainPort();
     size_t next = 0;
+    double lastBass = -BASS_REST;
     const double length = std::min(file.duration, LONGEST);
     for (long t = 0; t < static_cast<long>(length * Arranger::TICK_RATE) + 1; t++) {
         for (; next < file.events.size() && file.events[next].seconds * Arranger::TICK_RATE < static_cast<double>(t) + 0.5; next++) {
@@ -80,6 +82,8 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
             e.status == 0xF0 ? arranger->sysEx(e.sysex) : arranger->midiMessage(e.status, e.d1, e.d2);
         }
         arranger->tick();
+        const double seconds = static_cast<double>(t) / Arranger::TICK_RATE;
+        if (std::ranges::any_of(arranger->playing(), [](const Note& n) { return n.sounding && Router::isBass(n); })) lastBass = seconds;
         std::vector<SongFacts::Key> now;
         std::map<SongFacts::Key, int> plays;
         for (const Note& n : arranger->playing()) {
@@ -89,7 +93,7 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
             if (static_cast<size_t>(n.id) > notes.size()) notes.resize(static_cast<size_t>(n.id));
             Heard& h = notes[static_cast<size_t>(n.id) - 1];
             if (h.audible == 0.0) h.part = {n.channel, n.program}, h.inner = n.layer > 0, h.key = n.key;
-            h.audible += 1.0, h.top += n.top, h.plays += n.voice >= 0;
+            h.audible += 1.0, h.top += n.top, h.plays += n.voice >= 0, h.underBass += seconds - lastBass < BASS_REST;
             if (!onPulse) continue;
             PulseUse& use = pulses[h.part];
             use.notes += 1.0, use.keys += n.key;
@@ -104,19 +108,19 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
         }
     }
 
-    struct Total { double key = 0.0, top = 0.0; std::array<double, 2> audible{}, plays{}; }; // [0] najwyzsze nuty akordow i nuty pojedyncze, [1] dalsze
+    struct Total { double key = 0.0, top = 0.0, underBass = 0.0; std::array<double, 2> audible{}, plays{}; }; // [0] najwyzsze nuty akordow i nuty pojedyncze, [1] dalsze
     std::map<SongFacts::Key, Total> totals;
     for (const Heard& h : notes) {
         if (h.audible == 0.0) continue;
         Total& p = totals[h.part];
-        p.key += h.key * h.audible, p.top += h.top, p.audible[h.inner] += h.audible, p.plays[h.inner] += h.plays;
+        p.key += h.key * h.audible, p.top += h.top, p.underBass += h.underBass, p.audible[h.inner] += h.audible, p.plays[h.inner] += h.plays;
     }
     SongFacts facts;
     facts.isMt32 = known.isMt32;
     for (const auto& [key, p] : totals) {
         const double all = p.audible[0] + p.audible[1];
         const auto fits = [&p](size_t i) { return p.audible[i] > 0.0 ? static_cast<float>(p.plays[i] / p.audible[i]) : 0.5f; };
-        facts[key] = {.leads = static_cast<float>(p.top / all), .fits = fits(0), .innerFits = fits(1), .bass = p.key / all <= BASS_TOP};
+        facts[key] = {.leads = static_cast<float>(p.top / all), .fits = fits(0), .innerFits = fits(1), .bass = p.key / all <= BASS_TOP, .underBass = static_cast<float>(p.underBass / all)};
     }
     chooseWidths(pulses, counts, facts);
     return facts;

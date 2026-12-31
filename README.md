@@ -54,7 +54,7 @@ Vibrato starts at another phase than in the plugin, and FamiTracker's vibrato at
 
 **One bass, one waveform.** While another note of the same bass instrument sounds, a bass note does not move to a pulse; it is left out. Otherwise a bass with an echo (the Kahoot lobby music) mixes triangle and pulse.
 
-**Triangle without a bass.** When no bass instrument sounds, notes up to D3 of the other instruments want the triangle. Saw instruments keep the saw, or their line would have a hole in every rest of the bass. Guitars do not want it either: their riffs fill the rests of the bass, and would change waveform every few notes.
+**Triangle without a bass.** When no bass instrument sounds, notes up to D3 of the other instruments want the triangle. With the file known, a low part keeps one waveform instead of splitting a riff in two: if it mostly plays alone it is the bass, and its lowest notes above D3 take the triangle too; if a bass line accompanies it at least half of the time, it stays on the pulses also in the rests of the bass (score +0.004 +-0.007 on songs with such parts, +0.012 +-0.006 on others). Saw instruments keep the saw, or their line would have a hole in every rest of the bass. Guitars do not want it either: their riffs fill the rests of the bass, and would change waveform every few notes.
 
 **Bass an octave up.** In the basses of Sound Canvas VA the ear hears the second harmonic 1 to 14 dB louder than the fundamental, and the triangle has no even harmonics at all. So the General MIDI basses (33-40, contrabass, tuba, Bass & Lead) sound an octave higher, on every channel, so that a line does not change octave with its channel.
 
