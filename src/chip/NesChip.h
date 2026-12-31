@@ -101,7 +101,7 @@ public:
         setTriangle(s.triangle.on, s.triangle.period);
         setNoise(s.noise.volume, s.noise.period, s.noise.shortMode);
         switch (s.dpcm) {
-        case ChipState::Dpcm::Play: playSample(s.sample, s.sampleRate); break;
+        case ChipState::Dpcm::Play: setSampleLevel(s.level), playSample(s.sample, s.sampleRate); break;
         case ChipState::Dpcm::Stop: stopSample(); break;
         case ChipState::Dpcm::Level: setSampleLevel(s.level); break;
         case ChipState::Dpcm::None: break;

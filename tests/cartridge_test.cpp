@@ -69,6 +69,7 @@ bool compare(const char* name, const std::vector<Write>& writes, const Take& tak
             samples += writes[next].address == 0x4015 && writes[next].value == 0x1F;
         }
         expectedSamples += take.chip[k].dpcm == ChipState::Dpcm::Play;
+        if (take.chip[k].dpcm == ChipState::Dpcm::Play && now.at(0x4011) != take.chip[k].level) wrong++, where["poziom probki"]++;
         if (const char* channel = now.differs(take.chip[k])) wrong++, where[channel]++;
     }
     // Rozrzut zapisow wewnatrz taktu: sprawdza, czy odtwarzacz nadaza.

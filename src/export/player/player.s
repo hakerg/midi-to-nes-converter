@@ -35,6 +35,7 @@ PERIOD_LO   = $E500        ; okresy 96 klawiszy: pulse, potem pila
 PERIOD_HI   = $E560
 SAW_LO      = $E5C0
 SAW_HI      = $E620
+SMP_LEVEL   = $E680        ; poziom licznika na poczatku probki
 PALETTE     = $E700
 SCREEN      = $E800        ; nieruchoma czesc ekranu, 1 KB
 
@@ -485,6 +486,8 @@ w7:     lsr changed
 .else
         sta $C000
 .endif
+        lda SMP_LEVEL,x
+        sta $4011
         lda SMP_RATE,x
         sta $4010
         lda SMP_ADDR,x

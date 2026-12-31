@@ -99,7 +99,7 @@ int main() {
     compare("pila VRC6", reference([&](APU&, VRC6Audio& v) { v.writeReg(0xB000, 30); v.writeReg(0xB001, 0x21); v.writeReg(0xB002, 0x81); }),
             ours([&](NesChip& c) { c.setSaw(30, 0x121); }), 0.03);
     // Probka DPCM: dluga, zeby wypelniala okno pomiaru
-    const auto loop = dpcm::encode({{&samples::TIMPANI, 0, 0, 0}});
+    const auto& loop = dpcm::encode({{&samples::TIMPANI, 0, 0, 0}}).data;
     compare("dpcm", reference([&](APU& a, VRC6Audio&) { w(a, {{0x4010, 8}, {0x4012, 0}, {0x4013, 0xFF}, {0x4015, 0x1F}}); }, loop),
             ours([&](NesChip& c) { c.playSample(loop, 8); }), 0.05);
     std::printf(failures ? "NIEUDANE: %d\n" : "wszystko zgodne\n", failures);

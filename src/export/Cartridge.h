@@ -222,6 +222,7 @@ private:
             fixed[detail::at(0xE180) + i] = static_cast<uint8_t>(where % detail::BANK / 64);
             fixed[detail::at(0xE200) + i] = static_cast<uint8_t>((size - 1) / 16);
             fixed[detail::at(0xE280) + i] = s.rate;
+            fixed[detail::at(0xE680) + i] = s.level;
         }
     }
 };

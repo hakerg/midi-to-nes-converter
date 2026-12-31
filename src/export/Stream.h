@@ -11,7 +11,7 @@ namespace stream {
 
 struct Sample {
     std::span<const uint8_t> data;
-    uint8_t rate = 0;
+    uint8_t rate = 0, level = 0; // level: licznik na poczatku
 };
 
 struct Chapter {
@@ -115,7 +115,7 @@ private:
         for (size_t i = 0; i < samples.size(); i++)
             if (samples[i].data.data() == s.sample.data() && samples[i].rate == s.sampleRate) return static_cast<uint8_t>(i);
         if (samples.size() >= MAX_SAMPLES) throw std::runtime_error("the song uses too many different drum samples");
-        samples.push_back({s.sample, s.sampleRate});
+        samples.push_back({s.sample, s.sampleRate, s.level});
         return static_cast<uint8_t>(samples.size() - 1);
     }
 

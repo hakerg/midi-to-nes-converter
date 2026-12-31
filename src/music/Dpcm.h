@@ -80,7 +80,13 @@ struct Detail {
 };
 inline constexpr std::array DETAILS = {Detail{}, Detail{2, 8, 0.06f}, Detail{3, 16, 0.12f}, Detail{4, 33, 0.25f}, Detail{4, 1, 9.0f}, Detail{8, 1, 9.0f}, Detail{8, 1, 9.0f, true}, Detail{16, 1, 9.0f, true}};
 
-inline std::vector<uint8_t> convert(const std::vector<Layer>& layers) {
+struct Bits {
+    std::vector<uint8_t> data;
+    uint8_t start = REST; // poziom licznika, od ktorego probka sie zaczyna
+    size_t size() const { return data.size(); }
+};
+
+inline Bits convert(const std::vector<Layer>& layers) {
     struct Voice { const RawSound* sound; double at, step, end; float gain; };
     std::vector<Voice> voices;
     double bits = 0.0;
@@ -98,28 +104,29 @@ inline std::vector<uint8_t> convert(const std::vector<Layer>& layers) {
         }
         return sum * static_cast<float>(std::min(1.0, (total - bit) / fade));
     };
-    std::vector<uint8_t> out;
-    out.reserve(static_cast<size_t>(bytes));
-    // Ogon zaczyna sie tam, gdzie stoi licznik po przerwanej probce; poza tym na srodku.
+    // Ogon przerwanej probki zaczyna sie mniej wiecej tam, gdzie stanal licznik; poza tym na srodku.
     int level = REST + 2 * static_cast<int>(std::lround(std::clamp(wave(0.0), -62.0f, 62.0f) / 2.0f));
+    Bits made{{}, static_cast<uint8_t>(level)};
+    std::vector<uint8_t>& out = made.data;
+    out.reserve(static_cast<size_t>(bytes));
     for (int i = 0; i < bytes * 8; i++) {
         if (i % 8 == 0) out.push_back(0);
         const bool up = REST + wave(static_cast<double>(i + 1)) > static_cast<float>(level);
         if (up ? level < 126 : level > 1) level += up ? 2 : -2;
         out.back() = static_cast<uint8_t>(out.back() | up << (i & 7));
     }
-    return out;
+    return made;
 }
 
 // Raz zrobiona probka zostaje w pamieci: eksport rozpoznaje ja po adresie.
-inline std::span<const uint8_t> encode(std::vector<Layer> layers) {
+inline const Bits& encode(std::vector<Layer> layers) {
     static std::mutex guard;
-    static std::map<std::vector<Layer>, std::unique_ptr<const std::vector<uint8_t>>> ready;
+    static std::map<std::vector<Layer>, std::unique_ptr<const Bits>> ready;
     std::ranges::sort(layers);
     const std::scoped_lock lock(guard);
-    auto& made = ready[layers];
-    if (!made) made = std::make_unique<const std::vector<uint8_t>>(convert(layers));
-    return *made;
+    auto& bits = ready[layers];
+    if (!bits) bits = std::make_unique<const Bits>(convert(layers));
+    return *bits;
 }
 
 } // namespace dpcm

@@ -55,8 +55,7 @@ public:
             makeInstruments();
             if (macroBytes() <= MACRO_BYTES || longest < 24) break;
         }
-        for (const int jump : {2, 4, 8, 16, 32, 1000}) // zwykle wystarcza pierwszy; za duzo wersji probek: licznik moze przeskoczyc na poczatku dalej
-            if (writeSamples(jump)) break;
+        writeSamples();
         for (size_t c = 0; c < ftm::CHANNELS; c++) {
             if (c == ftm::Dpcm) continue;
             writeChannel(c);
@@ -157,7 +156,7 @@ private:
     static TakeOptions takeOptions(const FamiTrackerOptions& o) {
         TakeOptions t;
         t.tickRate = o.grid.hz, t.vrc6 = o.vrc6, t.detune = o.detune, t.progress = o.progress;
-        t.mostSamples = MOST_SAMPLES, t.joins = true;
+        t.mostSamples = MOST_SAMPLES;
         return t;
     }
     static size_t channelOf(size_t voice) {
@@ -469,7 +468,6 @@ private:
     // --- DPCM ---
     // We wtyczce poziom DPCM wraca po probce na srodek. FamiTracker tego nie robi: poziom zostaje, gdzie skonczyl sie beben, zmienia
     // glosnosc trojkata i szumu, a nastepne uderzenie skacze na srodek z trzaskiem. Dlatego kazda probka sama wraca lagodnie na srodek.
-    // Uderzenie, ktore przerywa inne, gra wersje probki zaczynajaca sie od poziomu, na ktorym licznik wlasnie stoi, wiec bez skoku.
     static constexpr size_t MOST_BYTES = 4081; // w probce
     static constexpr size_t MOST_SAMPLES = 64; // w module
     static int stepped(int level, bool up) { return up ? level + (level < 126 ? 2 : 0) : level - (level > 1 ? 2 : 0); }
@@ -500,62 +498,34 @@ private:
         }
     }
 
-    struct Level { // poziom DPCM w module
-        const std::vector<uint8_t>* data = nullptr;
-        double from = 0.0, perTick = 0.0; // takt poczatku, bitow na takt
-        size_t bit = 0;
-        int value = ftm::DPCM_REST;
-        void play(const std::vector<uint8_t>& sample, long tick, double bits, int start) {
-            data = &sample, from = static_cast<double>(tick), perTick = bits, bit = 0, value = start;
-        }
-        int at(long tick) {
-            if (!data) return value;
-            const auto end = std::min(data->size() * 8, static_cast<size_t>(std::max(0.0, (static_cast<double>(tick) - from) * perTick)));
-            for (; bit < end; bit++) value = stepped(value, (*data)[bit >> 3] >> (bit & 7) & 1);
-            return value;
-        }
-        void stop(long tick) { at(tick), data = nullptr; }
-    };
-
-    // Kazde uderzenie gra swoja probke w wersji, ktorej poczatek lezy najwyzej `most` krokow od obecnego poziomu licznika.
-    // false: nie zmiescily sie w module.
-    bool writeSamples(int most) {
-        cells[ftm::Dpcm].assign(cells[ftm::Dpcm].size(), {});
-        module.samples.clear(), crowded.clear();
-        info.notes = info.lost = info.moved = info.delayed = 0;
-        bool room = true;
-        struct Version { const uint8_t* sample; int rate, start, key; }; // start: poziom licznika
-        std::vector<Version> versions;
-        std::map<int, std::vector<uint8_t>> played;                 // klawisz -> bajty; adresy sie nie zmieniaja
-        std::map<const uint8_t*, std::string> soundOf;              // nazwa glownego dzwieku; kolejne odmiany (glosnosc, ogony) maja numery
+    void writeSamples() {
+        std::map<std::pair<const uint8_t*, int>, int> keyOf; // probka i predkosc
+        std::map<const uint8_t*, std::string> soundOf;       // nazwa glownego dzwieku; kolejne odmiany (glosnosc, ogony) maja numery
         std::map<std::string, int> variants;
-        std::map<const uint8_t*, std::string> names;
         ftm::Instrument kit;
         kit.name = "DPCM drums";
-        Level level;
         long before = -1;
         const auto hit = [&](size_t row, long tick, const ChipState& c, const DrumSound& s) {
-            const int now = level.at(tick), start = std::abs(now - ftm::DPCM_REST) <= most ? ftm::DPCM_REST : now;
-            const auto jump = [&](const Version& v) { return v.sample == c.sample.data() && v.rate == c.sampleRate ? std::abs(v.start - now) : 1001; };
-            auto v = std::ranges::min_element(versions, {}, jump);
-            if (v == versions.end() || jump(*v) > most) {
-                if (module.samples.size() >= MOST_SAMPLES) return void(room = false);
-                int k = std::clamp((s.program >= 0 ? s.key : s.setupKey ? s.setupKey : s.key) - 24 + (start != ftm::DPCM_REST ? 36 : 0), 0, ftm::NOTES - 1);
-                for (int tries = 0; kit.keys.contains(k) && tries < ftm::NOTES; tries++) k = (k + 1) % ftm::NOTES; // klawisz perkusji GM, a gdy zajety, nastepny wolny
+            const std::pair id{c.sample.data(), static_cast<int>(c.sampleRate)};
+            if (!keyOf.contains(id)) {
                 const std::string sound = nameOf(s);
-                if (soundOf.try_emplace(c.sample.data(), sound).second) {
-                    const int number = ++variants[sound];
-                    names[c.sample.data()] = sound + (number > 1 ? " " + std::to_string(number) : "");
+                if (module.samples.size() >= MOST_SAMPLES) { // nie ma juz miejsca: zagra podobna, ta sama nazwa
+                    const auto like = std::ranges::find_if(keyOf, [&](const auto& k) { return soundOf[k.first.first] == sound; });
+                    if (like == keyOf.end()) return void(info.lost++);
+                    const int k = like->second;
+                    keyOf[id] = k;
+                } else { // klawisz perkusji GM (z ogonem innego uderzenia trzy oktawy wyzej), a gdy zajety, nastepny wolny
+                    int k = std::clamp((s.program >= 0 ? s.key : s.setupKey ? s.setupKey : s.key) - 24 + (c.level != ftm::DPCM_REST ? 36 : 0), 0, ftm::NOTES - 1);
+                    while (kit.keys.contains(k)) k = (k + 1) % ftm::NOTES;
+                    const int number = soundOf.try_emplace(c.sample.data(), sound).second ? ++variants[sound] : variants[sound];
+                    ftm::Sample out{sound + (number > 1 ? " " + std::to_string(number) : ""), returning(c.sample, c.sampleRate, c.level)};
+                    const auto same = std::ranges::find_if(module.samples, [&](const ftm::Sample& x) { return x.data == out.data; });
+                    kit.keys[k] = {static_cast<int>(same - module.samples.begin()), c.sampleRate, c.level};
+                    if (same == module.samples.end()) module.samples.push_back(std::move(out));
+                    keyOf[id] = k;
                 }
-                ftm::Sample out{names[c.sample.data()] + (start != ftm::DPCM_REST ? " (from " + std::to_string(start) + ")" : ""), returning(c.sample, c.sampleRate, start)};
-                played[k] = out.data;
-                const auto same = std::ranges::find_if(module.samples, [&](const ftm::Sample& x) { return x.data == out.data; });
-                kit.keys[k] = {static_cast<int>(same - module.samples.begin()), c.sampleRate, start};
-                if (same == module.samples.end()) module.samples.push_back(std::move(out));
-                v = versions.insert(versions.end(), {c.sample.data(), static_cast<int>(c.sampleRate), start, k});
             }
-            place(ftm::Dpcm, row, tick, v->key, 0);
-            level.play(played[v->key], tick, NesChip::CPU_CLOCK / NesChip::DMC_PERIODS[static_cast<size_t>(c.sampleRate)] / grid.hz, v->start);
+            place(ftm::Dpcm, row, tick, keyOf[id], 0);
         };
         for (size_t t = 0; t < take.chip.size(); t++) {
             const ChipState& c = take.chip[t];
@@ -564,7 +534,7 @@ private:
             const size_t row = grid.rowAt(tick);
             Cell& cell = cells[ftm::Dpcm][row];
             if (c.dpcm == ChipState::Dpcm::Stop) {
-                if (cell.empty()) cell.note = ftm::RELEASE, level.stop(grid.rows[row].tick);
+                if (cell.empty()) cell.note = ftm::RELEASE;
                 continue;
             }
             const DrumSound& s = take.hits[static_cast<size_t>(take.ticks[t].sample)].sound;
@@ -581,13 +551,11 @@ private:
         }
         // Do pierwszego uderzenia FamiTracker trzyma poziom 0. === dlatego, ze jego odtwarzacz NSF bez zadnej nuty na poczatku zeruje poziom.
         if (Cell& first = cells[ftm::Dpcm][0]; !first.note) first.note = ftm::RELEASE, add(first, ftm::Dac, ftm::DPCM_REST);
-        if (!room) return false;
-        if (kit.keys.empty()) return true;
+        if (kit.keys.empty()) return;
         const int at = static_cast<int>(module.instruments.size());
         for (Cell& c : cells[ftm::Dpcm])
             if (c.note && c.note < ftm::RELEASE) c.instrument = at;
         module.instruments.push_back(std::move(kit));
-        return true;
     }
 
     void place(size_t channel, size_t row, long tick, int note, int instrument) {

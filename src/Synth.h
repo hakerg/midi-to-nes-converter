@@ -108,7 +108,10 @@ private:
         out.level = static_cast<uint8_t>(chip.sampleLevel());
         if (hit.hitId != lastSample && hit.sound) {
             out.dpcm = ChipState::Dpcm::Play;
-            out.sample = dpcm::encode(arranger.sampleMix());
+            // Licznik zaczyna kazda probke od jej poziomu. Inaczej male odchylki po przerwanych probkach sumowaly sie i zmienialy
+            // glosnosc trojkata i szumu. Skok ginie w poczatku uderzenia.
+            const dpcm::Bits* bits = &dpcm::encode(arranger.sampleMix());
+            out.sample = bits->data, out.level = bits->start;
             out.sampleRate = 15;
         } else if (!hit.sound && chip.samplePlaying()) {
             out.dpcm = ChipState::Dpcm::Stop;

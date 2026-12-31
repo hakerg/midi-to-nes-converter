@@ -35,5 +35,5 @@ struct ChipState {
     Dpcm dpcm = Dpcm::None;
     std::span<const uint8_t> sample; // Play
     uint8_t sampleRate = 0;          // Play
-    uint8_t level = 0;               // poziom $4011; przy Level nowy, poza tym obecny
+    uint8_t level = 0;               // poziom $4011; przy Level nowy, przy Play ten, od ktorego zaczyna sie probka, poza tym obecny
 };

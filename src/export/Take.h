@@ -22,7 +22,6 @@ struct TakeOptions {
     float gain = 0.7f;
     // Najwiecej roznych probek DPCM i ich bajtow. Gdy jest wiecej, utwor gra jeszcze raz z prostszym miksem.
     size_t mostSamples = 1000000, mostSampleBytes = 1000000000;
-    bool joins = false;           // probka, ktora przerywa inna, liczy sie osobno dla kazdego poziomu licznika (FamiTracker)
     std::function<bool(double)> progress; // 0..1; false przerywa
 };
 
@@ -53,20 +52,17 @@ struct Take {
         const SongFacts song = listen(file, o.vrc6);
         for (const dpcm::Detail& detail : dpcm::DETAILS) {
             play(file, o, song, detail);
-            const auto [count, bytes] = samplesUsed(o.joins);
+            const auto [count, bytes] = samplesUsed();
             if (count <= o.mostSamples && bytes <= o.mostSampleBytes) break;
         }
     }
 
-    std::pair<size_t, size_t> samplesUsed(bool joins) const { // ile i ile bajtow
-        std::set<std::pair<const uint8_t*, int>> found;
+    std::pair<size_t, size_t> samplesUsed() const { // ile i ile bajtow
+        std::set<const uint8_t*> found;
         size_t bytes = 0;
-        double end = 0.0; // takt, w ktorym konczy sie ostatnia probka
         for (size_t t = 0; t < chip.size(); t++) {
             if (chip[t].dpcm != ChipState::Dpcm::Play) continue;
-            const auto now = static_cast<double>(t);
-            if (found.insert({chip[t].sample.data(), joins && now < end ? chip[t].level / 8 : 8}).second) bytes += (chip[t].sample.size() + 63) / 64 * 64;
-            end = now + static_cast<double>(chip[t].sample.size() * 8) / dpcm::RATE * tickRate;
+            if (found.insert(chip[t].sample.data()).second) bytes += (chip[t].sample.size() + 63) / 64 * 64;
         }
         return {found.size(), bytes};
     }

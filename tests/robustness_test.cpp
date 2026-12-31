@@ -348,6 +348,8 @@ static bool samplesMix() {
     simple.detail = dpcm::DETAILS.back();
     hit(simple, 36, 100), simple.tick(), hit(simple, 45, 100), simple.tick();
     ok &= size(simple) == 1;
+    const dpcm::Bits &fresh = dpcm::encode(one.sampleMix()), &tail = dpcm::encode({{one.sampleMix()[0].sound, 0, 0, 40}});
+    ok &= fresh.start == dpcm::REST && tail.start != dpcm::REST; // ogon zaczyna sie w srodku fali
     hit(a, 62, 100), a.tick();
     ok &= size(a) == 3; // ten sam beben zastepuje siebie
     for (int i = 0; i < 480; i++) a.tick();
@@ -359,8 +361,8 @@ static bool samplesMix() {
     for (Arranger* x : {&loud, &soft, &low}) x->tick();
     const dpcm::Layer l = loud.sampleMix()[0], s = soft.sampleMix()[0], w = low.sampleMix()[0];
     ok &= std::abs(s.decibels - std::max(l.decibels - 12, s.sound->quietest)) <= 1 && w.cents == l.cents - 900 && l.milliseconds == 0;
-    const auto bytes = dpcm::encode({l});
-    ok &= bytes.size() % 16 == 1 && bytes.size() <= dpcm::MOST_BYTES && bytes.data() == dpcm::encode({l}).data() && bytes.data() != dpcm::encode({s}).data();
+    const auto& bytes = dpcm::encode({l}).data;
+    ok &= bytes.size() % 16 == 1 && bytes.size() <= dpcm::MOST_BYTES && bytes.data() == dpcm::encode({l}).data.data() && bytes.data() != dpcm::encode({s}).data.data();
 
     Arranger faint, silent;
     silent.midiMessage(0xB9, 7, 0);
