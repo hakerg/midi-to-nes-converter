@@ -136,7 +136,7 @@ int wmain(int argc, wchar_t** argv) {
         }
         check(power[0] > 0.0f && power[1] > 1.5f * power[0], "przelacznik VRC6 nic nie zmienia");
     }
-    for (const uint8_t key : {52, 57, 69}) { // ten sam dzwiek na dwoch kanalach dudni; od ok. 320 Hz krok timera ma ponad 5 centow, wiec oba stroja
+    for (const uint8_t key : {52, 57, 71, 86}) { // ten sam dzwiek na dwoch kanalach dudni; bardzo wysoko krok timera jest za duzy, wiec oba stroja
         float swing[2] = {};
         for (const int on : {0, 1}) {
             Plugin a(dll);
@@ -153,7 +153,7 @@ int wmain(int argc, wchar_t** argv) {
             swing[on] = 10.0f * std::log10(high / low);
         }
         std::cout << "detune, klawisz " << int(key) << ": wahanie glosnosci " << swing[0] << " dB bez, " << swing[1] << " dB z\n";
-        check(key < 64 ? swing[1] > swing[0] + 1.5f : swing[1] == swing[0], key < 64 ? "Detune nic nie zmienia" : "wysokie dzwieki nie stroja");
+        check(key < 80 ? swing[1] > swing[0] + 1.5f : swing[1] == swing[0], key < 80 ? "Detune nic nie zmienia" : "wysokie dzwieki nie stroja");
     }
     { // nuta brzmi od razu i cichnie po puszczeniu
         Plugin a(dll);

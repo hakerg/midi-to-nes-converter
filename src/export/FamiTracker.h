@@ -758,7 +758,7 @@ private:
         const float cents = 100.0f * ((std::abs(bend) > 0.6f ? target : pitch(middle)) - static_cast<float>(p.note));
         const int base = periodOf(s.voice, p.note);
         const auto units = [&](float c) { return std::clamp(static_cast<int>(std::lround(exactPeriod(s.voice, static_cast<double>(p.note) + c / 100.0))) - base, -127, 127); };
-        const int apartSteps = Synth::detuneSteps(base, middle.detune);
+        const int apartSteps = timer::detuneSteps(exactPeriod(s.voice, static_cast<double>(p.note) + (std::abs(cents) < FEW_CENTS ? 0.0 : cents / 100.0)), middle.detune);
         const int fine = std::clamp(0x80 - (std::abs(cents) < FEW_CENTS ? 0 : units(cents)) - apartSteps, 0, 0xFF);
         const double apart = std::abs(1200.0 * std::log2((base + 0x80 - fine + 1.0) / std::max(1.0, base + 0x80 - p.fine + 1.0)));
         if (fine != p.fine && (apart >= FEW_CENTS || fine == 0x80 || apartSteps != p.apart)) add(cell, ftm::FinePitch, p.fine = fine), p.apart = apartSteps;

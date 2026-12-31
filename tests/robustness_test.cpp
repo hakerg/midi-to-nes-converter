@@ -553,10 +553,11 @@ static bool loudestIsInTune() {
     return ok && detune(2) == 0.0f && std::abs(detune(1)) > 4.9f && std::abs(detune(0)) > 4.9f && detune(0) != detune(1);
 }
 
-// Odstrojenie to cale kroki timera w granicach 5 centow; wyzej, gdzie krok jest wiekszy, oba kanaly stroja. Reaguje tez na pitch bend.
+// Odstrojenie to cale kroki timera w granicach 5 centow, a wyzej jeden krok. Dopiero tam, gdzie i on jest za duzy, oba kanaly stroja.
+// Oba leza blisko wlasciwej wysokosci. Reaguje tez na pitch bend.
 static bool detuneIsSmall() {
     bool ok = true;
-    for (const int key : {36, 48, 60, 66, 72, 84}) {
+    for (const int key : {36, 48, 60, 66, 71, 72, 84}) {
         Synth s;
         s.init(24000);
         std::vector<float> out(100);
@@ -573,7 +574,9 @@ static bool detuneIsSmall() {
         ok &= std::abs(apart() - 200.0) < 8.0;
         s.midiMessage(0xE1, 0, 0); // dwa poltony w dol: teraz ten sam dzwiek
         const double same = apart();
-        ok &= key <= 60 ? same > 1.0 && same <= 5.1 : same == 0.0;
+        ok &= key <= 60 ? same > 1.0 && same <= 7.0 : key <= 72 ? same > 5.0 && same < 10.0 : same == 0.0;
+        for (size_t v = 0; v < SAW; v++)
+            if (s.arranger.voices[v].noteId) ok &= std::abs(1200.0 * std::log2((s.period(v) + 1.0) / (timer::exactPeriod(v, static_cast<float>(key)) + 1.0))) <= timer::COARSE;
     }
     return ok;
 }

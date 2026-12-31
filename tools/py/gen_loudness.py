@@ -28,9 +28,10 @@ for p in NOISE: # jak uderzenia nizej
 for p in range(128):
     if str(p) in nes and (table[p][0] in ('Pulse', 'Saw') or p in NOISE): # te gra szum albo DPCM
         g = gain[p] + np.clip(error[p], -15, 15); mid = np.median(g[1:7][S[p][1:7] > 20]); g = np.clip(g, mid - 6, mid + 6) # poza zakresem instrumentu SCVA bywa cichy
-        q = np.pad(g, 1, 'edge'); gain[p] = np.clip((q[:-2] + 2 * q[1:-1] + q[2:]) / 4, -20, 8)
-# Glosnosc samych fal: potrzebna, gdy instrument gra na innej niz swoja. Wzorce to brzmienia podtrzymywane.
-waves = [N[p] - before[p] for p in (56, 16, 80, 81, 38)] if '56' in nes else old['WAVE_LOUDNESS']
+        gain[p] = np.clip(g, -20, 8) # bez wygladzania: ono samo dawalo do 5 fonow bledu na skrajnych oktawach
+# Glosnosc samych fal: potrzebna, gdy instrument gra na innej niz swoja. Pierwszy raz wedlug brzmien podtrzymywanych. Krzywe w tablicy
+# sa dokladniejsze (dopasowane do 36 instrumentow, z ktorych kazdy gral na kazdej szerokosci), wiec zostaja.
+waves = old['WAVE_LOUDNESS'] if 'WAVE_LOUDNESS' in old else [N[p] - before[p] for p in (56, 16, 80, 81, 38)]
 # Werbel i talerze graja na szumie i DPCM naraz: pomiar i korekta obejmuja calosc, a proporcje warstw ustala DrumMap.h.
 drum = np.array(old['DRUM_GAIN'] if len(old.get('DRUM_GAIN', ())) == len(KITS) else np.zeros((len(KITS), 61)))
 errors = {k: np.minimum(*(np.array(ref[a + str(128 + k)]) - np.array(nes[a + str(128 + k)]) + more for a, more in (('', 0), ('K', SPARE)))) for k in KITS} if nes else {}

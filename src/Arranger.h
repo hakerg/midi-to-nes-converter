@@ -1,4 +1,5 @@
 #pragma once
+#include "chip/Timer.h"
 #include "midi/MidiState.h"
 #include "music/DrumMap.h"
 #include "music/Loudness.h"
@@ -362,8 +363,9 @@ private:
         }
     }
 
-    // Ten sam dzwiek na kilku kanalach, takze w roznych oktawach: najglosniejszy stroi dokladnie, drugi jest odrobine wyzej, a
-    // trzeci nizej, wiec sie nie zlewaja ani nie znosza. Ustala sie to od nowa, gdy nuta wchodzi, znika albo zmienia
+    // Ten sam dzwiek na kilku kanalach, takze w roznych oktawach: najglosniejszy gra na najblizszym okresie timera, drugi po drugiej
+    // stronie wlasciwej wysokosci (gdy tamten wypada za nisko, to wyzej), a trzeci znow po tej samej. Tak najmniejsze odstrojenie
+    // wystarcza, zeby sie nie zlewaly ani nie znosily. Ustala sie to od nowa, gdy nuta wchodzi, znika albo zmienia
     // wysokosc inaczej niz przez vibrato i portamento; brzmiaca przestraja sie plynnie.
     static constexpr float KEEP_TUNED = 2.0f; // dB przewagi, by rownie glosne dzwieki nie zamienialy sie co chwile
     static constexpr float RETUNE = 50.0f;    // centy na sekunde
@@ -390,15 +392,14 @@ private:
 
     void chooseDetune(const std::vector<std::pair<float, Note*>>& order, size_t place) const {
         Note& n = *order[place].second;
-        n.detuneSide = 0;
-        for (const int side : {0, 1, -1}) {
-            const bool taken = std::any_of(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(place), [&](const auto& o) { // glosniejsze juz wybraly
-                return o.second->detuneSide == side && std::abs(std::remainder(o.second->steady - n.steady, 12.0f)) < 0.3f;
-            });
-            if (taken) continue;
-            n.detuneSide = side;
-            break;
-        }
+        const auto sameTone = [&](int side) -> const Note* { // glosniejsze juz wybraly
+            for (size_t i = 0; i < place; i++)
+                if (const Note& o = *order[i].second; o.detuneSide == side && std::abs(std::remainder(o.steady - n.steady, 12.0f)) < 0.3f) return &o;
+            return nullptr;
+        };
+        const Note* leader = sameTone(0);
+        const int other = leader && !timer::isFlat(static_cast<size_t>(leader->voice), leader->steady + static_cast<float>(leader->shift)) ? -1 : 1;
+        n.detuneSide = !leader ? 0 : !sameTone(other) ? other : !sameTone(-other) ? -other : 0;
         n.detuneTo = static_cast<float>(n.detuneSide) * (detune ? DETUNE : 0.0f);
         if (!isTuned(n)) n.detune = n.detuneTo; // nowa nuta od razu stroi, jak trzeba
     }

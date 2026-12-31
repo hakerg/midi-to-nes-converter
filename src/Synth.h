@@ -62,24 +62,7 @@ public:
         }
     }
 
-    // Odstrojenie to tylko cale kroki timera, ktore mieszcza sie w `cents`. Gdy juz jeden jest wiekszy, dzwiek stroi.
-    static int detuneSteps(double period, float cents) {
-        return -static_cast<int>(static_cast<double>(cents) * (period + 1.0) / CENTS + std::copysign(0.01, cents));
-    }
-
 private:
-    static constexpr double CENTS = 1731.23; // 1200 / ln 2
-    static constexpr double PULSE_CLOCK = NesChip::CPU_CLOCK / 16.0;
-    static constexpr double TRIANGLE_CLOCK = NesChip::CPU_CLOCK / 32.0;
-    static constexpr double SAW_CLOCK = NesChip::CPU_CLOCK / 14.0;
-
-    static double periodFor(double clock, float pitch, int maxPeriod) {
-        double p = clock / (440.0 * std::exp2((static_cast<double>(pitch) - 69.0) / 12.0)) - 1.0;
-        while (p > maxPeriod + 0.5) // ponizej zasiegu rejestru: oktawa wyzej
-            p = (p + 1.0) / 2.0 - 1.0;
-        return std::max(0.0, p);
-    }
-
     static uint8_t volumeOf(float amplitude) { // cicha nuta gra najcichszym stopniem, zamiast znikac
         return static_cast<uint8_t>(amplitude <= 0.0f ? 0 : std::clamp(static_cast<int>(std::lround(amplitude * 15.0f)), 1, 15));
     }
@@ -90,9 +73,8 @@ private:
             const Voice& v = arranger.voices[i];
             if (v.noteId == 0)
                 continue;
-            const double clock = i == SAW ? SAW_CLOCK : i == TRIANGLE ? TRIANGLE_CLOCK : PULSE_CLOCK;
-            const int longest = i == PULSE1 || i == PULSE2 || i == TRIANGLE ? 0x7FF : 0xFFF;
-            periods[i] = static_cast<uint16_t>(std::clamp(static_cast<int>(std::lround(periodFor(clock, v.pitch, longest))) + detuneSteps(periodFor(clock, v.pitch, longest), v.detune), 0, longest));
+            const double exact = timer::exactPeriod(i, v.pitch);
+            periods[i] = static_cast<uint16_t>(std::clamp(static_cast<int>(std::lround(exact)) + timer::detuneSteps(exact, v.detune), 0, timer::longest(i)));
         }
         for (size_t i = 0; i < 2; i++) {
             const Voice& v = arranger.voices[PULSE1 + i];
