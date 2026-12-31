@@ -66,7 +66,7 @@ Vibrato starts at another phase than in the plugin, and FamiTracker's vibrato at
 
 **Without VRC6** the same rules use two pulses and the triangle. Saw instruments play on a pulse.
 
-**Volume is not the router's business.** Leading, or being the highest, makes a note more likely to get a channel, never louder. The balance is set for instruments, drums and the triangle, and is the same in every song. Every held note sinks by 8 dB within about half a second and stays there, whatever it plays: an unchanging pulse wave covers the others more than a real instrument does. Sound Canvas VA does not do this; the score is about 0.06 higher with it.
+**Volume is not the router's business.** Leading, or being the highest, makes a note more likely to get a channel, never louder. The balance is set for instruments, drums and the triangle, and is the same in every song. Every held note sinks by 8 dB within about half a second after its attack and stays there, whatever it plays: an unchanging pulse wave covers the others more than a real instrument does. Sound Canvas VA does not do this; the score is about 0.06 higher with it. It used to start with the key, so slow pads and strings lost most of it before they reached their full loudness and were 3-7 phons too quiet next to the other instruments; now they are within about 1 phon (score -0.004 +-0.002). Very soft pads are still too loud, because they are already on the quietest of the 15 volume steps.
 
 ### What the whole file is for
 

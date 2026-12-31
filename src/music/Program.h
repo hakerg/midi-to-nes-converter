@@ -18,12 +18,13 @@ struct Program {
 
     bool sustains() const { return decay2 <= 8.0f && kneeDb > -9.0f; } // syntezatory opadaja o kilka dB, fortepian o kilkadziesiat
 
+    static float attackTime(float ms) { return ms * 0.002f; } // s, do pelnej glosnosci
     // Narastanie amplitudy 0..1 po `t` sekundach.
-    static float attack(float t, float ms) { return ms <= 0.0f ? 1.0f : std::min(1.0f, t / (ms * 0.002f)); }
+    static float attack(float t, float ms) { return ms <= 0.0f ? 1.0f : std::min(1.0f, t / attackTime(ms)); }
 
     // Spadek w dB po `t` sekundach od ataku. Wysokie struny gasna szybciej.
     float envelopeDb(float t, int key) const {
-        t = std::max(0.0f, t - attackMs * 0.002f);
+        t = std::max(0.0f, t - attackTime(attackMs));
         if (decay1 <= 0.0f && decay2 <= 0.0f)
             return 0.0f;
         const float k = std::exp2f(static_cast<float>(key - 60) / 24.0f);
