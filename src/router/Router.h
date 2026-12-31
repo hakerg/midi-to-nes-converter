@@ -130,14 +130,19 @@ private:
                (n.top ? 0.0f : FADE * std::max(0.0f, static_cast<float>(now - n.start) - 0.05f));
     }
 
-    // Kanaly pulse brzmia jednakowo, wiec liczy sie tylko ich zasieg.
+    // Bez pliku zostaje szerokosc, z ktora mierzono glosnosc instrumentu.
+    static int widthOf(const Note& n) { return n.effect ? QUARTER : !n.part ? n.program->duty : n.layer ? n.part->innerWidth : n.part->width; }
+
+    // Kanaly pulse roznia sie zasiegiem i szerokosciami.
     void enter(Note& n, Wave wave, std::array<Note*, MELODIC_VOICES>& on) const {
         static constexpr std::array HIGH{PULSE1, PULSE2, VRC_PULSE1, VRC_PULSE2}, LOW{VRC_PULSE1, VRC_PULSE2, PULSE1, PULSE2};
         const auto at = [&on](int v) -> Note*& { return on[static_cast<size_t>(v)]; };
         int voice = wave == Wave::Triangle ? TRIANGLE : SAW;
         if (wave == Wave::Pulse) {
             const bool deep = vrc6 && sounds(n) < DEEP;
-            voice = *std::ranges::find_if(deep ? LOW : HIGH, [&at](int v) { return !at(v); });
+            n.width = widthOf(n);
+            // Szersze pulse wola VRC6, gdzie brzmia pelniej (Arranger::dutyOf); dzieki temu linia rzadziej zmienia uklad.
+            voice = *std::ranges::find_if(deep || (vrc6 && n.width != NARROW) ? LOW : HIGH, [&at](int v) { return !at(v); });
             if (deep && voice <= PULSE2 && sounds(n) < lowest(PULSE1)) // wysoka nuta ustepuje na VRC6 tej, ktorej 2A03 nie zagra
                 for (const int v : {VRC_PULSE1, VRC_PULSE2})
                     if (sounds(*at(v)) >= DEEP) {

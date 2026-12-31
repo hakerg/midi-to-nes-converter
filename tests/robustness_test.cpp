@@ -9,7 +9,6 @@
 #include <memory>
 #include <map>
 #include <random>
-#include <set>
 #include <span>
 
 struct TestNote { int channel, key, velocity, at, length; }; // czas w tikach, 480 = pol sekundy
@@ -528,7 +527,7 @@ static int repeatedDifferently() {
     return static_cast<int>(different.size());
 }
 
-// Z pliku wiadomo, kto prowadzi i kto jest basem, ale glosnosc zostaje taka, jak zapisano. Ozdobnik wysoko nad melodia nia nie jest,
+// Z pliku wiadomo, kto prowadzi, kto jest basem i jakie szerokosci odroznia partie, ale glosnosc zostaje taka, jak zapisano. Ozdobnik wysoko nad melodia nia nie jest,
 // a instrument basowy, ktory gra wysoko, nie wchodzi na trojkat.
 static bool fileOnlyChoosesNotes() {
     std::vector<uint8_t> track{0, 0xC0, 73, 0, 0xC1, 80, 0, 0xC2, 87};
@@ -545,11 +544,14 @@ static bool fileOnlyChoosesNotes() {
     std::filesystem::remove(path);
     if (song.size() != 3) return false;
     std::array<float, 3> leads{};
+    std::array<int, 3> widths{};
     for (const auto& [key, part] : song) {
         leads[static_cast<size_t>(key.first)] = part.leads;
+        widths[static_cast<size_t>(key.first)] = part.width;
         if (part.bass) return false;
     }
     if (leads[0] < 0.9f || leads[1] > 0.1f) return false;
+    if (widths[0] != NARROW || widths[2] == widths[0]) return false; // melodia odroznia sie od tego, co gra tuz pod nia
     std::array<std::array<float, 2>, 2> level{};
     for (const int known : {0, 1}) {
         Arranger a;
@@ -558,10 +560,13 @@ static bool fileOnlyChoosesNotes() {
         a.midiMessage(0x90, 74, 80), a.midiMessage(0x91, 98, 50), a.midiMessage(0x92, 70, 80);
         for (int i = 0; i < 60; i++) a.tick();
         for (const Voice& v : a.voices)
-            if (v.channel >= 0 && v.channel < 2) level[static_cast<size_t>(known)][static_cast<size_t>(v.channel)] = v.amplitude;
+            if (v.channel >= 0 && v.channel < 2)
+                level[static_cast<size_t>(known)][static_cast<size_t>(v.channel)] = v.amplitude <= 0.0f ? 0.0f : loudness::decibels(v.amplitude) + loudness::at(loudness::curveOf(Wave::Pulse, v.duty), v.pitch);
         if (known && a.voices[TRIANGLE].amplitude > 0.0f) return false;
     }
-    return level[0][0] > 0.0f && level[0][1] > 0.0f && level[0] == level[1];
+    for (size_t i = 0; i < 2; i++) // fony: inna szerokosc pulse ma inna korekte, ale brzmi rownie glosno
+        if (level[0][i] <= 0.0f || std::abs(level[0][i] - level[1][i]) > 0.1f) return false;
+    return true;
 }
 
 int main() {

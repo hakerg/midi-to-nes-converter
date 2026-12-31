@@ -4,11 +4,15 @@
 #include <optional>
 #include <vector>
 
+// Szerokosci pulse w skali VRC6: (n + 1) / 16.
+inline constexpr int NARROW = 1, QUARTER = 3, HALF = 7;
+
 // Co wiadomo o partii (kanal MIDI i instrument) z calego pliku: SongFacts.h.
 struct PartFacts {
     float leads = 0.0f;                    // 0..1, przez jaka czesc czasu jest melodia
     float fits = 0.5f, innerFits = 0.5f;   // jaka czesc jej nut dostaje kanal; osobno dalsze nuty akordow
     bool bass = false;                     // gra nisko
+    int width = QUARTER, innerWidth = QUARTER; // szerokosc pulse; osobno dalsze nuty akordow
 };
 
 // Grajaca nuta MIDI. Istnieje takze wtedy, gdy zaden kanal NES jej nie gra.
@@ -27,6 +31,7 @@ struct Note {
     bool top = false, low = false; // melodia i najnizsza z glosnych
     int layer = 0;         // ile nut akordu jest nad nia
     std::optional<PartFacts> part = {}; // nic, gdy pliku nie znamy
+    int width = QUARTER;   // szerokosc pulse; ustala sie z wejsciem na kanal i trwa do konca nuty
     int shift = 0;         // o ile poltonow wyzej gra niz w MIDI
     std::optional<DrumSound> effect; // ptaki albo telefon: wysokosc i obwiednia z efektu
 

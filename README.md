@@ -48,7 +48,7 @@ Vibrato starts at another phase than in the plugin, and FamiTracker's vibrato at
 `Router` turns one state into another. The MIDI state is the set of notes that sound now, each with its instrument, pitch, loudness and time since it was struck. Whenever a note starts, this state is rewritten into the NES state, which note plays on which waveform, and the difference between the new NES state and the old one is what the channels do next. Only things that change the sound count: not the number of the MIDI channel, not what played before, and not what comes later. So the same notes always get the same channels, and the plugin and the converter play the same.
 
 1. **Description.** Which note is the melody (below), which is the lowest among the loud ones (at most 13 dB below the loudest), the place of each note in its chord (notes of one instrument struck within 21 ms), and whether a bass instrument sounds.
-2. **Waveform.** Bass instruments want the triangle, saw instruments the saw, all others the pulses. The triangle and the saw belong to the loudest note that wants them; the rest use the pulses. A note keeps its waveform to the end. The four pulses sound the same, so any of them will do; notes below A3 try the VRC6 ones first, which reach an octave lower and are tuned more finely.
+2. **Waveform.** Bass instruments want the triangle, saw instruments the saw, all others the pulses. The triangle and the saw belong to the loudest note that wants them; the rest use the pulses. A note keeps its waveform to the end. Among the four pulses, notes below A3 and notes that are not on the narrowest width try the VRC6 ones first, which reach an octave lower, are tuned more finely and have more widths.
 3. **Importance.** The loudness of the note (velocity, volume, expression and the typical loudness of its instrument), plus 40 dB for the melody, plus 15 dB for a bass instrument or the lowest note. The second note of a chord from the top loses 45 dB and each further one 10 dB more. A sounding note loses 120 dB per second, unless it is the melody: that one may last. Notes far from the range of a melody lose some more, and with the file known the part counts too (both below).
 4. **Places.** From the most important note down, each takes a place on its waveform, or else on a pulse, or else is silent. Notes that already play stay on their channels. A note that lost its place does not come back in the middle.
 
@@ -70,11 +70,12 @@ Vibrato starts at another phase than in the plugin, and FamiTracker's vibrato at
 
 ### What the whole file is for
 
-Before a song plays, `listen` (`SongFacts.h`) runs it through the engine without sound and notes four facts about each part (a MIDI channel with an instrument): how much of the time it is the melody, how much of it gets a channel (the top notes and the other notes of its chords separately), and whether it plays low. It does so three times, each time knowing the facts from the time before, in about 50 ms altogether. This is not a plan of notes: the router still decides from what sounds now, so playing on after a jump works the same. The facts choose notes and waveforms and do not touch the volume.
+Before a song plays, `listen` (`SongFacts.h`) runs it through the engine without sound and notes a few facts about each part (a MIDI channel with an instrument): how much of the time it is the melody, how much of it gets a channel (the top notes and the other notes of its chords separately), and whether it plays low. It does so three times, each time knowing the facts from the time before, in about 65 ms altogether. This is not a plan of notes: the router still decides from what sounds now, so playing on after a jump works the same. The facts choose notes and waveforms and do not touch the volume.
 
 - **A part that leads** gets up to 20 dB of importance.
 - **A part that fits** gets up to 40 dB, and one that does not loses as much (half of that for the lower notes of chords). The channels then go to lines that can play whole, instead of being passed around.
 - **A background part that fits for less than a third of its time stays silent**, except for a note that is the melody at the moment. Otherwise it would play stray notes in random places.
+- **Pulse widths** keep the parts apart, see below.
 - **A bass instrument that plays high** (on average above A3) is not a bass in this song: no triangle and no octave shift.
 
 This does not raise the score. It is there for the faults the score does not hear:
@@ -89,15 +90,38 @@ This does not raise the score. It is there for the faults the score does not hea
 
 Without VRC6 the cuts fall from 7.7% to 3.3%, and those of the melody from 3.0% to 1.1%.
 
-An earlier version also set the volume from the file: the melody of every song at the same level, the background closer to a common one, the highest note 4 dB louder. It scored about 0.12 higher than this one and was wrong. A quiet, fading passage came out at full volume, and a high piano in the background was boosted for being the highest. A synthesizer has to play the file, not improve it.
+An earlier version also set the volume from the file: the melody of every song at the same level, the background closer to a common one, the highest note 4 dB louder. It scores about 0.1 higher than this one and was wrong. A quiet, fading passage came out at full volume, and a high piano in the background was boosted for being the highest. A synthesizer has to play the file, not improve it.
 
-| Score against the router that did not know the file (songs not used for tuning) | |
+| Score against the router that did not know the file (songs not used for tuning, without the pulse widths below) | |
 |---|---|
 | With VRC6, 80 songs | +0.111 +-0.018 |
 | Without VRC6, 60 songs | +0.120 +-0.028 |
 | Deltarune, 15 songs | +0.127 +-0.046 |
 
 Tried with the whole file and left out, because the score did not rise: one waveform per part for the whole song, silencing a line only in the seconds where it does not fit, a free saw for the part that crowds the pulses most, leaving out lines or notes that would mostly be silent, a bonus for the parts of the melody or for long notes, sparing notes that are about to end, average instead of actual loudness of a part, chord notes aligned in time, fewer chord notes, and an even level of the drums. More notes are not the way either: with as many channels as needed for all of them, the score is 0.12 lower.
+
+### Pulse widths
+
+The width is not tied to the instrument. It is chosen for each part of a song, from the whole file, and stays the same from the first note to the last. The lower notes of the chords of a part count as a line of their own. The lines choose one after another, the longest and the leading ones first. Each has 1/8, 1/4 and 1/2 to choose from and takes the cheapest:
+
+- a width costs as much as the share of the line's time in which another line with this width plays,
+- 1/8 is cheaper for the melody (by 0.8 for a part that always leads) and for high lines (by 0.5 per octave above F#4, and dearer by as much below it),
+- 1/4 is cheaper by 0.3.
+
+The VRC6 pulses play 5/16 instead of 1/4 and 7/16 instead of 1/2. A quarter lacks every fourth harmonic and a half every second one; these two have them all. This is where most of the gain in score comes from. It is not less beating between equal tones: the gain is the same with detune on (259 songs) and no larger in songs where channels often double each other.
+
+| | one width per instrument | chosen for the song |
+|---|---|---|
+| Time at 1/8, about 1/4, about 1/2 (150 songs) | 28, 60, 12% | 33, 41, 25% |
+| Songs with one width for over 90% of the time | 24% | 0% |
+| Time with several parts in which they differ in width | 68% | 99% |
+| Score with VRC6, 288 songs | | +0.042 +-0.009 |
+| Score without VRC6, 164 songs | | +0.006 +-0.008 |
+| Deltarune, 15 songs | | +0.151 +-0.041 |
+
+A line that moves between a VRC6 pulse and an NES one changes from 5/16 to 1/4 or back; this happens at about every sixth note. Tried and dropped: another width at the start of a note (-0.14 to -0.19), widths by velocity, choosing for each note from what sounds at that moment (no gain, and lines change timbre), and the rule of version 1.0, 1/8 for leading parts and a fixed width of the instrument for the others (-0.031 +-0.009 against one width per instrument).
+
+Without the file each instrument keeps the width at which its loudness was measured.
 
 ### How the rules were chosen
 
@@ -192,7 +216,6 @@ How much a part matters to the router is a separate number: the same GM curve pl
 Two clips of 40 s per song. Compared with the version before the last round of changes (4170673), on three sets of 200 songs: +0.018, +0.008 and +0.044, each +-0.006. The first set was also used to choose the triangle level; the other two were not used for anything.
 
 - The model is not enough on its own. It does not notice a melody note cut short or a missing bass line, and does not mind random triangle notes. Such errors are found by counting which notes find no channel, and by ear.
-- Pulse widths: which instrument plays makes no difference to it, so the widths were chosen for variety: 1/2 for square lead, flute, violin and harp, 1/4 for brass, saxophones and most guitars, 1/8 for string ensembles, choirs and others. Pianos and guitars are the exception: the score is about 0.025 and 0.012 higher when none of them is narrower than 1/4.
 - Helpful but left out: repeating the melody on a second, slightly detuned pulse. It scores higher in 83% of songs, but a synthesizer should play the notes in the file and not add voices of its own.
 - Useless or harmful: echo, vibrato, changing the duty during a note.
 - Not to be trusted: a low-pass filter raises the score in 99% of songs, but it does the same to Sound Canvas VA itself.

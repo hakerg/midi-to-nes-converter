@@ -179,17 +179,15 @@ private:
     static constexpr float SILENT_DB = -28.0f;
     static constexpr float DETUNE = 5.0f;     // centy; wedlug ucha, bo ocena AI nagradza dudnienie
     static constexpr float SETTLE = 15.0f, SETTLED = 8.0f; // dB na sekunde i dB: kazda trzymana nuta przycicha, bo niezmienna fala zaslania inne. Wedlug oceny AI
-    static constexpr int WIDE = 3;                          // 25%
     static constexpr float ACCENT = 1.0f;       // o ile glosniejszy jest sam poczatek nuty
     static constexpr float ACCENT_TIME = 0.06f; // s
 
     static bool isMelodic(const Program& p) { return p.wave == Wave::Pulse || p.wave == Wave::Triangle || p.wave == Wave::Saw; }
 
-    // Fortepiany i gitary brzmia lepiej na 25% niz na najwezszym pulse. Wedlug oceny AI.
+    // VRC6 ma wiecej szerokosci niz 2A03. 5/16 i 7/16 maja wszystkie harmoniczne, ktorych brakuje w 1/4 i 1/2. Wedlug oceny AI.
     static int dutyOf(const Note& n) {
-        if (n.effect) return 3;
-        const size_t family = loudness::indexOf(*n.program) / 8;
-        return family == 0 || family == 3 ? std::max<int>(n.program->duty, WIDE) : n.program->duty;
+        const bool fine = n.voice == VRC_PULSE1 || n.voice == VRC_PULSE2;
+        return !fine ? n.width : n.width == QUARTER ? 4 : n.width == HALF ? 6 : n.width;
     }
 
     void noteOn(int ch, int key, int velocity) {
