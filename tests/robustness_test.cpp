@@ -212,6 +212,27 @@ static bool followsGsAndXg() {
     return ok && sum(wet) > 1.5f * sum(dry);
 }
 
+// Bank 8 Yamahy: wlasne numery programow, szumy od C6 w gore i velocity, ktore wybiera technike. W GS to zwykla odmiana.
+static bool playsMegaVoice() {
+    const auto start = [](Arranger& a, bool xg, uint8_t lsb, uint8_t program) {
+        if (xg) a.sysEx(std::vector<uint8_t>{0xF0, 0x43, 0x10, 0x4C, 0, 0, 0x7E, 0, 0xF7});
+        a.midiMessage(0xB0, 0, 8), a.midiMessage(0xB0, 32, lsb), a.midiMessage(0xC0, program, 0);
+    };
+    const auto loudness = [](Arranger& a, int key, int velocity) {
+        a.midiMessage(0x90, static_cast<uint8_t>(key), static_cast<uint8_t>(velocity)), a.tick();
+        float x = 0.0f;
+        for (const Voice& v : a.voices) x += v.amplitude;
+        return x;
+    };
+    Arranger open, dead, noise, gs, live, plain;
+    start(open, true, 0, 1), start(dead, true, 0, 1), start(noise, true, 0, 1), start(gs, false, 0, 1), start(live, true, 32, 64), start(plain, true, 0, 1);
+    bool ok = open.midi.channels[0].program == 25 && gs.midi.channels[0].program == 1 && live.midi.channels[0].program == 56;
+    ok &= loudness(noise, 98, 100) == 0.0f && loudness(gs, 98, 100) > 0.0f && loudness(live, 98, 100) > 0.0f;
+    ok &= loudness(open, 60, 55) > loudness(dead, 60, 65);
+    plain.midiMessage(0xB0, 0, 0), plain.midiMessage(0xB0, 32, 0), plain.midiMessage(0xC0, 1, 0); // powrot do zwyklego banku
+    return ok && plain.midi.channels[0].program == 1 && plain.midi.channels[0].megaVoice < 0;
+}
+
 // DPCM miksuje uderzenia, ma glosnosc i strojenie, a kazdy zestaw ma swoje brzmienia.
 static bool samplesMix() {
     const auto hit = [](Arranger& a, int key, int velocity) { a.midiMessage(0x99, static_cast<uint8_t>(key), static_cast<uint8_t>(velocity)); };
@@ -664,6 +685,10 @@ int main() {
     }
     if (!followsGsAndXg()) {
         std::printf("perkusja albo kontrolery niezgodne z GS lub XG\n");
+        failures++;
+    }
+    if (!playsMegaVoice()) {
+        std::printf("bank 8 Yamahy gra zle instrumenty, szumy albo sile\n");
         failures++;
     }
     if (!cymbalSwells()) {

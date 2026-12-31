@@ -4,11 +4,13 @@
 #include <cmath>
 #include <cstdint>
 #include <span>
+#include "YamahaArticulation.h"
 
 // Stan sterownikow jednego kanalu MIDI (GM/GS/XG w zakresie, ktory wplywa na NES).
 struct MidiChannel {
     uint8_t program = 0;
-    uint8_t bankMsb = 0;
+    uint8_t bankMsb = 0, bankLsb = 0;
+    int megaVoice = -1; // program MegaVoice Yamahy; -1 = zwykly instrument
     uint8_t volume = 100;
     uint8_t expression = 127;
     uint8_t modulation = 0;
@@ -83,7 +85,10 @@ public:
 
     void setProgram(int ch, uint8_t program) {
         MidiChannel& c = channels[static_cast<size_t>(ch)];
-        c.program = program;
+        // Bank 8 znaczy to tylko w XG: w GS sa w nim odmiany instrumentow GM.
+        const auto yamahas = c.xg && c.bankMsb == 8 ? yamaha::gmProgram(program, c.bankLsb) : std::nullopt;
+        c.program = yamahas.value_or(program);
+        c.megaVoice = yamahas && c.bankLsb < 32 ? program : -1;
         // W XG kanal perkusyjny wybiera sie bankiem, a bank zaczyna dzialac przy zmianie programu.
         if (c.xg)
             c.drums = c.bankMsb == 127 || c.bankMsb == 126 || (ch == 9 && c.bankMsb == 0);
@@ -98,6 +103,7 @@ public:
         case 6: dataEntry(c, value); break;
         case 7: c.volume = value; break;
         case 11: c.expression = value; break;
+        case 32: c.bankLsb = value; break;
         case 38:
             if (c.rpnMsb == 0 && c.rpnLsb == 0)
                 c.bendRange = static_cast<float>(static_cast<int>(c.bendRange)) + static_cast<float>(value) / 100.0f;

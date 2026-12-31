@@ -185,6 +185,8 @@ private:
 
     void noteOn(int ch, int key, int velocity) {
         MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
+        if (c.megaVoice >= 0) velocity = yamaha::velocityOf(static_cast<uint8_t>(c.megaVoice), key, velocity);
+        if (velocity == 0) return;
         auto sound = drums::soundOf(c, key);
         if (sound && !sound->tone) {
             hit(*sound, ch, key, velocity);
