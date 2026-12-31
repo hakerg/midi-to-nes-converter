@@ -6,13 +6,15 @@
 
 // Szerokosci pulse w skali VRC6: (n + 1) / 16.
 inline constexpr int NARROW = 1, QUARTER = 3, HALF = 7;
+// 5/16 i 7/16 ma tylko VRC6. Maja wszystkie harmoniczne, ktorych brakuje w 1/4 i 1/2, i wedlug oceny AI brzmia lepiej.
+inline constexpr int FULL_QUARTER = 4, FULL_HALF = 6;
 
 // Co wiadomo o partii (kanal MIDI i instrument) z calego pliku: SongFacts.h.
 struct PartFacts {
     float leads = 0.0f;                    // 0..1, przez jaka czesc czasu jest melodia
     float fits = 0.5f, innerFits = 0.5f;   // jaka czesc jej nut dostaje kanal; osobno dalsze nuty akordow
     bool bass = false;                     // gra nisko
-    int width = QUARTER, innerWidth = QUARTER; // szerokosc pulse; osobno dalsze nuty akordow
+    int width = QUARTER;                   // szerokosc pulse
 };
 
 // Grajaca nuta MIDI. Istnieje takze wtedy, gdy zaden kanal NES jej nie gra.

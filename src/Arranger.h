@@ -73,7 +73,6 @@ public:
 
     void reset() {
         midi.reset();
-        router.reset();
         notes.clear();
         voices = {};
         noiseHit = {};
@@ -183,12 +182,6 @@ private:
     static constexpr float ACCENT_TIME = 0.06f; // s
 
     static bool isMelodic(const Program& p) { return p.wave == Wave::Pulse || p.wave == Wave::Triangle || p.wave == Wave::Saw; }
-
-    // VRC6 ma wiecej szerokosci niz 2A03. 5/16 i 7/16 maja wszystkie harmoniczne, ktorych brakuje w 1/4 i 1/2. Wedlug oceny AI.
-    static int dutyOf(const Note& n) {
-        const bool fine = n.voice == VRC_PULSE1 || n.voice == VRC_PULSE2;
-        return !fine ? n.width : n.width == QUARTER ? 4 : n.width == HALF ? 6 : n.width;
-    }
 
     void noteOn(int ch, int key, int velocity) {
         MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
@@ -342,7 +335,7 @@ private:
             v.steady = n.steady;
             v.glide = n.glide;
             v.vibrato = n.vibrato;
-            v.duty = dutyOf(n);
+            v.duty = n.width;
             v.pitch = n.pitch + n.glide;
             if (!n.effect) v.pitch += static_cast<float>(n.shift), v.steady += static_cast<float>(n.shift), v.key += n.shift;
             v.detune = n.detune;
@@ -411,7 +404,7 @@ private:
         const float accent = 1.0f + ACCENT * std::max(0.0f, 1.0f - n.age(time) / ACCENT_TIME);
         const float settled = std::min(SETTLED, SETTLE * n.age(time));
         const float amplitude = TONES * midiGain(n.velocity, c, midi.masterVolume) * Program::attack(n.age(held) + DT, c.attackMs(n.program->attackMs)) * accent *
-                                std::pow(10.0f, (envelope - settled + loudness::gainDb(*n.program, wave, n.pitch, dutyOf(n), static_cast<float>(n.shift))) / 20.0f);
+                                std::pow(10.0f, (envelope - settled + loudness::gainDb(*n.program, wave, n.pitch, n.width, static_cast<float>(n.shift))) / 20.0f);
         return std::min(amplitude, wave == Wave::Saw ? 1.4f : 1.0f); // pila ma zapas: 42 stopnie zamiast 30
     }
 

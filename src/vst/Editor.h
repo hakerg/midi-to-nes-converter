@@ -1,4 +1,5 @@
 #pragma once
+#include "../export/InstrumentNames.h"
 #include "../ui/Canvas.h"
 #include "Settings.h"
 #include "Status.h"
@@ -6,7 +7,7 @@
 #include <string>
 
 // ============================================================================
-// Okno wtyczki: co teraz gra, zajetosc kanalow i ustawienia. Samo GDI, bez dodatkowych bibliotek.
+// Okno wtyczki: co slychac teraz na kazdym kanale i ustawienia. Samo GDI, bez dodatkowych bibliotek.
 // Mysz: przeciaganie, kolko, podwojne klikniecie przywraca wartosc domyslna. Klawiatura: gora/dol wybiera, lewo/prawo zmienia.
 // ============================================================================
 class Editor : Canvas {
@@ -32,7 +33,7 @@ public:
         RegisterClassExW(&c); // drugi raz zawodzi, bo klasa juz jest
         makeFonts();
         window = CreateWindowExW(0, CLASS, L"NES VRC6", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, width(), height(), parent, nullptr, module(), this);
-        if (window) SetTimer(window, 1, 100, nullptr);
+        if (window) SetTimer(window, 1, 30, nullptr);
         return window != nullptr;
     }
 
@@ -48,8 +49,9 @@ public:
 
 private:
     static constexpr const wchar_t* CLASS = L"NesVrc6Editor";
-    static constexpr int WIDTH = 460, HEIGHT = 378, MARGIN = 18;
-    static constexpr int STATE_Y = 52, BARS_Y = 124, BARS_H = 44, ROWS_Y = 214, ROW_H = 36, HINT_Y = 332;
+    static constexpr int WIDTH = 460, HEIGHT = 448, MARGIN = 18;
+    static constexpr int STATE_Y = 46, CHANNELS_Y = 74, CHANNEL_H = 24, ROWS_Y = 284, ROW_H = 36, HINT_Y = 400;
+    static constexpr size_t MELODIC = 6; // dalej szum i DPCM, ktore nie maja nut
     static constexpr int TRACK_X = 150, TRACK_W = 220;
 
     struct Row {
@@ -57,11 +59,11 @@ private:
         const wchar_t *label, *hint;
     };
     static constexpr std::array<Row, Settings::COUNT> ROWS = {{
-        {Settings::Volume, L"Volume", L"Output level. The loudest songs reach about 90% of full scale at 50%."},
+        {Settings::Volume, L"Volume", L"Output level. The loudest songs reach about 80% of full scale at 50%."},
         {Settings::Vrc6, L"VRC6 expansion", L"Two more pulses and a sawtooth. Off: only the channels of the NES itself,\nso fewer notes fit."},
         {Settings::Detune, L"Detune equal tones", L"When several channels play the same tone, each is tuned slightly apart.\nWithout it they can cancel each other out and sound thin."},
     }};
-    static constexpr std::array<const wchar_t*, status::CHANNELS> CHANNEL_NAMES = {L"Pulse 1", L"Pulse 2", L"VRC 1", L"VRC 2", L"Saw", L"Triangle", L"Noise", L"DPCM"};
+    static constexpr std::array<const wchar_t*, status::CHANNELS> CHANNEL_NAMES = {L"Pulse 1", L"Pulse 2", L"VRC6 1", L"VRC6 2", L"VRC6 saw", L"Triangle", L"Noise", L"DPCM"};
 
     static HINSTANCE module() {
         HMODULE m = nullptr;
@@ -72,15 +74,30 @@ private:
     static const Settings::Info& info(size_t row) { return Settings::INFO[ROWS[row].id]; }
 
     // --- rysowanie ---
-    struct Message {
-        COLORREF color;
-        std::wstring headline, detail;
-    };
-    static Message describe(const std::optional<status::Snapshot>& now) {
-        if (!now) return {DIM, L"Nothing is playing", L"Play a song to see here what the channels do."};
-        const bool playing = GetTickCount64() - now->beat < 1000;
-        const std::wstring share = std::to_wstring(now->notes ? now->placed * 100ull / now->notes : 0);
-        return {playing ? GOOD : DIM, playing ? L"Playing" : L"Stopped", share + L"% of " + std::to_wstring(now->notes) + L" notes found a channel" + (now->known ? L"; song file known" : L"; song file not known")};
+    static std::wstring wide(const char* s) { return {s, s + std::strlen(s)}; }
+    static std::wstring noteName(int key) {
+        static constexpr std::array NAMES = {L"C", L"C#", L"D", L"D#", L"E", L"F", L"F#", L"G", L"G#", L"A", L"A#", L"B"};
+        return NAMES[static_cast<size_t>(key % 12)] + std::to_wstring(key / 12 - 1);
+    }
+    static std::wstring soundName(const status::Channel& c) {
+        if (c.program < PROGRAM_NAMES.size()) return wide(PROGRAM_NAMES[c.program]);
+        if (c.drum >= 27 && c.drum < 27 + DRUM_NAMES.size()) return wide(DRUM_NAMES[c.drum - 27u]);
+        return L"Effect";
+    }
+
+    // Co slychac w tej chwili: glosnosc, nuta, szerokosc pulse i instrument.
+    void drawChannel(HDC dc, size_t i, const status::Channel& c, bool absent) const {
+        static constexpr std::array WIDTHS = {L"6%", L"12%", L"19%", L"25%", L"31%", L"38%", L"44%", L"50%"};
+        const int y = CHANNELS_Y + static_cast<int>(i) * CHANNEL_H, bar = 96;
+        const bool plays = c.level > 0;
+        write(dc, CHANNEL_NAMES[i], MARGIN, y, 66, CHANNEL_H, Small, absent ? LINE : plays ? TEXT : DIM);
+        fill(dc, MARGIN + 70, y + 8, bar, 8, PANEL);
+        fill(dc, MARGIN + 70, y + 8, bar * std::min<int>(c.level, 100) / 100, 8, ACCENT); // z cudzego procesu, wiec moze byc wszystkim
+        if (absent) write(dc, L"off", MARGIN + 180, y, 60, CHANNEL_H, Small, LINE);
+        if (!plays) return;
+        if (i < MELODIC && c.key < 128) write(dc, noteName(c.key), MARGIN + 180, y, 40, CHANNEL_H, Body, TEXT);
+        if (i < MELODIC && c.width < WIDTHS.size()) write(dc, WIDTHS[c.width], MARGIN + 222, y, 40, CHANNEL_H, Small, DIM);
+        write(dc, soundName(c), MARGIN + 268, y, WIDTH - 2 * MARGIN - 268, CHANNEL_H, Small, TEXT);
     }
 
     void draw(HDC dc) const {
@@ -89,22 +106,13 @@ private:
         write(dc, settings.on(Settings::Vrc6) ? L"2A03 + VRC6" : L"2A03", WIDTH - MARGIN - 200, 12, 200, 30, Small, DIM, RIGHT);
 
         const auto now = status::board().latest();
-        const Message m = describe(now);
-        round(dc, MARGIN, STATE_Y, WIDTH - 2 * MARGIN, 56, 6, PANEL);
-        round(dc, MARGIN + 14, STATE_Y + 13, 8, 8, 4, m.color);
-        write(dc, m.headline, MARGIN + 30, STATE_Y + 6, WIDTH - 2 * MARGIN - 44, 22, Body, TEXT);
-        write(dc, m.detail, MARGIN + 30, STATE_Y + 27, WIDTH - 2 * MARGIN - 44, 22, Small, DIM);
-
-        const int step = (WIDTH - 2 * MARGIN + 8) / static_cast<int>(status::CHANNELS), bar = step - 8;
+        const bool playing = now && now->playing;
+        round(dc, MARGIN, STATE_Y + 7, 8, 8, 4, playing ? GOOD : DIM);
+        write(dc, playing ? L"Playing" : now ? L"Stopped" : L"Nothing is playing", MARGIN + 16, STATE_Y, 130, 22, Body, TEXT);
+        if (now) write(dc, now->known ? L"Arranged from the whole song" : L"Arranged live, the host names no file", MARGIN + 150, STATE_Y, WIDTH - 2 * MARGIN - 150, 22, Small, DIM, RIGHT);
         for (size_t i = 0; i < status::CHANNELS; i++) {
-            const int x = MARGIN + static_cast<int>(i) * step;
-            const float busy = now ? std::clamp(now->busy[i], 0.0f, 1.0f) : 0.0f; // z cudzego procesu, wiec moze byc wszystkim
-            const int h = static_cast<int>(std::lround(busy * BARS_H));
-            fill(dc, x, BARS_Y, bar, BARS_H, PANEL);
-            fill(dc, x, BARS_Y + BARS_H - h, bar, h, ACCENT);
-            const bool absent = i >= 2 && i <= 4 && busy == 0.0f && !settings.on(Settings::Vrc6);
-            write(dc, CHANNEL_NAMES[i], x - 4, BARS_Y + BARS_H + 3, bar + 8, 16, Small, absent ? LINE : DIM, CENTER);
-            write(dc, now && !absent ? std::to_wstring(std::lround(busy * 100.0f)) + L"%" : L"-", x - 4, BARS_Y + BARS_H + 18, bar + 8, 16, Small, absent ? LINE : TEXT, CENTER);
+            const status::Channel c = playing ? now->channels[i] : status::Channel{};
+            drawChannel(dc, i, c, i >= 2 && i <= 4 && !c.level && !settings.on(Settings::Vrc6));
         }
 
         for (size_t i = 0; i < ROWS.size(); i++) {

@@ -48,7 +48,7 @@ Vibrato starts at another phase than in the plugin, and FamiTracker's vibrato at
 `Router` turns one state into another. The MIDI state is the set of notes that sound now, each with its instrument, pitch, loudness and time since it was struck. Whenever a note starts, this state is rewritten into the NES state, which note plays on which waveform, and the difference between the new NES state and the old one is what the channels do next. Only things that change the sound count: not the number of the MIDI channel, not what played before, and not what comes later. So the same notes always get the same channels, and the plugin and the converter play the same.
 
 1. **Description.** Which note is the melody (below), which is the lowest among the loud ones (at most 13 dB below the loudest), the place of each note in its chord (notes of one instrument struck within 21 ms), and whether a bass instrument sounds.
-2. **Waveform.** Bass instruments want the triangle, saw instruments the saw, all others the pulses. The triangle and the saw belong to the loudest note that wants them; the rest use the pulses. A note keeps its waveform to the end. Among the four pulses, notes below A3 and notes that are not on the narrowest width try the VRC6 ones first, which reach an octave lower, are tuned more finely and have more widths.
+2. **Waveform.** Bass instruments want the triangle, saw instruments the saw, all others the pulses. The triangle and the saw belong to the loudest note that wants them; the rest use the pulses. A note keeps its waveform to the end. Among the four pulses, notes below A3 try the VRC6 ones first, which reach an octave lower and are tuned more finely, and so do notes with a width that only the VRC6 has. A note that an NES pulse cannot play takes the place of one that can, which moves there.
 3. **Importance.** The loudness of the note (velocity, volume, expression and the typical loudness of its instrument), plus 40 dB for the melody, plus 15 dB for a bass instrument or the lowest note. The second note of a chord from the top loses 45 dB and each further one 10 dB more. A sounding note loses 120 dB per second, unless it is the melody: that one may last. Notes far from the range of a melody lose some more, and with the file known the part counts too (both below).
 4. **Places.** From the most important note down, each takes a place on its waveform, or else on a pulse, or else is silent. Notes that already play stay on their channels. A note that lost its place does not come back in the middle.
 
@@ -102,24 +102,24 @@ Tried with the whole file and left out, because the score did not rise: one wave
 
 ### Pulse widths
 
-The width is not tied to the instrument. It is chosen for each part of a song, from the whole file, and stays the same from the first note to the last. The lower notes of the chords of a part count as a line of their own. The lines choose one after another, the longest and the leading ones first. Each has 1/8, 1/4 and 1/2 to choose from and takes the cheapest:
+The width is not tied to the instrument. It is chosen for each part of a song, from the whole file, and stays the same from the first note to the last, because a line that changes its timbre is annoying. The parts choose one after another, the longest and the leading ones first. Each has 1/8, 1/4 and 1/2 to choose from and takes the cheapest:
 
-- a width costs as much as the share of the line's time in which another line with this width plays,
-- 1/8 is cheaper for the melody (by 0.8 for a part that always leads) and for high lines (by 0.5 per octave above F#4, and dearer by as much below it),
+- a width costs as much as the share of the part's time in which another part with this width plays,
+- 1/8 is cheaper for the melody (by 0.8 for a part that always leads) and for high parts (by 0.5 per octave above F#4, and dearer by as much below it),
 - 1/4 is cheaper by 0.3.
 
-The VRC6 pulses play 5/16 instead of 1/4 and 7/16 instead of 1/2. A quarter lacks every fourth harmonic and a half every second one; these two have them all. This is where most of the gain in score comes from. It is not less beating between equal tones: the gain is the same with detune on (259 songs) and no larger in songs where channels often double each other.
+The VRC6 also has 5/16 and 7/16. A quarter lacks every fourth harmonic and a half every second one; these two have them all, and they score better. But an NES pulse cannot play them. So they replace 1/4 and 1/2 only in parts that together fit on the two VRC6 pulses, all channels with one instrument and width or none of them, since these are heard as one line.
 
-| | one width per instrument | chosen for the song |
-|---|---|---|
-| Time at 1/8, about 1/4, about 1/2 (150 songs) | 28, 60, 12% | 33, 41, 25% |
-| Songs with one width for over 90% of the time | 24% | 0% |
-| Time with several parts in which they differ in width | 68% | 99% |
-| Score with VRC6, 288 songs | | +0.042 +-0.009 |
-| Score without VRC6, 164 songs | | +0.006 +-0.008 |
-| Deltarune, 15 songs | | +0.151 +-0.041 |
+| | one width per instrument | 5/16 and 7/16 on every VRC6 pulse, chord notes apart | now |
+|---|---|---|---|
+| Notes that change the width of their part (110 songs) | | 19.3% | 0.1% |
+| Time at 1/8, about 1/4, about 1/2 (150 songs) | 28, 60, 12% | 33, 41, 25% | 34, 44, 22% |
+| Songs with one width for over 90% of the time | 24% | 0% | 10% |
+| Time with several parts in which they differ in width | 68% | 99% | 98% |
+| Score with VRC6, 341 songs | | +0.045 +-0.008 | +0.016 +-0.008 |
+| Deltarune, 15 songs | | +0.158 +-0.043 | +0.073 +-0.048 |
 
-A line that moves between a VRC6 pulse and an NES one changes from 5/16 to 1/4 or back; this happens at about every sixth note. Tried and dropped: another width at the start of a note (-0.14 to -0.19), widths by velocity, choosing for each note from what sounds at that moment (no gain, and lines change timbre), and the rule of version 1.0, 1/8 for leading parts and a fixed width of the instrument for the others (-0.031 +-0.009 against one width per instrument).
+The score does not hear the changes, so here the ear decided. Tried and dropped: another width at the start of a note (-0.14 to -0.19), widths by velocity, choosing for each note from what sounds at that moment (no gain, and lines change timbre), and the rule of version 1.0, 1/8 for leading parts and a fixed width of the instrument for the others (-0.031 +-0.009 against one width per instrument).
 
 Without the file each instrument keeps the width at which its loudness was measured.
 
@@ -233,7 +233,7 @@ Two clips of 40 s per song. Compared with the version before the last round of c
 ## Tests
 
 - `ctest --test-dir build/release` after building `robustness_test`, `plugin_test`, `chip_test`, `export_test` and `cartridge_test`. The first feeds random MIDI and checks single rules, GS and XG. The second loads the DLL as a host does and checks settings and the window, which stays hidden; with a song and a file name it also saves a picture of the window. The third compares every channel with the NitroNES classes and needs that repository next to this one. `export_test` checks FamiTracker modules and the export program. `cartridge_test` plays NSF and .nes files in the NitroNES emulator and compares the registers with the engine after every tick.
-- `python tests/host_test.py <vsthost64.exe> <NesVrc6.dll> <NesVrc6Export.exe> <song.mid>` plays a song through foo_midi's own plugin host and checks that the result equals `NesVrc6Export --live`. With `HOST_TEST_SHOW=<picture>` it also opens the window in a second host process, as foo_midi does.
+- `python tests/host_test.py <vsthost64.exe> <NesVrc6.dll> <NesVrc6Export.exe> <song.mid>` plays a song through foo_midi's own plugin host and checks that the result equals `NesVrc6Export --live`. With `HOST_TEST_SHOW=<picture>` it plays in real time and opens the window in a second host process, as foo_midi does.
 
 ## Retuning
 
@@ -279,7 +279,7 @@ The patch in `foo_midi/` makes foo_midi pass the path of the song to its plugin 
 
 ### Settings
 
-The plugin has a window (in foobar2000: the *Configure* button next to the player). It shows how many notes found a channel, whether it knows the file of this song, and how busy each NES channel has been. foo_midi opens the window in a separate process, so the playing one passes this through shared memory (`Status.h`); nothing is written to disk. There, changes apply from the next song.
+The plugin has a window (in foobar2000: the *Configure* button next to the player). It shows what each NES channel plays at the moment: loudness, note, pulse width and instrument or drum. It also says whether the song is arranged from the whole file or live. A host renders ahead without saying how far, so the window works it out from the clock and may be off by a fraction of a second. foo_midi opens the window in a separate process, so the playing one passes this through shared memory (`Status.h`); nothing is written to disk. There, changes apply from the next song.
 
 | Setting | Default | Meaning |
 |---|---|---|

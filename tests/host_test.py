@@ -2,8 +2,9 @@
 protokole potokowym co foobar2000 i porownuje dzwiek z `NesVrc6Export --live`.
 Uzycie: host_test.py <vsthost64.exe> <NesVrc6.dll> <NesVrc6Export.exe> <plik.mid> [sekundy] [wynik.wav]
 Zapisane ustawienia wracaja do hosta przed graniem, a okno wtyczki musi byc zgloszone.
-HOST_TEST_SHOW=<obraz.bmp>: po zagraniu otwiera okno w DRUGIM procesie hosta, jak robi to foo_midi, i zapisuje jego obraz."""
-import os, struct, subprocess, sys, tempfile, time
+HOST_TEST_SHOW=<obraz.png>: gra w tempie, sekunde naprzod jak foobar2000, a w trakcie otwiera okno w DRUGIM procesie hosta, jak robi to
+foo_midi, i zapisuje jego obraz co pol sekundy (obraz.png, obraz-1.png...), wypisujac, ktora sekunde utworu wtedy slychac."""
+import os, struct, subprocess, sys, tempfile, threading, time
 import mido, numpy as np
 from scipy.io import wavfile
 
@@ -19,7 +20,7 @@ def u32():
     return struct.unpack('<I', b)[0]
 def send(*v, raw=b''): p.stdin.write(struct.pack('<%dI' % len(v), *v) + raw); p.stdin.flush()
 def show(path):
-    import ctypes, threading
+    import ctypes
     from ctypes import wintypes
     from PIL import ImageGrab
     user = ctypes.windll.user32; q = subprocess.Popen('"%s" "%s" %x' % (host, dll, check), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -33,7 +34,9 @@ def show(path):
         time.sleep(.1); user.EnumWindows(each, 0)
         if found: break
     assert found, 'okno sie nie pokazalo'
-    time.sleep(.4); r = wintypes.RECT(); user.GetWindowRect(wintypes.HWND(found[0]), ctypes.byref(r)); ImageGrab.grab((r.left, r.top, r.right, r.bottom)).save(path)
+    time.sleep(.4); r = wintypes.RECT(); user.GetWindowRect(wintypes.HWND(found[0]), ctypes.byref(r)); base, ext = os.path.splitext(path)
+    for i in range(6):
+        print('obraz %d: slychac %.2f s' % (i, time.perf_counter() - began)); ImageGrab.grab((r.left, r.top, r.right, r.bottom)).save(path if i == 0 else '%s-%d%s' % (base, i, ext)); time.sleep(.5)
     user.PostMessageW(wintypes.HWND(found[0]), 0x10, 0, 0); assert struct.unpack('<I', q.stdout.read(4))[0] == 0
     q.stdin.write(struct.pack('<2I', 1, 0)); q.stdin.flush(); print('okno w drugim procesie: %dx%d' % (r.right - r.left, r.bottom - r.top)); q.wait(10)
 def ok():
@@ -49,17 +52,21 @@ ev, t = [], 0.0
 for m in mido.MidiFile(midi, clip=True):
     t += m.time
     if not m.is_meta: ev.append((t, m.bytes()))
-total = int(min(limit, t + 1) * SR); out, i, slow = [], 0, 0.0
+total = int(min(limit, t + 1) * SR); out, i, slow = [], 0, 0.0; began = time.perf_counter()
+window = threading.Thread(target=show, args=(os.environ['HOST_TEST_SHOW'],)) if os.environ.get('HOST_TEST_SHOW') else None
+if window: window.start()
 for start in range(0, total, BLOCK):
     k = min(BLOCK, total - start)
+    if window: time.sleep(max(0, start / SR - 1 - (time.perf_counter() - began)))
     while i < len(ev) and ev[i][0] * SR < start + k:
         at, b = max(0, int(ev[i][0] * SR) - start), ev[i][1]; i += 1
         if b[0] == 0xF0: send(11, len(b), at, raw=bytes(b))
         else: send(10, b[0] | (b[1] if len(b) > 1 else 0) << 8 | (b[2] if len(b) > 2 else 0) << 16, at)
         ok()
     a = time.perf_counter(); send(9, k); ok(); d = p.stdout.read(k * 8); slow = max(slow, time.perf_counter() - a) if start else slow
+    if not start: began = time.perf_counter() # host zaczyna grac, gdy ma pierwszy blok
     out.append(np.frombuffer(d, '<f4').reshape(-1, 2))
-if os.environ.get('HOST_TEST_SHOW'): show(os.environ['HOST_TEST_SHOW'])
+if window: window.join()
 send(0); code = p.wait(10)
 x = np.concatenate(out); assert len(x) == total and np.isfinite(x).all() and (x[:, 0] == x[:, 1]).all()
 w = os.path.join(tempfile.gettempdir(), 'host_test_%d.wav' % os.getpid())

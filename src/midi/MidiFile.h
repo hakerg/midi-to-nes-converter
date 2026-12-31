@@ -10,6 +10,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -43,6 +44,8 @@ public:
     explicit MidiFile(const std::filesystem::path& path) {
         std::ifstream in(path, std::ios::binary);
         data.assign(std::istreambuf_iterator<char>(in), {});
+        if (data.size() > 20 && std::string_view(reinterpret_cast<const char*>(data.data()), 4) == "RIFF" && data[8] == 'R' && data[9] == 'M') // .rmi: zwykly plik MIDI w opakowaniu
+            data.erase(data.begin(), data.begin() + 20);
         size_t p = 0;
         if (data.size() < 14 || data[0] != 'M' || data[1] != 'T')
             throw std::runtime_error("not a MIDI file");

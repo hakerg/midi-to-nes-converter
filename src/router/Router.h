@@ -25,9 +25,6 @@ enum VoiceId { PULSE1, PULSE2, VRC_PULSE1, VRC_PULSE2, SAW, TRIANGLE, MELODIC_VO
 class Router {
 public:
     bool vrc6 = true; // false = tylko kanaly samego NES: dwa pulse i trojkat
-    int heard = 0, placed = 0; // ile nut bylo i ile dostalo kanal
-
-    void reset() { heard = placed = 0; }
 
     void route(std::vector<Note>& notes, double now) {
         if (std::ranges::all_of(notes, &Note::decided)) return;
@@ -47,13 +44,11 @@ public:
                 if (take(w.wave)) on[static_cast<size_t>(w.note->voice)] = w.note;
                 else w.note->voice = -1;
             } else {
-                heard++;
                 if (!staysSilent(*w.note) && ((w.wave != Wave::Pulse && take(w.wave)) || (mayPulse(*w.note, notes) && take(w.wave = Wave::Pulse)))) entering.push_back(w);
             }
             w.note->decided = true;
         }
         for (const Wish& w : entering) enter(*w.note, w.wave, on);
-        placed += static_cast<int>(entering.size());
     }
 
 private:
@@ -131,7 +126,10 @@ private:
     }
 
     // Bez pliku zostaje szerokosc, z ktora mierzono glosnosc instrumentu.
-    static int widthOf(const Note& n) { return n.effect ? QUARTER : !n.part ? n.program->duty : n.layer ? n.part->innerWidth : n.part->width; }
+    static int widthOf(const Note& n) { return n.effect ? QUARTER : !n.part ? n.program->duty : n.part->width; }
+
+    // Czego nie zagra pulse 2A03: za niska nuta albo szerokosc, ktorej nie ma.
+    bool needs(const Note& n) const { return vrc6 && (sounds(n) < lowest(PULSE1) || n.width == FULL_QUARTER || n.width == FULL_HALF); }
 
     // Kanaly pulse roznia sie zasiegiem i szerokosciami.
     void enter(Note& n, Wave wave, std::array<Note*, MELODIC_VOICES>& on) const {
@@ -141,11 +139,10 @@ private:
         if (wave == Wave::Pulse) {
             const bool deep = vrc6 && sounds(n) < DEEP;
             n.width = widthOf(n);
-            // Szersze pulse wola VRC6, gdzie brzmia pelniej (Arranger::dutyOf); dzieki temu linia rzadziej zmienia uklad.
-            voice = *std::ranges::find_if(deep || (vrc6 && n.width != NARROW) ? LOW : HIGH, [&at](int v) { return !at(v); });
-            if (deep && voice <= PULSE2 && sounds(n) < lowest(PULSE1)) // wysoka nuta ustepuje na VRC6 tej, ktorej 2A03 nie zagra
+            voice = *std::ranges::find_if(deep || needs(n) ? LOW : HIGH, [&at](int v) { return !at(v); });
+            if (voice <= PULSE2 && needs(n)) // nuta, ktorej uklad jest obojetny, ustepuje na VRC6 tej, ktorej 2A03 nie zagra
                 for (const int v : {VRC_PULSE1, VRC_PULSE2})
-                    if (sounds(*at(v)) >= DEEP) {
+                    if (!needs(*at(v))) {
                         at(voice) = at(v), at(v)->voice = voice, voice = v;
                         break;
                     }

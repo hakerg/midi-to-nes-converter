@@ -89,22 +89,55 @@ private:
     }
 
     // O stanie mowi jedna instancja procesu: ta, ktora pierwsza dostala nuty.
-    void report(int32_t count) {
+    status::Slot* slot() {
         Plugin* nobody = nullptr;
-        if (reporter != this && (!heard || !reporter.compare_exchange_strong(nobody, this))) return;
-        status::Slot* slot = status::board().own();
-        if (!slot) return;
-        if (!reported) busy = {};
-        reported += count;
-        for (size_t i = 0; i < status::CHANNELS; i++) {
-            const bool plays = i < MELODIC_VOICES ? synth.arranger.voices[i].amplitude > 0.0f : i == MELODIC_VOICES ? synth.arranger.noise() != nullptr : synth.arranger.sampleHit.sound.has_value();
-            busy[i] += plays ? count : 0;
-            slot->busy[i] = static_cast<float>(static_cast<double>(busy[i]) / static_cast<double>(reported));
+        return reporter == this || (heard && reporter.compare_exchange_strong(nobody, this)) ? status::board().own() : nullptr;
+    }
+
+    // Zapisuje stan kanalow na chwile, w ktorej bedzie go slychac.
+    void record(status::Slot& s, const ChipState& chip, int64_t at) {
+        if (at / status::FRAME == lastFrame) return;
+        lastFrame = at / status::FRAME;
+        std::array<status::Channel, status::CHANNELS> now{};
+        const auto percent = [](float x) { return static_cast<uint8_t>(x <= 0.0f ? 0 : std::clamp(static_cast<int>(std::lround(x * 100.0f)), 1, 100)); };
+        for (size_t i = 0; i < MELODIC_VOICES; i++) {
+            const Voice& v = synth.arranger.voices[i];
+            now[i].key = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v.pitch)), 0, 127));
+            if (v.program) now[i].program = static_cast<uint8_t>(loudness::indexOf(*v.program));
         }
-        slot->notes = static_cast<uint32_t>(synth.arranger.router.heard);
-        slot->placed = static_cast<uint32_t>(synth.arranger.router.placed);
-        slot->known = announcedSong(synth.arranger.router.vrc6).has_value();
-        slot->beat = GetTickCount64();
+        for (size_t i = 0; i < 2; i++) {
+            now[PULSE1 + i].level = percent(static_cast<float>(chip.pulse[i].volume) / 15.0f);
+            now[PULSE1 + i].width = static_cast<uint8_t>((2 << chip.pulse[i].duty) - 1);
+            now[VRC_PULSE1 + i].level = percent(static_cast<float>(chip.vrcPulse[i].volume) / 15.0f);
+            now[VRC_PULSE1 + i].width = chip.vrcPulse[i].duty;
+        }
+        now[SAW].level = percent(static_cast<float>(chip.saw.rate) / 30.0f);
+        now[TRIANGLE].level = chip.triangle.on ? 100 : 0;
+        const auto drum = [](status::Channel& c, const DrumHit& hit) {
+            if (hit.sound->program >= 0) c.program = static_cast<uint8_t>(hit.sound->program);
+            else c.drum = static_cast<uint8_t>(hit.sound->key);
+        };
+        const double time = synth.arranger.now();
+        if (const DrumHit* hit = synth.arranger.noise()) drum(now[MELODIC_VOICES], *hit), now[MELODIC_VOICES].level = percent(static_cast<float>(chip.noise.volume) / 15.0f);
+        if (const DrumHit& hit = synth.arranger.sampleHit; hit.sound) {
+            drum(now[MELODIC_VOICES + 1], hit);
+            now[MELODIC_VOICES + 1].level = percent(hit.amplitude * std::max(0.0f, 1.0f - static_cast<float>(time - hit.start) / hit.sound->seconds()));
+        }
+        status::Frame& f = s.frames[static_cast<size_t>(lastFrame % status::FRAMES)];
+        f.at = -1; // okno nie moze trafic na zapis w polowie
+        for (size_t i = 0; i < status::CHANNELS; i++) {
+            uint64_t bits = 0;
+            std::memcpy(&bits, &now[i], sizeof now[i]);
+            f.channels[i] = bits;
+        }
+        f.at = at;
+    }
+
+    void report(status::Slot& s) {
+        s.known = announcedSong(synth.arranger.router.vrc6).has_value();
+        s.origin = clock.startsAt();
+        s.end = clock.position();
+        s.beat = GetTickCount64();
     }
 
     // Zmiana z okna: host zapisuje ja jak kazda automatyzacje.
@@ -131,7 +164,11 @@ private:
         case MAINS_CHANGED:
             pending.clear();
             synth.reset();
-            reported = 0;
+            clock.restart();
+            lastFrame = -1;
+            if (reporter == this)
+                if (status::Slot* s = status::board().own())
+                    for (status::Frame& f : s->frames) f.at = -1;
             return 1;
         case EDIT_GET_RECT:
             rect = {0, 0, static_cast<int16_t>(window().height()), static_cast<int16_t>(window().width())};
@@ -204,9 +241,14 @@ private:
             synth.arranger.song = announcedSong(*knownFor).value_or(SongFacts{});
         }
         size_t next = 0;
+        status::Slot* const s = slot();
+        int tickAt = 0;
         synth.render(mono.data(), frames, [&](int frame) {
             for (; next < pending.size() && pending[next].frame <= frame; next++)
                 deliver(pending[next]);
+            tickAt = frame;
+        }, [&](const ChipState& chip) {
+            if (s) record(*s, chip, clock.position() + static_cast<int64_t>(tickAt * 1000.0 / sampleRate));
         });
         // Zdarzenia po ostatnim takcie bloku czekaja na pierwszy takt nastepnego.
         pending.erase(pending.begin(), pending.begin() + static_cast<ptrdiff_t>(next));
@@ -215,7 +257,8 @@ private:
         for (int c = 0; c < 2; c++)
             for (size_t i = 0; i < mono.size(); i++)
                 out[c][i] = accumulate ? out[c][i] + mono[i] : mono[i];
-        report(frames);
+        clock.rendered(static_cast<int64_t>(GetTickCount64()), frames * 1000.0 / sampleRate);
+        if (s) report(*s);
     }
 
     void deliver(const Pending& p) {
@@ -235,8 +278,8 @@ private:
     double sampleRate = 44100.0;
     bool heard = false;
     std::optional<bool> knownFor; // ustawienie VRC6, dla ktorego znamy utwor
-    std::array<int64_t, status::CHANNELS> busy{};
-    int64_t reported = 0;
+    status::Clock clock;
+    int64_t lastFrame = -1;
     std::vector<Pending> pending;
     std::vector<float> mono;
 };

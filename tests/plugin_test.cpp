@@ -188,15 +188,15 @@ int wmain(int argc, wchar_t** argv) {
             const float scale = static_cast<float>(r->right) / 460.0f;
             const auto at = [&](int x, int y) { return MAKELPARAM(static_cast<int>(static_cast<float>(x) * scale), static_cast<int>(static_cast<float>(y) * scale)); };
             saveBitmap(w, *r, argc > 3 ? argv[3] : nullptr);
-            SendMessageW(w, WM_LBUTTONDOWN, 0, at(150 + 165, 232)); // glosnosc 75%
-            SendMessageW(w, WM_LBUTTONUP, 0, at(150 + 165, 232));
+            SendMessageW(w, WM_LBUTTONDOWN, 0, at(150 + 165, 302)); // glosnosc 75%
+            SendMessageW(w, WM_LBUTTONUP, 0, at(150 + 165, 302));
             check(std::abs(a.e->getParameter(a.e, Settings::Volume) - 0.75f) < 0.02f && automated[Settings::Volume] == a.e->getParameter(a.e, Settings::Volume), "suwak glosnosci");
-            SendMessageW(w, WM_LBUTTONDBLCLK, 0, at(315, 232));
-            SendMessageW(w, WM_LBUTTONUP, 0, at(315, 232));
+            SendMessageW(w, WM_LBUTTONDBLCLK, 0, at(315, 302));
+            SendMessageW(w, WM_LBUTTONUP, 0, at(315, 302));
             check(a.e->getParameter(a.e, Settings::Volume) == 0.5f, "wartosc domyslna");
-            SendMessageW(w, WM_LBUTTONDOWN, 0, at(420, 268));
+            SendMessageW(w, WM_LBUTTONDOWN, 0, at(420, 338));
             check(a.e->getParameter(a.e, Settings::Vrc6) == 0.0f, "przelacznik VRC6");
-            SendMessageW(w, WM_LBUTTONDOWN, 0, at(420, 304));
+            SendMessageW(w, WM_LBUTTONDOWN, 0, at(420, 374));
             check(a.e->getParameter(a.e, Settings::Detune) == 0.0f, "przelacznik Detune");
             SendMessageW(w, WM_KEYDOWN, VK_DOWN, 0); // z ostatniego wiersza na pierwszy
             SendMessageW(w, WM_KEYDOWN, VK_LEFT, 0);

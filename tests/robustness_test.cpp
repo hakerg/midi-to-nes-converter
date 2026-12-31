@@ -8,6 +8,7 @@
 #include <iterator>
 #include <memory>
 #include <map>
+#include <set>
 #include <random>
 #include <span>
 
@@ -527,6 +528,54 @@ static int repeatedDifferently() {
     return static_cast<int>(different.size());
 }
 
+// Zapisuje jedna sciezke (bez naglowka i konca) jako plik i go czyta. `riff`: w opakowaniu .rmi
+static MidiFile fileOf(std::vector<uint8_t> track, bool riff = false) {
+    track.insert(track.end(), {0, 0xFF, 0x2F, 0});
+    std::vector<uint8_t> data{'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 'M', 'T', 'r', 'k', 0, 0, static_cast<uint8_t>(track.size() >> 8), static_cast<uint8_t>(track.size())};
+    data.insert(data.end(), track.begin(), track.end());
+    if (riff) {
+        const auto size = static_cast<uint8_t>(data.size());
+        data.insert(data.begin(), {'R', 'I', 'F', 'F', static_cast<uint8_t>(size + 12), 0, 0, 0, 'R', 'M', 'I', 'D', 'd', 'a', 't', 'a', size, 0, 0, 0});
+    }
+    const auto path = std::filesystem::temp_directory_path() / "nesvrc6_robustness_test.mid";
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+    MidiFile file(path);
+    std::filesystem::remove(path);
+    return file;
+}
+
+// Partia gra przez caly utwor jedna szerokoscia, takze akordy, dzwieki wspolne z innym kanalem i nuty, ktore raz graja na 2A03, a raz na VRC6.
+static bool partKeepsWidth() {
+    std::vector<uint8_t> track{0, 0xC0, 45, 0, 0xC1, 45, 0, 0xC2, 48, 0, 0xC3, 68};
+    for (int step = 0; step < 200; step++)
+        for (uint8_t ch = 0; ch < 4; ch++) {
+            const auto key = static_cast<uint8_t>(56 + ch * 4 + step * (5 + ch) % 11);
+            const bool chord = (step / 3 + ch) % 4 == 0;
+            const uint8_t wait = ch == 3 ? 24 : 0;
+            track.insert(track.end(), {0, static_cast<uint8_t>(0x90 | ch), key, 90});
+            if (chord) track.insert(track.end(), {0, static_cast<uint8_t>(0x90 | ch), static_cast<uint8_t>(key - 5), 90});
+            track.insert(track.end(), {wait, static_cast<uint8_t>(0xB0 | ch), 123, 0});
+        }
+    const MidiFile file = fileOf(track);
+    Arranger a;
+    a.song = listen(file, true);
+    std::map<int, int> widths;
+    std::set<int> chips;
+    size_t next = 0;
+    for (long t = 0; t < static_cast<long>(file.duration * Arranger::TICK_RATE); t++) {
+        for (; next < file.events.size() && file.events[next].seconds * Arranger::TICK_RATE < static_cast<double>(t) + 0.5; next++) a.midiMessage(file.events[next].status, file.events[next].d1, file.events[next].d2);
+        a.tick();
+        for (size_t i = 0; i < 4; i++) {
+            const Voice& v = a.voices[i];
+            if (v.amplitude <= 0.0f) continue;
+            const int width = i >= VRC_PULSE1 ? v.duty : v.duty >= 6 ? HALF : v.duty >= 3 ? QUARTER : NARROW; // jak Synth
+            if (widths.try_emplace(v.channel, width).first->second != width) return false;
+            chips.insert(i >= VRC_PULSE1);
+        }
+    }
+    return widths.size() >= 3 && chips.size() == 2;
+}
+
 // Z pliku wiadomo, kto prowadzi, kto jest basem i jakie szerokosci odroznia partie, ale glosnosc zostaje taka, jak zapisano. Ozdobnik wysoko nad melodia nia nie jest,
 // a instrument basowy, ktory gra wysoko, nie wchodzi na trojkat.
 static bool fileOnlyChoosesNotes() {
@@ -535,13 +584,7 @@ static bool fileOnlyChoosesNotes() {
         const auto key = static_cast<uint8_t>(74 + beat * 5 % 7);
         track.insert(track.end(), {0, 0x90, key, 80, 0, 0x91, 98, 80, 0, 0x92, 70, 80, 96, 0x80, key, 0, 0, 0x81, 98, 0, 0, 0x82, 70, 0});
     }
-    track.insert(track.end(), {0, 0xFF, 0x2F, 0});
-    std::vector<uint8_t> data{'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 'M', 'T', 'r', 'k', 0, 0, static_cast<uint8_t>(track.size() >> 8), static_cast<uint8_t>(track.size())};
-    data.insert(data.end(), track.begin(), track.end());
-    const auto path = std::filesystem::temp_directory_path() / "nesvrc6_robustness_test.mid";
-    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-    const SongFacts song = listen(MidiFile(path), true);
-    std::filesystem::remove(path);
+    const SongFacts song = listen(fileOf(track), true);
     if (song.size() != 3) return false;
     std::array<float, 3> leads{};
     std::array<int, 3> widths{};
@@ -571,6 +614,14 @@ static bool fileOnlyChoosesNotes() {
 
 int main() {
     int failures = 0;
+    if (fileOf({0, 0x90, 60, 90, 96, 0x80, 60, 0}, true).events.size() != 2) {
+        std::puts("plik .rmi sie nie wczytuje");
+        failures++;
+    }
+    if (!partKeepsWidth()) {
+        std::puts("partia zmienia szerokosc pulse");
+        failures++;
+    }
     if (!fileOnlyChoosesNotes()) {
         std::puts("plik zmienia glosnosc albo zle rozpoznaje partie");
         failures++;
