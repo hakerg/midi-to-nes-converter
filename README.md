@@ -48,13 +48,13 @@ Vibrato starts at another phase than in the plugin, and FamiTracker's vibrato at
 `Router` turns one state into another. The MIDI state is the set of notes that sound now, each with its instrument, pitch, loudness and time since it was struck. Whenever a note starts, this state is rewritten into the NES state, which note plays on which waveform, and the difference between the new NES state and the old one is what the channels do next. Only things that change the sound count: not the number of the MIDI channel, not what played before, and not what comes later. So the same notes always get the same channels, and the plugin and the converter play the same.
 
 1. **Description.** Which note is the melody (below), which is the lowest among the loud ones (at most 13 dB below the loudest), the place of each note in its chord (notes of one instrument struck within 21 ms), and whether a bass instrument sounds.
-2. **Waveform.** Bass instruments want the triangle, saw instruments the saw, all others the pulses. With the file known, the saw is also given to parts that would lose notes on the pulses (below). The triangle and the saw belong to the loudest note that wants them; the rest use the pulses. A note keeps its waveform to the end. Among the four pulses, notes below A3 try the VRC6 ones first, which reach an octave lower and are tuned more finely, and so do notes with a width that only the VRC6 has. A note that an NES pulse cannot play takes the place of one that can, which moves there.
+2. **Waveform.** Bass instruments want the triangle, saw instruments the saw, all others the pulses. With the file known, each part has one waveform for the whole song instead (below). The triangle and the saw belong to the loudest note that wants them; the rest use the pulses. A note keeps its waveform to the end. Among the four pulses, notes below A3 try the VRC6 ones first, which reach an octave lower and are tuned more finely, and so do notes with a width that only the VRC6 has. A note that an NES pulse cannot play takes the place of one that can, which moves there.
 3. **Importance.** The loudness of the note (velocity, volume, expression and the typical loudness of its instrument), plus 40 dB for the melody, plus 15 dB for a bass instrument or the lowest note. The second note of a chord from the top loses 45 dB and each further one 10 dB more. A sounding note loses 120 dB per second, unless it is the melody: that one may last. Notes far from the range of a melody lose some more, and with the file known the part counts too (both below).
 4. **Places.** From the most important note down, each takes a place on its waveform, or else on a pulse, or else is silent. Notes that already play stay on their channels. A note that lost its place does not come back in the middle.
 
 **One bass, one waveform.** While another note of the same bass instrument sounds, a bass note does not move to a pulse; it is left out. Otherwise a bass with an echo (the Kahoot lobby music) mixes triangle and pulse.
 
-**Triangle without a bass.** When no bass instrument sounds, notes up to D3 of the other instruments want the triangle. With the file known, a low part keeps one waveform instead of splitting a riff in two: if it mostly plays alone it is the bass, and its lowest notes above D3 take the triangle too; if a bass line accompanies it at least half of the time, it stays on the pulses also in the rests of the bass (score +0.004 +-0.007 on songs with such parts, +0.012 +-0.006 on others). Saw instruments keep the saw, or their line would have a hole in every rest of the bass. Guitars do not want it either: their riffs fill the rests of the bass, and would change waveform every few notes.
+**Triangle without a bass.** When no bass instrument sounds, notes up to D3 of the other instruments want the triangle. Saw instruments keep the saw, or their line would have a hole in every rest of the bass. Guitars do not want it either: their riffs fill the rests of the bass, and would change waveform every few notes.
 
 **Bass an octave up.** In the basses of Sound Canvas VA the ear hears the second harmonic 1 to 14 dB louder than the fundamental, and the triangle has no even harmonics at all. So the General MIDI basses (33-40, contrabass, tuba, Bass & Lead) sound an octave higher, on every channel, so that a line does not change octave with its channel.
 
@@ -75,7 +75,17 @@ Before a song plays, `listen` (`SongFacts.h`) runs it through the engine without
 - **A part that leads** gets up to 20 dB of importance.
 - **A part that fits** gets up to 40 dB, and one that does not loses as much (half of that for the lower notes of chords). The channels then go to lines that can play whole, instead of being passed around.
 - **A background part that fits for less than a third of its time stays silent**, except for a note that is the melody at the moment. Otherwise it would play stray notes in random places.
-- **A free saw** goes to the parts of pulse instruments that lose the most notes, if they hardly ever sound together with each other or with a saw instrument, and play one note at a time. Such a part keeps the saw for the whole song and never moves to a pulse; only the further notes of its chords play there. Channels that take turns with the same instrument sound like one line and stay on the pulses. Score +0.005 +-0.002 (1282 fragments, measured before the rule about taking turns); in 300 songs 72.8% of the notes play instead of 71.4%, 6.8% are cut instead of 6.9%, and of the melody 3.9% instead of 4.1%.
+- **One waveform per part.** A line that jumps between pulse, saw and triangle changes its timbre, so each part gets one of them for the whole song: the one on which it played the longest when the router decided note by note. A part on the saw or the triangle never uses a pulse, not even for chords; it waits or stays silent. Only the lower notes of chords from the pulses may take the triangle while there is no bass: without that the score falls by 0.008 +-0.004. The triangle is only for parts that play low and do not accompany another bass, or they would fill its rests. The same instrument on another MIDI channel may get another waveform.
+- **A free saw** goes to the parts of pulse instruments that lose the most notes, if they play one note at a time and hardly ever sound together with another part on the saw.
+
+  | 300 songs | note by note | free saw only | one waveform per part |
+  |---|---|---|---|
+  | Notes played | 71.4% | 72.8% | 72.8% |
+  | Notes cut | 6.9% | 6.8% | 6.5% |
+  | Melody notes played | 98.9% | 98.9% | 98.6% |
+  | Lines that mix waveforms, of about 2200 | not counted | 110 | 0 |
+  | Score against the column before | | +0.005 +-0.002 | +0.006 +-0.004 |
+
 - **Pulse widths** keep the parts apart, see below.
 - **A bass instrument that plays high** (on average above A3) is not a bass in this song: no triangle and no octave shift.
 
@@ -99,7 +109,7 @@ An earlier version also set the volume from the file: the melody of every song a
 | Without VRC6, 60 songs | +0.120 +-0.028 |
 | Deltarune, 15 songs | +0.127 +-0.046 |
 
-Tried with the whole file and left out, because the score did not rise: one waveform per part for the whole song, silencing a line only in the seconds where it does not fit, a free saw for the part that plays the longest, for single notes or for chord notes (that one -0.012 +-0.004), leaving out lines or notes that would mostly be silent, a bonus for the parts of the melody or for long notes, sparing notes that are about to end, average instead of actual loudness of a part, chord notes aligned in time, fewer chord notes, and an even level of the drums. More notes are not the way either: with as many channels as needed for all of them, the score is 0.12 lower.
+Tried with the whole file and left out, because the score did not rise: silencing a line only in the seconds where it does not fit, a free saw for the part that plays the longest, for single notes or for chord notes (that one -0.012 +-0.004), leaving out lines or notes that would mostly be silent, a bonus for the parts of the melody or for long notes, sparing notes that are about to end, average instead of actual loudness of a part, chord notes aligned in time, fewer chord notes, and an even level of the drums. More notes are not the way either: with as many channels as needed for all of them, the score is 0.12 lower.
 
 ### Pulse widths
 

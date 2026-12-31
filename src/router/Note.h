@@ -14,9 +14,8 @@ struct PartFacts {
     float leads = 0.0f;                    // 0..1, przez jaka czesc czasu jest melodia
     float fits = 0.5f, innerFits = 0.5f;   // jaka czesc jej nut dostaje kanal; osobno dalsze nuty akordow
     bool bass = false;                     // gra nisko
-    float underBass = 0.0f;                // przez jaka czesc czasu gra tez linia instrumentu basowego, razem z jej krotkimi przerwami
     int width = QUARTER;                   // szerokosc pulse
-    bool saw = false;                      // gra na wolnej pile, choc to nie instrument pily; dalsze nuty akordow zostaja na pulse
+    Wave wave = Wave::Pulse;               // jedyna fala partii; tylko z pulse dalsze nuty akordow moga zejsc na wolny trojkat
 };
 
 // Grajaca nuta MIDI. Istnieje takze wtedy, gdy zaden kanal NES jej nie gra.

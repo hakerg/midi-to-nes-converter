@@ -697,37 +697,46 @@ static bool partKeepsWidth() {
     return widths.size() >= 3 && chips.size() == 2;
 }
 
-// Gdy pulse brakuje, partia, ktorej nuty przepadaja, dostaje wolna pile na caly utwor i nigdy nie wraca na pulse. Gdy pila ma juz
-// wlasciciela, nic sie nie zmienia.
-static bool crowdedPartGetsSaw() {
+// Gdy pulse brakuje, partia, ktorej nuty przepadaja, dostaje wolna pile. Gdy pila ma juz wlasciciela, nie dostaje jej nikt inny.
+// Kazda partia gra jedna fala przez caly utwor: takze bas i pila z akordami. Tylko dalsze nuty akordow z pulse moga zejsc na trojkat.
+static bool partsKeepOneWave() {
     for (const bool owner : {false, true}) {
+        constexpr std::array<uint8_t, 7> KEYS{76, 72, 67, 64, 60, 55, 36};
+        const std::array<uint8_t, 7> programs{static_cast<uint8_t>(owner ? 81 : 73), 72, 71, 70, 69, 68, 33};
         std::vector<uint8_t> track;
-        const std::array<uint8_t, 6> keys{76, 72, 67, 64, 60, 55};
-        for (uint8_t c = 0; c < 6; c++) track.insert(track.end(), {0, static_cast<uint8_t>(0xC0 | c), static_cast<uint8_t>(c == 0 && owner ? 81 : 73 - c)});
-        for (int beat = 0; beat < 24; beat++) {
-            for (uint8_t c = 0; c < 6; c++) track.insert(track.end(), {static_cast<uint8_t>(c ? 6 : 0), static_cast<uint8_t>(0x90 | c), static_cast<uint8_t>(keys[c] + beat % 3), static_cast<uint8_t>(100 - 4 * c)});
-            for (uint8_t c = 0; c < 6; c++) track.insert(track.end(), {static_cast<uint8_t>(c ? 0 : 60), static_cast<uint8_t>(0x80 | c), static_cast<uint8_t>(keys[c] + beat % 3), 0});
-        }
+        for (uint8_t c = 0; c < 7; c++) track.insert(track.end(), {0, static_cast<uint8_t>(0xC0 | c), programs[c]});
+        const auto strike = [&track](uint8_t status, uint8_t c, int key, uint8_t wait) {
+            track.insert(track.end(), {wait, static_cast<uint8_t>(status | c), static_cast<uint8_t>(key), static_cast<uint8_t>(status == 0x90 ? 100 - 4 * c : 0)});
+        };
+        for (int beat = 0; beat < 32; beat++)
+            for (const uint8_t status : {uint8_t{0x90}, uint8_t{0x80}})
+                for (uint8_t c = 0; c < 7; c++) {
+                    if (c == 6 && beat % 8 > 5) continue; // przerwy basu
+                    const int key = KEYS[c] + beat % 3 - (c == 5 && beat % 2 ? 12 : 0);
+                    strike(status, c, key, static_cast<uint8_t>(c ? 0 : 60));
+                    if (c == 6 || c == 0) strike(status, c, key - 5, 0);
+                }
         const MidiFile file = fileOf(track);
         const SongFacts song = listen(file, true);
-        const auto onSaw = std::ranges::count_if(song, [](const auto& p) { return p.second.saw; });
+        int onSaw = 0;
+        for (const auto& [part, fact] : song) onSaw += fact.wave == Wave::Saw && part.second->wave != Wave::Saw;
         if (onSaw != (owner ? 0 : 1)) return false;
-        if (owner) continue;
-        const int part = std::ranges::find_if(song, [](const auto& p) { return p.second.saw; })->first.first;
         Arranger a;
         a.know(song);
         size_t next = 0;
-        int played = 0;
+        std::array<bool, 3> used{};
         for (int t = 0; t < static_cast<int>(file.duration * Arranger::TICK_RATE); t++) {
-            for (; next < file.events.size() && file.events[next].seconds * Arranger::TICK_RATE < t + 0.5; next++) a.midiMessage(file.events[next].status, file.events[next].d1, file.events[next].d2);
+            for (; next < file.events.size() && file.events[next].seconds * Arranger::TICK_RATE < t + 0.5; next++)
+                a.midiMessage(file.events[next].status, file.events[next].d1, file.events[next].d2);
             a.tick();
-            for (size_t v = 0; v < MELODIC_VOICES; v++) {
-                if (a.voices[v].noteId == 0 || a.voices[v].channel != part) continue;
-                if (v != SAW) return false;
-                played++;
+            for (const Note& n : a.playing()) {
+                if (n.voice < 0 || !n.sounding) continue;
+                const Wave wave = n.voice == TRIANGLE ? Wave::Triangle : n.voice == SAW ? Wave::Saw : Wave::Pulse;
+                if (!n.part || (n.part->wave != wave && !(n.layer && n.part->wave == Wave::Pulse && wave == Wave::Triangle))) return false;
+                used[wave == Wave::Pulse ? 0 : wave == Wave::Saw ? 1 : 2] = true;
             }
         }
-        if (!played) return false;
+        if (!used[0] || !used[1] || !used[2]) return false;
     }
     return true;
 }
@@ -778,8 +787,8 @@ int main() {
         std::puts("partia zmienia szerokosc pulse");
         failures++;
     }
-    if (!crowdedPartGetsSaw()) {
-        std::puts("wolna pila nie trafia do partii, ktorej nuty przepadaja");
+    if (!partsKeepOneWave()) {
+        std::puts("partia zmienia fale albo wolna pila nie trafia do tej, ktorej nuty przepadaja");
         failures++;
     }
     if (!fileOnlyChoosesNotes()) {

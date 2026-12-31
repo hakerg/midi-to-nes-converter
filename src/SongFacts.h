@@ -60,29 +60,30 @@ inline void chooseWidths(const std::map<SongFacts::Key, PulseUse>& pulses, const
 
 struct Line { // nuty partii bez dalszych nut akordow
     double time = 0.0, doubled = 0.0, silent = 0.0; // jak dlugo gra, jak dlugo kilkoma nutami naraz i ile czasu nut milczy
+    std::array<double, 3> on{};                     // ile czasu nut gra pulse, pila i trojkat
+    double underBass = 0.0;                         // jak dlugo gra tez linia instrumentu basowego, razem z jej krotkimi przerwami
     std::map<SongFacts::Key, double> with;          // jak dlugo razem z innymi
 };
 
-// Pila zwykle stoi wolna, a pulse brakuje. Dostaja ja partie, ktorym przepada najwiecej nut, o ile prawie nie graja razem ani ze soba,
-// ani z instrumentami pily. Partia ma jedna fale przez caly utwor: pojedyncze nuty przerzucane na pile zmienialyby jej barwe.
-// Kanaly, ktore tym samym instrumentem graja na przemian, slychac jako jedna linie, wiec zostaja razem na pulse.
-inline void chooseSaws(const std::map<SongFacts::Key, Line>& lines, SongFacts& facts) {
-    constexpr double LONG = 3.0 * Arranger::TICK_RATE, TOGETHER = 0.05, DOUBLED = 0.1, SILENT = 0.05, APART = 0.3;
+// Linia partii gra jedna fala przez caly utwor: zmiany barwy slychac. Dostaje te, na ktorej grala najdluzej, gdy o kazdej nucie
+// rozstrzygal sam router. Trojkat bierze tylko partia, ktora gra nisko i nie towarzyszy innemu basowi: inaczej wchodzilaby mu w przerwy.
+// Pila zwykle stoi przy tym wolna, a pulse brakuje, wiec biora ja partie, ktorym przepada najwiecej nut, o ile
+// prawie nie graja razem ani ze soba, ani z innymi na pile.
+inline void chooseWaves(const std::map<SongFacts::Key, Line>& lines, bool vrc6, SongFacts& facts) {
+    constexpr double LONG = 3.0 * Arranger::TICK_RATE, TOGETHER = 0.05, DOUBLED = 0.1, SILENT = 0.05;
     std::vector<std::pair<double, SongFacts::Key>> order;
-    for (const auto& [part, line] : lines)
-        if (part.second->wave == Wave::Pulse && line.time >= LONG && line.doubled <= DOUBLED * line.time && line.silent > SILENT * line.time) order.push_back({line.silent, part});
+    for (const auto& [part, line] : lines) {
+        const auto [pulse, saw, triangle] = line.on;
+        const bool low = facts[part].bass && (Router::isBass(*part.second) || line.underBass < 0.5 * line.time);
+        facts[part].wave = low && triangle > 0.0 && triangle >= pulse ? Wave::Triangle : saw > pulse ? Wave::Saw : Wave::Pulse;
+        if (vrc6 && part.second->wave == Wave::Pulse && line.time >= LONG && line.doubled <= DOUBLED * line.time && line.silent > SILENT * line.time) order.push_back({line.silent, part});
+    }
     std::ranges::stable_sort(order, std::greater{}, [](const auto& o) { return o.first; });
     for (const auto& [_, part] : order) {
-        const Line& own = lines.at(part);
-        const auto together = [&own](const SongFacts::Key& other) { const auto w = own.with.find(other); return w == own.with.end() ? 0.0 : w->second; };
         double taken = 0.0;
-        bool alternates = false;
-        for (const auto& [other, line] : lines) {
-            if (other == part) continue;
-            if (other.second->wave == Wave::Saw || facts[other].saw) taken += together(other);
-            alternates |= other.second == part.second && together(other) < APART * std::min(own.time, line.time);
-        }
-        facts[part].saw = !alternates && taken <= TOGETHER * own.time;
+        for (const auto& [other, time] : lines.at(part).with)
+            if (other.second->wave == Wave::Saw || facts[other].wave == Wave::Saw) taken += time;
+        if (taken <= TOGETHER * lines.at(part).time) facts[part].wave = Wave::Saw, facts[part].fits = 0.5f; // na pulse sie nie miescila, na pile jeszcze nie wiadomo
     }
 }
 
@@ -91,7 +92,7 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
     constexpr double BASS_REST = 1.0;    // s; tyle moze trwac przerwa w linii basu
     constexpr float QUIET = -28.0f;      // dB; dalej nuta juz wybrzmiala
     constexpr double BASS_TOP = 57.0;    // srednia wysokosc; wyzej gra melodie takze instrument basowy
-    struct Heard { SongFacts::Key part; bool inner = false; double key = 0.0, audible = 0.0, top = 0.0, plays = 0.0, underBass = 0.0; };
+    struct Heard { SongFacts::Key part; bool inner = false; double key = 0.0, audible = 0.0, top = 0.0, plays = 0.0; };
 
     std::vector<Heard> notes;
     std::map<SongFacts::Key, PulseUse> pulses;
@@ -123,7 +124,8 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
             Heard& h = notes[static_cast<size_t>(n.id) - 1];
             if (h.audible == 0.0) h.part = {n.channel, n.program}, h.inner = n.layer > 0, h.key = n.key;
             if (!n.layer) single[h.part]++, lines[h.part].silent += n.voice < 0;
-            h.audible += 1.0, h.top += n.top, h.plays += n.voice >= 0, h.underBass += seconds - lastBass < BASS_REST;
+            if (!n.layer && n.voice >= 0) lines[h.part].on[onPulse ? 0 : n.voice == SAW ? 1 : 2] += 1.0;
+            h.audible += 1.0, h.top += n.top, h.plays += n.voice >= 0;
             if (!onPulse) continue;
             PulseUse& use = pulses[h.part];
             use.notes += 1.0, use.keys += n.key;
@@ -132,7 +134,7 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
         if (!plays.empty()) counts[plays] += 1.0;
         for (const auto& [a, count] : single) {
             Line& line = lines[a];
-            line.time += 1.0, line.doubled += count > 1;
+            line.time += 1.0, line.doubled += count > 1, line.underBass += seconds - lastBass < BASS_REST;
             for (const auto& [b, _] : single)
                 if (a != b) line.with[b] += 1.0;
         }
@@ -144,25 +146,25 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
         }
     }
 
-    struct Total { double key = 0.0, top = 0.0, underBass = 0.0; std::array<double, 2> audible{}, plays{}; }; // [0] najwyzsze nuty akordow i nuty pojedyncze, [1] dalsze
+    struct Total { double key = 0.0, top = 0.0; std::array<double, 2> audible{}, plays{}; }; // [0] najwyzsze nuty akordow i nuty pojedyncze, [1] dalsze
     std::map<SongFacts::Key, Total> totals;
     for (const Heard& h : notes) {
         if (h.audible == 0.0) continue;
         Total& p = totals[h.part];
-        p.key += h.key * h.audible, p.top += h.top, p.underBass += h.underBass, p.audible[h.inner] += h.audible, p.plays[h.inner] += h.plays;
+        p.key += h.key * h.audible, p.top += h.top, p.audible[h.inner] += h.audible, p.plays[h.inner] += h.plays;
     }
     SongFacts facts;
     facts.isMt32 = known.isMt32;
     for (const auto& [key, p] : totals) {
         const double all = p.audible[0] + p.audible[1];
         const auto fits = [&p](size_t i) { return p.audible[i] > 0.0 ? static_cast<float>(p.plays[i] / p.audible[i]) : 0.5f; };
-        facts[key] = {.leads = static_cast<float>(p.top / all), .fits = fits(0), .innerFits = fits(1), .bass = p.key / all <= BASS_TOP, .underBass = static_cast<float>(p.underBass / all)};
+        facts[key] = {.leads = static_cast<float>(p.top / all), .fits = fits(0), .innerFits = fits(1), .bass = p.key / all <= BASS_TOP};
     }
     if (known.empty()) {
-        if (vrc6) chooseSaws(lines, facts);
+        chooseWaves(lines, vrc6, facts);
     } else {
         for (auto& [part, fact] : facts)
-            if (const auto before = known.find(part); before != known.end()) fact.saw = before->second.saw; // wybrane za pierwszym razem, gdy jeszcze nikt nie ustepowal
+            if (const auto before = known.find(part); before != known.end()) fact.wave = before->second.wave; // wybrana za pierwszym razem, gdy jeszcze nikt nie ustepowal
     }
     chooseWidths(pulses, counts, facts);
     return facts;
