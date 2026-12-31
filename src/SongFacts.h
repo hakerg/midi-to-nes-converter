@@ -92,7 +92,7 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
     constexpr double BASS_REST = 1.0;    // s; tyle moze trwac przerwa w linii basu
     constexpr float QUIET = -28.0f;      // dB; dalej nuta juz wybrzmiala
     constexpr double BASS_TOP = 57.0;    // srednia wysokosc; wyzej gra melodie takze instrument basowy
-    struct Heard { SongFacts::Key part; bool inner = false; double key = 0.0, audible = 0.0, top = 0.0, plays = 0.0; };
+    struct Heard { SongFacts::Key part; bool inner = false; int velocity = 0; double key = 0.0, audible = 0.0, top = 0.0, plays = 0.0; };
 
     std::vector<Heard> notes;
     std::map<SongFacts::Key, PulseUse> pulses;
@@ -122,7 +122,7 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
             if (n.effect || !n.sounding || n.envelope < QUIET) continue;
             if (static_cast<size_t>(n.id) > notes.size()) notes.resize(static_cast<size_t>(n.id));
             Heard& h = notes[static_cast<size_t>(n.id) - 1];
-            if (h.audible == 0.0) h.part = {n.channel, n.program}, h.inner = n.layer > 0, h.key = n.key;
+            if (h.audible == 0.0) h.part = {n.channel, n.program}, h.inner = n.layer > 0, h.key = n.key, h.velocity = n.velocity;
             if (!n.layer) single[h.part]++, lines[h.part].silent += n.voice < 0;
             if (!n.layer && n.voice >= 0) lines[h.part].on[onPulse ? 0 : n.voice == SAW ? 1 : 2] += 1.0;
             h.audible += 1.0, h.top += n.top, h.plays += n.voice >= 0;
@@ -146,19 +146,19 @@ inline SongFacts listenOnce(const MidiFile& file, bool vrc6, const SongFacts& kn
         }
     }
 
-    struct Total { double key = 0.0, top = 0.0; std::array<double, 2> audible{}, plays{}; }; // [0] najwyzsze nuty akordow i nuty pojedyncze, [1] dalsze
+    struct Total { double notes = 0.0, key = 0.0, velocity = 0.0, top = 0.0; std::array<double, 2> audible{}, plays{}; }; // [0] najwyzsze nuty akordow i nuty pojedyncze, [1] dalsze
     std::map<SongFacts::Key, Total> totals;
     for (const Heard& h : notes) {
         if (h.audible == 0.0) continue;
         Total& p = totals[h.part];
-        p.key += h.key * h.audible, p.top += h.top, p.audible[h.inner] += h.audible, p.plays[h.inner] += h.plays;
+        p.notes += 1.0, p.key += h.key, p.velocity += h.velocity, p.top += h.top, p.audible[h.inner] += h.audible, p.plays[h.inner] += h.plays;
     }
     SongFacts facts;
     facts.isMt32 = known.isMt32;
     for (const auto& [key, p] : totals) {
         const double all = p.audible[0] + p.audible[1];
         const auto fits = [&p](size_t i) { return p.audible[i] > 0.0 ? static_cast<float>(p.plays[i] / p.audible[i]) : 0.5f; };
-        facts[key] = {.leads = static_cast<float>(p.top / all), .fits = fits(0), .innerFits = fits(1), .bass = p.key / all <= BASS_TOP};
+        facts[key] = {.leads = static_cast<float>(p.top / all), .fits = fits(0), .innerFits = fits(1), .bass = p.key / p.notes <= BASS_TOP, .velocity = static_cast<int>(std::lround(p.velocity / p.notes))};
     }
     if (known.empty()) {
         chooseWaves(lines, vrc6, facts);

@@ -19,7 +19,7 @@ struct Played { // nuta, ktora dostala kanal
     double start, seconds;   // seconds: jak dlugo miala kanal, zanim puszczono klawisz
 };
 
-static std::vector<Played> play(const std::vector<TestNote>& notes, std::span<const uint8_t> programs, bool vrc6 = true) {
+static std::vector<Played> play(const std::vector<TestNote>& notes, std::span<const uint8_t> programs, bool vrc6 = true, std::span<const uint8_t> volumes = {}) {
     struct Event { int time; std::array<uint8_t, 3> data; };
     std::vector<Event> events;
     for (const TestNote& n : notes) {
@@ -30,6 +30,7 @@ static std::vector<Played> play(const std::vector<TestNote>& notes, std::span<co
     Arranger a;
     a.setVrc6(vrc6);
     for (size_t ch = 0; ch < programs.size(); ch++) a.midiMessage(static_cast<uint8_t>(0xC0 | ch), programs[ch], 0);
+    for (size_t ch = 0; ch < volumes.size(); ch++) a.midiMessage(static_cast<uint8_t>(0xB0 | ch), 7, volumes[ch]);
     std::map<int, Played> played;
     for (size_t next = 0; next < events.size();) {
         const double now = a.now();
@@ -130,9 +131,9 @@ static bool melodyIsWhole() {
         const int at = beat * 480, step = beat * 5 % 7;
         notes.push_back({0, 77 + step, 100, at, 470});
         for (int ch = 1; ch < 8; ch++) // siedem linii w coraz innym rytmie, wiec kanaly raz sa wolne, a raz nie
-            for (int k = 0; k < 480; k += 60 + 60 * ch) notes.push_back({ch, 40 + 4 * ch + step, 90 - 2 * ch, at + k, 50 + 60 * ch});
+            for (int k = 0; k < 480; k += 60 + 60 * ch) notes.push_back({ch, 40 + 4 * ch + step, 100, at + k, 50 + 60 * ch});
     }
-    return count(play(notes, std::array<uint8_t, 8>{80, 80, 81, 80, 48, 73, 68, 71}), [](const Played& n) { return n.channel == 0 && n.seconds > 0.45; }) == 96;
+    return count(play(notes, std::array<uint8_t, 8>{80, 80, 81, 80, 48, 73, 68, 71}, true, std::array<uint8_t, 8>{100, 88, 86, 84, 82, 80, 78, 76}), [](const Played& n) { return n.channel == 0 && n.seconds > 0.45; }) == 96;
 }
 
 // Basy GM graja o oktawe wyzej na kazdym kanale, a obcy instrument tam, gdzie zapisano.
@@ -741,6 +742,29 @@ static bool partsKeepOneWave() {
     return true;
 }
 
+// Velocity pojedynczej nuty nie decyduje, kto gra. Pedalowy hi-hat zostaje caly, gdy tuz obok trafia ride, w kazdej kolejnosci.
+static bool velocityDoesNotRoute() {
+    const auto voicesFor = [](bool uneven) {
+        std::vector<TestNote> notes;
+        for (int i = 0; i < 64; i++)
+            for (int part = 0; part < 7; part++)
+                if (i % (part % 3 + 1) == 0) notes.push_back({part, 50 + 5 * part + i * 5 % 7, uneven ? 40 + (i * 37 + part * 53) % 88 : 100, i * 240 + 30 * part, 200 * (part % 3 + 1)});
+        std::vector<std::array<int, 3>> v;
+        for (const Played& n : play(notes, std::array<uint8_t, 7>{73, 48, 0, 81, 33, 80, 24})) v.push_back({static_cast<int>(std::lround(n.start * 240.0)), n.key, n.voice});
+        std::ranges::sort(v);
+        return v;
+    };
+    if (voicesFor(false) != voicesFor(true)) return false;
+    for (const uint8_t ride : {uint8_t{30}, uint8_t{127}})
+        for (const bool hatFirst : {false, true}) {
+            Arranger a;
+            a.midiMessage(0x99, hatFirst ? 44 : 51, hatFirst ? 100 : ride), a.tick(), a.tick();
+            a.midiMessage(0x99, hatFirst ? 51 : 44, hatFirst ? ride : 100), a.tick();
+            if (!a.noise() || a.noise()->key != 44) return false;
+        }
+    return true;
+}
+
 // Nuty linii na pile zachodza na siebie, a kazda nastepna jest cichsza: zadna nie moze przepasc, gdy poprzednia jeszcze trwa.
 static bool legatoKeepsEveryNote() {
     std::vector<uint8_t> track{0, 0xC0, 87};
@@ -815,6 +839,10 @@ int main() {
     }
     if (!partsKeepOneWave()) {
         std::puts("partia zmienia fale albo wolna pila nie trafia do tej, ktorej nuty przepadaja");
+        failures++;
+    }
+    if (!velocityDoesNotRoute()) {
+        std::puts("velocity zmienia rozdzial nut albo ride ucina hi-hat");
         failures++;
     }
     if (!legatoKeepsEveryNote()) {

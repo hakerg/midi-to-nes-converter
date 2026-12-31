@@ -14,6 +14,7 @@ struct PartFacts {
     float leads = 0.0f;                    // 0..1, przez jaka czesc czasu jest melodia
     float fits = 0.5f, innerFits = 0.5f;   // jaka czesc jej nut dostaje kanal; osobno dalsze nuty akordow
     bool bass = false;                     // gra nisko
+    int velocity = 100;                    // srednia
     int width = QUARTER;                   // szerokosc pulse
     Wave wave = Wave::Pulse;               // jedyna fala partii; tylko z pulse dalsze nuty akordow moga zejsc na wolny trojkat
 };
@@ -46,10 +47,11 @@ struct Note {
     float detuneTo = 0.0f; // centy, dokad plynnie zmierza
     int detuneSide = 0;    // 0 = stroi, 1 = wyzej, -1 = nizej
     float steady = 0.0f;   // `pitch` bez vibrato
-    float level = 0.0f;    // dB, waznosc: velocity, volume i expression wedlug GM oraz typowa glosnosc instrumentu
+    float level = 0.0f;    // dB, waznosc: volume, expression, srednia velocity partii i typowa glosnosc instrumentu
     float excess = 0.0f;   // o ile fonow za glosno zagralby te nute trojkat, ktory nie ma regulacji glosnosci
     float envelope = 0.0f; // dB
     float amplitude = 0.0f; // docelowa glosnosc na kanale NES, 0..1
 
+    int usualVelocity() const { return part ? part->velocity : 100; }
     float age(double now) const { return static_cast<float>(now - start); }
 };

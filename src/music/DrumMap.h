@@ -215,7 +215,7 @@ inline std::optional<DrumSound> fromKey(Kit kit, int key) {
     case 48: return tom(2.0f);
     case 50: return tom(5.0f);
     case 42:
-    case 44: return noise(12, 5, 0.4f);
+    case 44: return noise(12, 5, 0.5f); // wazniejszy niz ride, ktory czesto trafia tuz obok
     // Talerze sa celowo krotsze niz w Sound Canvas VA: dluzsze zagluszaja reszte perkusji, a GroovaScore wyraznie ich nie lubi.
     case 46: return noise(13, 16, 0.55f);
     case 49: return noise(9, 32, 1.0f, false, true);

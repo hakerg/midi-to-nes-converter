@@ -40,7 +40,6 @@ struct DrumHit {
     int channel = -1, key = 0, velocity = 0;
     double start = 0.0;
     float amplitude = 0.0f;
-    float value = 0.0f;
     float gain = 1.0f; // proporcja glosnosci z Sound Canvas VA
 
     bool keyDown = true;       // tylko dzwieki trwajace
@@ -280,8 +279,9 @@ private:
         }
     }
 
+    // Waznosc nie zalezy od velocity nuty, tylko od sredniej partii: velocity zmienia sie z nuty na nute i linia gubilaby pojedyncze dzwieki.
     static void setLevel(Note& n, const MidiChannel& c, float masterVolume) {
-        const float midi = loudness::midiDb(n.velocity, c, masterVolume);
+        const float midi = loudness::midiDb(n.usualVelocity(), c, masterVolume);
         n.level = midi + loudness::importance(*n.program);
         n.excess = loudness::triangleExcess(*n.program, static_cast<float>(n.key), midi);
     }
@@ -372,7 +372,7 @@ private:
     std::vector<std::pair<int, float>> tuned; // nuty, dla ktorych ustalono odstrojenie, i ich wysokosci
     bool isTuned(const Note& n) const { return std::ranges::find(tuned, n.id, &std::pair<int, float>::first) != tuned.end(); }
     static float loudnessNow(const Note& n) { // dB; trojkat gra zawsze na pelnej glosnosci
-        return n.voice == TRIANGLE ? n.level + std::max(0.0f, n.excess) : n.level + n.envelope;
+        return n.voice == TRIANGLE ? n.level + std::max(0.0f, n.excess) : n.level + n.envelope + loudness::gm(n.velocity) - loudness::gm(n.usualVelocity());
     }
 
     void updateDetune() {
@@ -436,16 +436,13 @@ private:
         s.amplitude = std::min(1.0f, DRUMS * midiGain(s.velocity, midi.channels[static_cast<size_t>(s.channel)], midi.masterVolume) * s.gain);
     }
 
-    static float drumValue(const DrumSound& sound, float amplitude) { return sound.weight * (0.4f + 0.6f * std::min(1.0f, amplitude)); }
-
     void hitSample(const DrumSound& sound, int ch, int key, int velocity) {
         const MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
         DrumHit h{.sound = sound, .hitId = sampleHit.hitId + 1, .channel = ch, .key = key, .velocity = velocity, .start = time, .gain = noiseGain(c, sound)};
         setAmplitude(h);
-        h.value = drumValue(sound, h.amplitude);
         std::erase_if(sampled, [&](const DrumHit& s) { return s.channel == ch && s.key == key; }); // ten sam beben uderzony znowu
         sampled.push_back(h);
-        if (sampleHit.sound && sampleHit.start == time && sampleHit.value > h.value) sampleHit.hitId++;
+        if (sampleHit.sound && sampleHit.start == time && sampleHit.sound->weight > sound.weight) sampleHit.hitId++;
         else sampleHit = h;
     }
 
@@ -453,17 +450,12 @@ private:
         if (sound.usesSample()) return hitSample(sound, ch, key, velocity);
         DrumHit& slot = noiseHit;
         const MidiChannel& c = midi.channels[static_cast<size_t>(ch)];
-        const float amplitude = DRUMS * midiGain(velocity, c, midi.masterVolume), value = drumValue(sound, amplitude);
-        if (slot.sound) {
-            const float left = time >= slot.releasedAt ? 0.0f : 1.0f - static_cast<float>(time - slot.start) / slot.sound->seconds();
-            const bool sameHit = slot.channel == ch && slot.key == key && time - slot.start > 0.02;
-            // Slychac poczatki uderzen, nie ich ogony: rownie wazny dzwiek zawsze przerywa trwajacy, chyba ze graja razem.
-            const bool equal = time - slot.start > CHORD && sound.weight >= slot.sound->weight;
-            if (!sameHit && !equal && !(slot.channel == ch && drums::sameHat(key, slot.key)) && value < slot.value * std::max(0.0f, left))
-                return;
+        if (slot.sound) { // slychac poczatki uderzen, nie ich ogony: z czasem wystarczy coraz mniejsza waga, a z uderzen razem gra najwazniejsze
+            const double age = time - slot.start;
+            const float left = time >= slot.releasedAt ? 0.0f : age <= CHORD ? 1.0f : 1.0f - static_cast<float>(age) / slot.sound->seconds();
+            if (sound.weight < slot.sound->weight * left && !(slot.channel == ch && drums::sameHat(key, slot.key))) return;
         }
-        slot = {.sound = sound, .hitId = slot.hitId + 1, .channel = ch, .key = key, .velocity = velocity, .start = time,
-                .amplitude = std::min(1.0f, amplitude), .value = value, .gain = noiseGain(c, sound)};
+        slot = {.sound = sound, .hitId = slot.hitId + 1, .channel = ch, .key = key, .velocity = velocity, .start = time, .gain = noiseGain(c, sound)};
         setAmplitude(slot);
     }
 
