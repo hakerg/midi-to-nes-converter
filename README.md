@@ -90,6 +90,8 @@ More melody notes are silent because the plan does not care which of two parts p
 
 The rule that whole lines play instead of scraps does not change the score (-0.001 +-0.004 without it), but without it lines have 16% more holes.
 
+Which waveform suits which pitch was measured by moving random parts to other waveforms (4,800 moves). The triangle is better than a pulse below about E3 (+0.23 +-0.07 for a part between E2 and E3) and worse above (-0.15 +-0.05 up to E4); the saw is as good as a pulse at every pitch. Rules made from this (the triangle for every part below F#3, the saw without a penalty) looked better on the first sets, up to +0.02, and gave nothing on new ones. One pool of six channels for all notes, with waveforms chosen afterwards, scored -0.05 +-0.02.
+
 Tried and left out, because the score did not rise: a bonus for the part that leads, for the highest note or for loud parts, leaving out parts of which little would play, a smaller value for tones that already sound (-0.021 when much smaller), a wider or narrower range of the melody, a value above zero for very high and low notes (-0.013 +-0.006), a harder loss for cut notes (-0.005 +-0.004), counting a cut by loudness instead of time, and the lowest note as the bass in every song (-0.039 +-0.018). More notes are not the way either: with as many channels as needed for all of them, the score is 0.12 lower.
 
 An earlier version also set the volume from the file: the melody of every song at the same level, the background closer to a common one, the highest note 4 dB louder. It scored about 0.1 higher and was wrong. A quiet, fading passage came out at full volume, and a high piano in the background was boosted for being the highest. A synthesizer has to play the file, not improve it.
