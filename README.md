@@ -2,7 +2,7 @@
 
 NesVrc6Export turns any General MIDI, GS or XG song into music for the NES: a FamiTracker module to edit, an NSF file, a `.nes` cartridge that runs on an emulator or a console, or a sound file. It writes for the NES sound chip (2A03) with the Konami VRC6 expansion: 4 pulses, sawtooth, triangle, noise and DPCM samples.
 
-A MIDI file often has 20 or more notes at a time and this chip plays six. The converter decides for every note, the moment it starts, whether it is worth playing and on which channel, so that the melody and the bass stay whole. Before that it listens to the whole song to find out which parts lead and which would not fit. It never changes how loud the file says a part is. There is nothing to configure per song. It is written in C++23 without any libraries; the sound chip comes from my emulator [NitroNES](https://github.com/hakerg/NitroNES), the first instrument tables from my older [Midi-to-FamiTracker-converter](https://github.com/hakerg/Midi-to-FamiTracker-converter).
+A MIDI file often has 20 or more notes at a time and this chip plays six. The converter reads the whole song first and then plans every note: whether it plays, on which channel and for how long, so that the melody and the bass stay whole. It never changes how loud the file says a part is. There is nothing to configure per song. It is written in C++23 without any libraries; the sound chip comes from my emulator [NitroNES](https://github.com/hakerg/NitroNES), the first instrument tables from my older [Midi-to-FamiTracker-converter](https://github.com/hakerg/Midi-to-FamiTracker-converter).
 
 ## Quick start
 
@@ -45,84 +45,59 @@ Vibrato starts at another phase than in the engine, and FamiTracker's vibrato at
 
 ## How a song is arranged
 
-`Router` turns one state into another. The MIDI state is the set of notes that sound now, each with its instrument, pitch, loudness and time since it was struck. Whenever a note starts, this state is rewritten into the NES state, which note plays on which waveform, and the difference between the new NES state and the old one is what the channels do next. Only things that change the sound count: not the number of the MIDI channel, not what played before, and not what comes later. So the same notes always get the same channels, and the plugin and the converter play the same.
+Nothing is decided in real time. `readScore` (`src/plan/Score.h`) runs the song through the engine without sound and writes down every note: when it starts, when it ends or fades out, and its part. A part is a MIDI channel with an instrument. `Planner` (`src/plan/Planner.h`) then gives each note a channel, a pulse width and an end, or leaves it out, and the engine follows that plan. A song of four minutes takes about half a second, sound included.
 
-1. **Description.** Which note is the melody (below), which is the lowest among the loud ones (at most 13 dB below the loudest), the place of each note in its chord (notes of one instrument struck within 21 ms), and whether a bass instrument sounds.
-2. **Waveform.** Bass instruments want the triangle, saw instruments the saw, all others the pulses. With the file known, each part has one waveform for the whole song instead (below). The triangle and the saw go to the most important note that wants them; the rest use the pulses. A note keeps its waveform to the end. Among the four pulses, notes below A3 try the VRC6 ones first, which reach an octave lower and are tuned more finely, and so do notes with a width that only the VRC6 has. A note that an NES pulse cannot play takes the place of one that can, which moves there.
-3. **Importance.** The loudness of the part (volume, expression, the typical loudness of its instrument and, with the file known, the average velocity of the part), plus 40 dB for the melody, plus 15 dB for a bass instrument or the lowest note. The second note of a chord from the top loses 45 dB and each further one 10 dB more. A sounding note loses 120 dB per second, but 25 dB at most, so nothing much less important can cut it however long it lasts. The melody, and notes on the triangle or the saw (below), lose nothing. Notes far from the range of a melody lose some more, and with the file known the part counts too (both below).
-4. **Places.** From the most important note down, each takes a place on its waveform, or else on a pulse, or else is silent. Notes that already play stay on their channels. A note that lost its place does not come back in the middle.
+**What a note is worth.** The plan looks for the largest sum of values. The value says how much the AI score drops when the note is missing. It was measured by taking random notes and whole parts out of several thousand fragments:
 
-**One bass, one waveform.** While another note of the same bass instrument sounds, a bass note does not move to a pulse; it is left out. Otherwise a bass with an echo (the Kahoot lobby music) mixes triangle and pulse.
+- It grows with the square root of the time the note sounds.
+- It is highest where melodies lie, at C5, and falls to half 9 semitones away. The bass is worth as much as C5 at any pitch.
+- The second note of a chord from the top is worth half of the first, the third a third.
+- It falls with the square of the part that is played: a note cut in the middle keeps a quarter. So a note that would be cut soon is better not started.
+- A note of a part that plays only half is worth a quarter too. So whole lines play instead of scraps of many.
+- The loudness of a part does not matter, and neither does the velocity of a note. They only set how loud it plays.
 
-**Triangle without a bass.** When no bass instrument sounds, notes up to D3 of the other instruments want the triangle. Saw instruments keep the saw, or their line would have a hole in every rest of the bass. Guitars do not want it either: their riffs fill the rests of the bass, and would change waveform every few notes.
+**One waveform per part.** A line that jumps between pulse, saw and triangle changes its timbre, so each part has one of them for the whole song. All parts start on the pulses, and then each moves to another waveform as long as the sum grows. So a free saw or triangle finds its part by itself. Bass instruments belong on the triangle, saw instruments on the saw and the others on the pulses; elsewhere a part is worth a fifth less. Only basses may take the triangle, or all low parts when the song has no bass.
 
-**The next note of a line takes over.** The triangle and the saw play one note at a time, so a new note of the same channel and instrument gets them at once, even if the one before is still held. The louder of the two used to win, and where the notes of a line overlap a little, whole notes were missing (the saw melody of Onestop; 1689 notes in 300 songs). Another part does not get in that way: a note there does not lose importance with time, so a bass is not cut by its own quieter echo on another channel. Score +0.008 +-0.003 on 619 fragments.
+**The best arrangement of the notes** of a waveform is found by going from chord to chord and remembering the sets of notes that may sound at that moment, with the best sum for each. Only the 24 best sets are kept. Notes struck within 21 ms are one chord, or some of them would start and be replaced a few milliseconds later.
 
-**The velocity of a note does not count.** It changes from note to note, so a line would lose single notes at random; it only sets how loud a note plays. The score stays the same (+0.001 +-0.002 on 1601 fragments), together with the same rule for the noise channel and the choice of the triangle by notes. Averaging volume and expression over the song too scores the same, but a part that has been turned down would keep its channel.
+**One bass.** The bass is the lowest note of the bass instruments that sounds, so a doubled bass does not take a second channel from the melody. When the basses rest for longer than a note lasts, before it, during it and after it, the lowest note of all is the bass (the piano of Onestop at 2:22).
 
-**A held note is sure of its place.** It used to lose importance without end, so after a second any quiet background note could cut it. With the limit of 25 dB the score rises by 0.006 +-0.003 (1235 fragments) and a third fewer melody notes are cut. The melody is now chosen by the part alone, not by how far a note has already faded: same score, and in 100 songs 2.0% of melody notes cut instead of 3.4%. While no bass instrument plays, a held note up to D3 is the bass itself: neither its length nor its low pitch counts against it (the piano of Onestop at 2:22). That does not change the score (-0.001 +-0.003); the same rule under a bass instrument costs 0.007 +-0.004. Tried and left out: no advantage for new notes at all (-0.003 +-0.008, and with one fixed importance per part -0.016 +-0.010), no loss for low pitch (-0.014 +-0.006), deciding again when the rest of a chord arrives (-0.003 +-0.002), and the average loudness of a part in phons, pitch included (-0.001 +-0.002 on 998 fragments).
+**Channels.** Among the four pulses, notes below A3 try the VRC6 ones first, which reach an octave lower and are tuned more finely, and so do notes with a width that only the VRC6 has. A note that an NES pulse cannot play (below 55 Hz, A1) plays an octave higher when both VRC6 pulses are taken. Without VRC6 the same plan uses two pulses and the triangle, and saw instruments play on a pulse.
 
 **Bass an octave up.** In the basses of Sound Canvas VA the ear hears the second harmonic 1 to 14 dB louder than the fundamental, and the triangle has no even harmonics at all. So the General MIDI basses (33-40, contrabass, tuba, Bass & Lead) sound an octave higher, on every channel, so that a line does not change octave with its channel.
 
-**Lowest notes.** The NES pulses reach down to 55 Hz (A1), the VRC6 ones to 27 Hz. A lower note plays an octave higher on an NES pulse, but a high note moves from a VRC6 pulse to an NES one to make room for it. Without VRC6 a line that crosses A1 on a pulse changes octave there.
-
-**The melody has a range, not a rank.** It is the loudest note that lies where melodies lie. From C5 to C6 a note loses nothing; below that it loses 0.7 dB per semitone, above it 1.5 dB. So a high ornament over the tune does not count as the melody only because nothing is higher. Within one chord only the top note can be the melody: starting from the bottom scored 0.012 +-0.006 lower.
-
 **Detune.** When several channels play the same tone, also in different octaves, the loudest one plays the nearest period of the timer, and the second goes to the other side of the right pitch: higher if the first comes out too low, lower if too high. A third goes to the side left over. So the smallest possible difference is enough, and they do not lock in phase and partly cancel, which can take away the fundamental and make a melody sound an octave higher. The detune is 5 cents, in whole steps of the timer; from about E4 on the pulses, where one step is more than that, it is one step, as long as it stays within 10 cents of the right pitch. The 10 cents are measured from the right pitch, not between the channels, which lie on both sides of it and so can be up to 13 cents apart. That works up to G#5. Higher up all of them play in tune. Two pulses on one tone used to have exactly the same frequency 62% of the time, now 20%. It is worked out again whenever a note starts, ends or changes pitch, except by vibrato and portamento, and moves smoothly (50 cents per second). The AI score likes detune, and more of it, but to the ear it is only a necessary evil, so its size is not tuned by the score. Periods are rounded to the nearest value of the register. An earlier version switched between two values 240 times a second to hit the exact pitch, which made very high notes crackle. High up the register itself is coarse (15 cents per step at C6, 33 at C7), on VRC6 pulses exactly as on the NES ones: they have the same clock divider and only reach lower, so moving high notes there gains nothing.
 
-**Without VRC6** the same rules use two pulses and the triangle. Saw instruments play on a pulse.
+**The plan does not touch the volume.** A note that matters more is more likely to get a channel, never louder. The balance is set for instruments, drums and the triangle, and is the same in every song. Every held note sinks by 12 dB within 0.8 s after its attack and stays there, whatever it plays: an unchanging pulse wave covers the others more than a real instrument does. Sound Canvas VA does not do this; the score is about 0.06 higher with it. It used to start with the key, so slow pads and strings lost most of it before they reached their full loudness and were 3-7 phons too quiet next to the other instruments; now they are within about 1 phon. That alone cost 0.004, because the louder pads cover the melody; sinking by 12 dB instead of 8 gives it back (+0.011 against 8 dB on 273 songs). A faster fall is worse (-0.011 at 30 dB/s), a slower one no better. Very soft pads are still too loud, because they are already on the quietest of the 15 volume steps.
 
-**Volume is not the router's business.** Leading, or being the highest, makes a note more likely to get a channel, never louder. The balance is set for instruments, drums and the triangle, and is the same in every song. Every held note sinks by 12 dB within 0.8 s after its attack and stays there, whatever it plays: an unchanging pulse wave covers the others more than a real instrument does. Sound Canvas VA does not do this; the score is about 0.06 higher with it. It used to start with the key, so slow pads and strings lost most of it before they reached their full loudness and were 3-7 phons too quiet next to the other instruments; now they are within about 1 phon. That alone cost 0.004, because the louder pads cover the melody; sinking by 12 dB instead of 8 gives it back (+0.011 against 8 dB on 273 songs). A faster fall is worse (-0.011 at 30 dB/s), a slower one no better. Very soft pads are still too loud, because they are already on the quietest of the 15 volume steps.
+### Against the router it replaced
 
-### What the whole file is for
+Until January 2027 a router decided about each note the moment it started, from some 15 constants in decibels and a few facts about each part. The plan knows what comes next, so it can leave a note out instead of cutting another one.
 
-Before a song plays, `listen` (`SongFacts.h`) runs it through the engine without sound and notes a few facts about each part (a MIDI channel with an instrument): how much of the time it is the melody, how much of it gets a channel (the top notes and the other notes of its chords separately), and whether it plays low. It does so three times, each time knowing the facts from the time before, in about 65 ms altogether. This is not a plan of notes: the router still decides from what sounds now, so playing on after a jump works the same. The facts choose notes and waveforms and do not touch the volume.
-
-- **A part that leads** gets up to 20 dB of importance.
-- **A part that fits** gets up to 40 dB, and one that does not loses as much (half of that for the lower notes of chords). The channels then go to lines that can play whole, instead of being passed around.
-- **A background part that fits for less than a third of its time stays silent**, except for a note that is the melody at the moment. Otherwise it would play stray notes in random places.
-- **One waveform per part.** A line that jumps between pulse, saw and triangle changes its timbre, so each part gets one of them for the whole song: the one on which it played the longest when the router decided note by note. A part on the saw or the triangle never uses a pulse, not even for chords; it waits or stays silent. Only the lower notes of chords from the pulses may take the triangle while there is no bass: without that the score falls by 0.008 +-0.004. The triangle is only for parts that play low (on average over their notes, not over time, or a few long basses would outweigh a hundred high notes, as in the piano of Onestop) and do not accompany another bass, or they would fill its rests. The same instrument on another MIDI channel may get another waveform.
-- **A free saw** goes to the parts of pulse instruments that lose the most notes, if they play one note at a time and hardly ever sound together with another part on the saw.
-
-  | 300 songs | note by note | free saw only | one waveform per part | next note takes over |
-  |---|---|---|---|---|
-  | Notes played | 71.4% | 72.8% | 72.8% | 73.4% |
-  | Notes cut | 6.9% | 6.8% | 6.5% | 6.7% |
-  | Melody notes played | 98.9% | 98.9% | 98.6% | 99.1% |
-  | Lines that mix waveforms, of about 2200 | not counted | 110 | 0 | 0 |
-  | Score against the column before | | +0.005 +-0.002 | +0.006 +-0.004 | +0.008 +-0.003 |
-
-- **Pulse widths** keep the parts apart, see below.
-- **A bass instrument that plays high** (on average above A3) is not a bass in this song: no triangle and no octave shift.
-
-This does not raise the score. It is there for the faults the score does not hear:
-
-| 285 songs | file not known | file known |
+| | router | plan |
 |---|---|---|
-| Notes cut by another part | 5.7% | 3.6% |
-| Melody notes cut | 1.3% | 0.7% |
-| Silent melody notes | 0.7% | 0.9% |
-| Times a line stops or comes back, per 100 notes | 11.0 | 6.3 |
-| Notes that sound nowhere | 26.9% | 30.2% |
+| Score, 1265 fragments | | +0.041 +-0.007 |
+| Score without VRC6, 347 songs | | -0.010 +-0.017 |
+| Melody notes cut (77 songs) | 2.6% | 1.2% |
+| Melody notes silent | 1.6% | 4.0% |
+| Melody tones that sound in no octave at all | 1.6% | 1.5% |
+| Bass notes cut before the middle | 1.3% | 0.0% |
+| Background notes played | 66.0% | 64.6% |
+| Background notes cut | 9.6% | 3.7% |
+| Times a line stops or comes back | 47,400 | 53,300 |
 
-Without VRC6 the cuts fall from 7.7% to 3.3%, and those of the melody from 3.0% to 1.1%.
+More melody notes are silent because the plan does not care which of two parts plays a tone they share: nearly always another one plays it, sometimes in another octave. More often than before a background line has a hole.
 
-An earlier version also set the volume from the file: the melody of every song at the same level, the background closer to a common one, the highest note 4 dB louder. It scores about 0.1 higher than this one and was wrong. A quiet, fading passage came out at full volume, and a high piano in the background was boosted for being the highest. A synthesizer has to play the file, not improve it.
+Tried and left out, because the score did not rise: a bonus for the part that leads, for the highest note or for loud parts, leaving out parts of which little would play, a smaller value for tones that already sound (-0.021 when much smaller), a wider or narrower range of the melody, a value above zero for very high and low notes (-0.013 +-0.006), a harder loss for cut notes (-0.005 +-0.004), counting a cut by loudness instead of time, and the lowest note as the bass in every song (-0.039 +-0.018). More notes are not the way either: with as many channels as needed for all of them, the score is 0.12 lower.
 
-| Score against the router that did not know the file (songs not used for tuning, without the pulse widths below) | |
-|---|---|
-| With VRC6, 80 songs | +0.111 +-0.018 |
-| Without VRC6, 60 songs | +0.120 +-0.028 |
-| Deltarune, 15 songs | +0.127 +-0.046 |
-
-Tried with the whole file and left out, because the score did not rise: silencing a line only in the seconds where it does not fit, a free saw for the part that plays the longest, for single notes or for chord notes (that one -0.012 +-0.004), leaving out lines or notes that would mostly be silent, a bonus for the parts of the melody or for long notes, sparing notes that are about to end, average instead of actual loudness of a part, chord notes aligned in time, fewer chord notes, and an even level of the drums. More notes are not the way either: with as many channels as needed for all of them, the score is 0.12 lower.
+An earlier version also set the volume from the file: the melody of every song at the same level, the background closer to a common one, the highest note 4 dB louder. It scored about 0.1 higher and was wrong. A quiet, fading passage came out at full volume, and a high piano in the background was boosted for being the highest. A synthesizer has to play the file, not improve it.
 
 ### Pulse widths
 
-The width is not tied to the instrument. It is chosen for each part of a song, from the whole file, and stays the same from the first note to the last, because a line that changes its timbre is annoying. The parts choose one after another, the longest and the leading ones first. Each has 1/8, 1/4 and 1/2 to choose from and takes the cheapest:
+The width is not tied to the instrument. It is chosen for each part of a song, from the whole file, and stays the same from the first note to the last, because a line that changes its timbre is annoying. The parts choose one after another, the longest first. Each has 1/8, 1/4 and 1/2 to choose from and takes the cheapest:
 
 - a width costs as much as the share of the part's time in which another part with this width plays,
-- 1/8 is cheaper for the melody (by 0.8 for a part that always leads) and for high parts (by 0.5 per octave above F#4, and dearer by as much below it),
+- 1/8 is cheaper for high parts (by 0.5 per octave above F#4, and dearer by as much below it); making it cheaper for the melody too costs 0.027 +-0.008,
 - 1/4 is cheaper by 0.3.
 
 The VRC6 also has 5/16 and 7/16. A quarter lacks every fourth harmonic and a half every second one; these two have them all, and they score better. But an NES pulse cannot play them. So they replace 1/4 and 1/2 only in parts that together fit on the two VRC6 pulses, all channels with one instrument and width or none of them, since these are heard as one line.
@@ -138,33 +113,16 @@ The VRC6 also has 5/16 and 7/16. A quarter lacks every fourth harmonic and a hal
 
 The score does not hear the changes, so here the ear decided. Tried and dropped: another width at the start of a note (-0.14 to -0.19), widths by velocity, choosing for each note from what sounds at that moment (no gain, and lines change timbre), and the rule of version 1.0, 1/8 for leading parts and a fixed width of the instrument for the others (-0.031 +-0.009 against one width per instrument).
 
-Without the file each instrument keeps the width at which its loudness was measured.
-
 ### How the rules were chosen
 
 A rule stays only if it raises the AI score, saves melody notes, or fixes something a listener heard. The score is the mean of three listening models (GroovaScore, Audiobox Aesthetics and TuneJury), each in units of its spread between songs. This one number decides, not the opinion of a single model. It is measured on 30 s of each song. Detune is switched off on both sides when rules are compared.
 
-Until version 1.0 the whole song was arranged as a plan: voices kept one waveform, and a line played a whole section or not at all. The present router has no plan. Counted from what the channels really played when it was replaced, before the router knew anything from the file:
+The score does not decide alone. A first version of the plan scored just as well, but it left out the long bass note of Onestop again and started notes that were replaced after 10 ms. Counting cut and silent notes, and going back to the places listeners had complained about, found both.
 
-| | plan | state to state |
-|---|---|---|
-| Notes that sound nowhere (238 songs) | 33.2% | 31.8% |
-| Silent highest notes | 2.5% | 2.8% |
-| the same on 25 songs from Deltarune | 7.0% | 3.7% |
-| Highest notes cut short | 0.3% | 1.7% |
-| Repeated phrases with a difference | 3.1% | 3.1% |
-| Times a line stops or comes back, per 100 notes | 1.7 | 10.4 |
-| Score with VRC6 (230 songs, new drum levels included) | | +0.002 +-0.023 |
+Measured with the routers before, and still true:
 
-Background lines do have more holes than in the plan. In return, an instrument that joins in the background no longer changes what the melody plays on. An earlier real-time router remembered the last 4 seconds and which channel held what; dropping that memory costs nothing with VRC6 (+0.001 +-0.012 on 220 songs) and gains +0.032 +-0.016 without it (170 songs).
-
-What the score says about the rules, from random rule sets, each song played with sets of its own:
-
-- A note that lost its channel must not come back in the middle: -0.10 +-0.01, and still -0.03 +-0.01 when only notes younger than 0.1 s may. This is the one place where the past matters: a silent note stays silent after the one that pushed it out has ended. Of the MIDI states that occur more than once in a song, 1.7% therefore give another NES state (500 songs).
-- The triangle only for bass instruments: -0.10 +-0.02. Its limit at A2 or E2 instead of D3 loses 0.02 and 0.05.
-- Overflow from the triangle and saw to the pulses: +0.03 +-0.01 to +0.05 where basses double each other.
-- A penalty for a pitch that already sounds: -0.013 +-0.005.
-- The size of the bonus for the highest note or the bass, the speed of ageing, a fixed role from the start of the note: no measurable effect.
+- A note that lost its channel must not come back in the middle: -0.10 +-0.01.
+- The triangle only for bass instruments: -0.10 +-0.02 without that rule.
 - Arpeggios are gone: +0.03 without them. They also sound like another instrument.
 - Bass an octave up: +0.01 to +0.04 on the triangle, and +0.02 more when the other channels do the same.
 
@@ -236,7 +194,7 @@ The best case is still limited: with a very quiet bass under loud parts (about o
 
 Velocity, volume and expression follow the GM curve, 40 log10(x/127) dB each, also as in Sound Canvas VA. The one exception is very quiet notes: they play at the lowest volume step instead of falling silent.
 
-How much a part matters to the router is a separate number: the same GM curve plus one constant per instrument, saying how much louder it is than the average instrument at the same pitch. It does not depend on the note played. With loudness by key, a bass line lost its channel whenever it went down, only because low notes sound quieter.
+Which of several equal tones stays exactly in tune is decided by a separate number: the same GM curve plus one constant per instrument, saying how much louder it is than the average instrument at the same pitch.
 
 ## How it is measured
 

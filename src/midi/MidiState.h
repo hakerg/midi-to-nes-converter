@@ -77,7 +77,7 @@ public:
     std::array<MidiChannel, CHANNELS> channels;
     float masterVolume = 1.0f;
     enum class System { Unknown, Gm, Gs, Xg, Mt32 } system = System::Unknown; // co utwor sam wybral
-    bool songIsMt32 = false; // rozpoznane po calym pliku (SongFacts.h): plik nic nie wybral, wiec kazdy reset wyslal odtwarzacz
+    bool songIsMt32 = false; // rozpoznane po calym pliku (Score.h): plik nic nie wybral, wiec kazdy reset wyslal odtwarzacz
 
     MidiState() { reset(); }
 

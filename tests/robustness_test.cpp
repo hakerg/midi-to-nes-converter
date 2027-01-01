@@ -1,6 +1,6 @@
 // Losowy strumien MIDI, bloki i czestotliwosci: plugin ma nie wyjsc poza tablice (asercje libstdc++),
 // nie wyprodukowac NaN i zamilknac po All Notes Off.
-#include "../src/SongFacts.h"
+#include "../src/plan/Planner.h"
 #include "../src/Synth.h"
 #include <cstdio>
 #include <filesystem>
@@ -19,6 +19,51 @@ struct Played { // nuta, ktora dostala kanal
     double start, seconds;   // seconds: jak dlugo miala kanal, zanim puszczono klawisz
 };
 
+// Kazda nuta gra, na kolejnym kanale pulse: do sprawdzania samego silnika, bez planu utworu.
+struct Player : Arranger {
+    Player() {
+        Plan plan;
+        for (int i = 0; i < 4096; i++) plan.notes.push_back({.voice = i % static_cast<int>(PULSES)});
+        follow(std::move(plan));
+    }
+};
+
+// Plik z jedna sciezka (bez konca). `riff`: w opakowaniu .rmi
+static MidiFile fileOf(std::vector<uint8_t> track, bool riff = false, int division = 96) {
+    track.insert(track.end(), {0, 0xFF, 0x2F, 0});
+    const size_t size = track.size();
+    std::vector<uint8_t> data{'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, static_cast<uint8_t>(division >> 8), static_cast<uint8_t>(division), 'M', 'T', 'r', 'k', 0, static_cast<uint8_t>(size >> 16), static_cast<uint8_t>(size >> 8), static_cast<uint8_t>(size)};
+    data.insert(data.end(), track.begin(), track.end());
+    if (riff) {
+        const auto all = static_cast<uint8_t>(data.size());
+        data.insert(data.begin(), {'R', 'I', 'F', 'F', static_cast<uint8_t>(all + 12), 0, 0, 0, 'R', 'M', 'I', 'D', 'd', 'a', 't', 'a', all, 0, 0, 0});
+    }
+    return MidiFile(data);
+}
+
+// Gra plik wedlug planu i po kazdym takcie wola `see`.
+static void perform(const MidiFile& file, const Plan& plan, const auto& see) {
+    Arranger a;
+    a.follow(plan);
+    size_t next = 0;
+    for (long t = 0; static_cast<double>(t) < file.duration * Arranger::TICK_RATE; t++) {
+        for (; next < file.events.size() && file.events[next].seconds * Arranger::TICK_RATE < static_cast<double>(t) + 0.5; next++)
+            a.midiMessage(file.events[next].status, file.events[next].d1, file.events[next].d2);
+        a.tick();
+        see(a);
+    }
+}
+static std::vector<Played> play(const MidiFile& file, bool vrc6 = true) {
+    std::map<int, Played> played;
+    perform(file, makePlan(file, vrc6, Arranger::TICK_RATE), [&](const Arranger& a) {
+        for (int v = 0; v < MELODIC_VOICES; v++)
+            if (const Voice& x = a.voices[static_cast<size_t>(v)]; x.noteId && x.sounding)
+                played.try_emplace(x.noteId, Played{x.channel, x.key, v, a.now(), 0.0}).first->second.seconds += 1.0 / Arranger::TICK_RATE;
+    });
+    std::vector<Played> list;
+    for (const auto& [id, n] : played) list.push_back(n);
+    return list;
+}
 static std::vector<Played> play(const std::vector<TestNote>& notes, std::span<const uint8_t> programs, bool vrc6 = true, std::span<const uint8_t> volumes = {}) {
     struct Event { int time; std::array<uint8_t, 3> data; };
     std::vector<Event> events;
@@ -27,22 +72,15 @@ static std::vector<Played> play(const std::vector<TestNote>& notes, std::span<co
         events.push_back({n.at + n.length, {static_cast<uint8_t>(0x80 | n.channel), static_cast<uint8_t>(n.key), 0}});
     }
     std::ranges::stable_sort(events, [](const Event& a, const Event& b) { return a.time != b.time ? a.time < b.time : a.data[0] < b.data[0]; });
-    Arranger a;
-    a.setVrc6(vrc6);
-    for (size_t ch = 0; ch < programs.size(); ch++) a.midiMessage(static_cast<uint8_t>(0xC0 | ch), programs[ch], 0);
-    for (size_t ch = 0; ch < volumes.size(); ch++) a.midiMessage(static_cast<uint8_t>(0xB0 | ch), 7, volumes[ch]);
-    std::map<int, Played> played;
-    for (size_t next = 0; next < events.size();) {
-        const double now = a.now();
-        for (; next < events.size() && events[next].time < now * 960.0 + 2.0; next++) a.midiMessage(events[next].data[0], events[next].data[1], events[next].data[2]);
-        a.tick();
-        for (int v = 0; v < MELODIC_VOICES; v++)
-            if (const Voice& x = a.voices[static_cast<size_t>(v)]; x.noteId && x.sounding)
-                played.try_emplace(x.noteId, Played{x.channel, x.key, v, now, 0.0}).first->second.seconds += 1.0 / Arranger::TICK_RATE;
+    std::vector<uint8_t> track;
+    for (size_t ch = 0; ch < programs.size(); ch++) track.insert(track.end(), {0, static_cast<uint8_t>(0xC0 | ch), programs[ch]});
+    for (size_t ch = 0; ch < volumes.size(); ch++) track.insert(track.end(), {0, static_cast<uint8_t>(0xB0 | ch), 7, volumes[ch]});
+    int now = 0;
+    for (const Event& e : events) {
+        const int wait = e.time - std::exchange(now, e.time);
+        track.insert(track.end(), {static_cast<uint8_t>(wait >> 7 | 0x80), static_cast<uint8_t>(wait & 0x7F), e.data[0], e.data[1], e.data[2]});
     }
-    std::vector<Played> list;
-    for (const auto& [id, n] : played) list.push_back(n);
-    return list;
+    return play(fileOf(track, false, 480), vrc6);
 }
 static int count(const std::vector<Played>& list, const auto& what) { return static_cast<int>(std::ranges::count_if(list, what)); }
 
@@ -71,7 +109,7 @@ static bool melodyOutlastsItsAccompaniment() {
     return count(play(notes, std::array<uint8_t, 4>{80, 81, 33, 73}), [](const Played& n) { return n.channel == 0 && n.key >= 84 && n.seconds > 1.9; }) == 16;
 }
 
-// Glos, ktory schodzi ponizej zasiegu pulse 2A03, trzyma na VRC6 zapisana oktawe.
+// Glos, ktory schodzi ponizej zasiegu pulse 2A03, trzyma na VRC6 zapisana oktawe i nie milczy, gdy pila jest wolna.
 static bool lowVoiceKeepsItsOctave() {
     std::vector<TestNote> notes;
     for (int beat = 0; beat < 64; beat++) {
@@ -83,11 +121,11 @@ static bool lowVoiceKeepsItsOctave() {
     }
     int beat = 0;
     for (const Played& n : play(notes, std::array<uint8_t, 4>{80, 48, 33, 73}))
-        if (n.channel == 0 && ((n.voice != VRC_PULSE1 && n.voice != VRC_PULSE2) || n.key != 28 + beat++ * 5 % 7)) return false;
+        if (n.channel == 0 && (n.voice < VRC_PULSE1 || n.voice > SAW || n.key != 28 + beat++ * 5 % 7)) return false;
     return beat == 64;
 }
 
-// Bas z cichszym echem na drugim kanale (motyw z lobby Kahoot) gra tylko na trojkacie, takze gdy nic nad nim nie brzmi.
+// Bas z cichszym echem na drugim kanale (motyw z lobby Kahoot) gra caly na trojkacie, takze gdy nic nad nim nie brzmi, a echo cale na innej fali.
 static bool bassKeepsItsWave() {
     std::vector<TestNote> notes;
     for (int beat = 0; beat < 64; beat++) {
@@ -97,31 +135,25 @@ static bool bassKeepsItsWave() {
         if (beat % 8 < 5) notes.push_back({2, 67 + step, 100, at + 240, 200});
     }
     const auto played = play(notes, std::array<uint8_t, 3>{87, 87, 80});
-    return count(played, [](const Played& n) { return n.channel == 0 && n.voice == TRIANGLE && n.seconds > 0.2; }) == 64 && count(played, [](const Played& n) { return n.channel < 2 && n.voice != TRIANGLE; }) == 0;
+    return count(played, [](const Played& n) { return n.channel == 0 && n.voice == TRIANGLE && n.seconds > 0.2; }) == 64 && count(played, [](const Played& n) { return n.channel == 1 && n.voice != TRIANGLE && n.seconds > 0.2; }) == 64;
 }
 
-// Numer kanalu MIDI i to, co gralo wczesniej, nie zmienia rozdzialu nut.
-static bool onlyTheStateCounts() {
-    const auto passage = [](int shift, int at, std::vector<TestNote>& notes) {
-        for (int i = 0; i < 32; i++)
+// To, na ktorym kanale MIDI jest partia, nie zmienia rozdzialu nut.
+static bool channelNumberDoesNotCount() {
+    const auto voices = [](int shift) {
+        constexpr std::array<uint8_t, 6> PROGRAMS{38, 81, 48, 0, 80, 73};
+        std::array<uint8_t, 6> programs{};
+        std::vector<TestNote> notes;
+        for (size_t part = 0; part < 6; part++) programs[(part + static_cast<size_t>(shift)) % 6] = PROGRAMS[part];
+        for (int i = 0; i < 64; i++)
             for (int part = 0; part < 6; part++)
-                if (i % (part + 1) == 0) notes.push_back({(part + shift) % 6, 40 + 8 * part + i * 5 % 7, 100 - 5 * part, at + i * 240, 200 * (part + 1)});
-    };
-    const auto voices = [](const std::vector<Played>& list, double from) {
+                if (i % (part + 1) == 0) notes.push_back({(part + shift) % 6, 40 + 8 * part + i * 5 % 7, 100 - 5 * part, i * 240 + 10 * part, 200 * (part + 1)});
         std::vector<std::array<int, 2>> v;
-        for (const Played& n : list)
-            if (n.start >= from) v.push_back({n.key, n.voice == SAW || n.voice == TRIANGLE ? n.voice : 0});
+        for (const Played& n : play(notes, programs)) v.push_back({n.key, std::max<int>(n.voice, VRC_PULSE2)});
         std::ranges::sort(v);
         return v;
     };
-    std::vector<TestNote> plain, moved;
-    passage(0, 0, plain);
-    for (int i = 0; i < 16; i++) moved.push_back({i % 6, 30 + i * 11 % 50, 120, i * 120, 100});
-    passage(2, 4800, moved);
-    const std::array<uint8_t, 6> programs{38, 81, 48, 0, 80, 73};
-    std::array<uint8_t, 6> turned{};
-    for (size_t i = 0; i < 6; i++) turned[(i + 2) % 6] = programs[i];
-    return voices(play(plain, programs), 0.0) == voices(play(moved, turned), 4.9);
+    return voices(0) == voices(2);
 }
 
 // Melodii nie przerywa zadna inna partia.
@@ -138,17 +170,11 @@ static bool melodyIsWhole() {
 
 // Basy GM graja o oktawe wyzej na kazdym kanale, a obcy instrument tam, gdzie zapisano.
 static bool bassSoundsAnOctaveUp() {
-    const auto octave = [](int program, int other) { // jeden na trojkacie, drugi na pulse
-        Arranger a;
-        for (const int ch : {0, 1}) a.midiMessage(static_cast<uint8_t>(0xC0 | ch), static_cast<uint8_t>(ch ? other : program), 0), a.midiMessage(static_cast<uint8_t>(0x90 | ch), 36, 100);
-        for (int i = 0; i < 12; i++) a.tick();
-        int sounding = 0;
-        float pitch = 0.0f;
-        for (const Voice& v : a.voices)
-            if (v.amplitude > 0.0f) pitch = sounding++ && v.pitch != pitch ? 0.0f : v.pitch;
-        return sounding == 2 ? pitch : 0.0f;
+    const auto octave = [](uint8_t program, uint8_t other) { // jeden na trojkacie, drugi na pulse
+        const auto played = play(std::vector<TestNote>{{0, 36, 100, 0, 480}, {1, 36, 100, 0, 480}}, std::array{program, other});
+        return played.size() == 2 && played[0].key == played[1].key && played[0].voice != played[1].voice ? played[0].key : 0;
     };
-    return octave(33, 34) == 48.0f && octave(38, 39) == 48.0f && octave(80, 80) == 36.0f;
+    return octave(33, 34) == 48 && octave(38, 39) == 48 && octave(80, 80) == 36;
 }
 
 // Zmiana glosnosci kanalu dziala na wszystko, co brzmi: nuty, uderzenia na szumie i dzwieki trwajace.
@@ -156,7 +182,7 @@ static bool everythingFollowsVolume() {
     bool ok = true;
     for (const int controller : {7, 11})
         for (const auto [channel, program, key] : {std::array{0, 80, 60}, std::array{0, 126, 60}, std::array{9, 0, 49}, std::array{9, 0, 38}}) {
-            Arranger loud, soft;
+            Player loud, soft;
             for (Arranger* a : {&loud, &soft}) {
                 a->midiMessage(static_cast<uint8_t>(0xC0 | channel), static_cast<uint8_t>(program), 0);
                 a->midiMessage(static_cast<uint8_t>(0x90 | channel), static_cast<uint8_t>(key), 100);
@@ -180,7 +206,7 @@ static bool followsGsAndXg() {
     const std::vector<uint8_t> xg{0xF0, 0x43, 0x10, 0x4C, 0, 0, 0x7E, 0, 0xF7};
     const auto hit = [](Arranger& a, int ch, int key) { a.midiMessage(static_cast<uint8_t>(0x90 | ch), static_cast<uint8_t>(key), 100), a.tick(); };
     const auto level = [](const Arranger& a) { return a.noise() ? a.noise()->level(a.now()) : 0.0f; };
-    Arranger gs, yamaha;
+    Player gs, yamaha;
     yamaha.sysEx(xg);
     hit(gs, 9, 33), hit(yamaha, 9, 33);
     bool ok = !gs.sampleHit.sound && gs.noise() && yamaha.sampleHit.sound; // metronom, a w XG stopa
@@ -189,19 +215,19 @@ static bool followsGsAndXg() {
     hit(yamaha, 2, 31);
     ok &= yamaha.noise() != nullptr;
 
-    Arranger soft, normal, mute;
+    Player soft, normal, mute;
     for (auto [a, value] : {std::pair{&soft, 40}, std::pair{&mute, 0}})
         for (const auto& [number, v] : {std::pair{99, 0x1A}, std::pair{98, 38}, std::pair{6, value}}) a->midiMessage(0xB9, static_cast<uint8_t>(number), static_cast<uint8_t>(v));
     for (Arranger* a : {&soft, &normal, &mute}) hit(*a, 9, 38);
     ok &= level(normal) > 0.0f && level(soft) > 0.0f && level(soft) < 0.5f * level(normal) && level(mute) == 0.0f;
 
-    Arranger hat;
+    Player hat;
     hit(hat, 9, 46);
     hat.midiMessage(0x99, 42, 30); // cichy zamkniety hi-hat i tak ucina otwarty
     hat.tick();
     ok &= hat.noise() && hat.noise()->key == 42;
 
-    Arranger dry, wet;
+    Player dry, wet;
     wet.midiMessage(0xB0, 72, 96);
     for (Arranger* a : {&dry, &wet}) {
         a->midiMessage(0xC0, 48, 0), hit(*a, 0, 60);
@@ -225,14 +251,14 @@ static bool playsMegaVoice() {
         for (const Voice& v : a.voices) x += v.amplitude;
         return x;
     };
-    Arranger open, dead, noise, gs, live, plain;
+    Player open, dead, noise, gs, live, plain;
     start(open, true, 0, 1), start(dead, true, 0, 1), start(noise, true, 0, 1), start(gs, false, 0, 1), start(live, true, 32, 64), start(plain, true, 0, 1);
     bool ok = open.midi.channels[0].program == 25 && gs.midi.channels[0].program == 1 && live.midi.channels[0].program == 56;
     ok &= loudness(noise, 98, 100) == 0.0f && loudness(gs, 98, 100) > 0.0f && loudness(live, 98, 100) > 0.0f;
     ok &= loudness(open, 60, 55) > loudness(dead, 60, 65);
     plain.midiMessage(0xB0, 0, 0), plain.midiMessage(0xB0, 32, 0), plain.midiMessage(0xC0, 1, 0); // powrot do zwyklego banku
     // Utwor bez resetu XG: zdradza go ustawienie XG albo zestaw perkusyjny, takze po wybraniu instrumentu.
-    Arranger setting, kit;
+    Player setting, kit;
     start(setting, false, 1, 2), start(kit, false, 1, 2);
     setting.sysEx(std::vector<uint8_t>{0xF0, 0x7E, 0x7F, 9, 1, 0xF7}), start(setting, false, 1, 2);
     setting.sysEx(std::vector<uint8_t>{0xF0, 0x43, 0x10, 0x4C, 2, 1, 0x5A, 1, 0xF7});
@@ -246,7 +272,7 @@ static bool playsMt32() {
     const std::vector<uint8_t> display{0xF0, 0x41, 0x10, 0x16, 0x12, 0x20, 0, 0, 0x41, 0x1F, 0xF7}, volume{0xF0, 0x41, 0x10, 0x16, 0x12, 0x10, 0, 0x16, 0x64, 0x76, 0xF7};
     const std::vector<uint8_t> gm{0xF0, 0x7E, 0x7F, 9, 1, 0xF7};
     const auto program = [](Arranger& a) { return a.midiMessage(0xC1, 64, 0), a.midi.channels[1].program; };
-    Arranger mt, plain, back;
+    Player mt, plain, back;
     mt.sysEx(display), plain.sysEx(volume), back.sysEx(display), back.sysEx(gm), back.sysEx(display);
     return mt.midi.channels[1].program == 36 && mt.midi.channels[1].bendRange == 12.0f && program(mt) == 32 && program(plain) == 64 && program(back) == 64;
 }
@@ -259,7 +285,7 @@ static bool knowsBanks() {
         for (int i = 0; i < 24; i++) a.tick(); // efekty narastaja
         return std::ranges::any_of(a.voices, [](const Voice& v) { return v.amplitude > 0.0f; }) || a.noiseHit.sound;
     };
-    Arranger roland, yamaha, chimes, laugh, rain, sea;
+    Player roland, yamaha, chimes, laugh, rain, sea;
     for (Arranger* a : {&roland, &chimes, &laugh, &rain, &sea}) a->sysEx(gs);
     play(roland, 127, 64), play(yamaha, 127, 25);
     return roland.midi.channels[0].program == 32 && !roland.midi.channels[0].drums && yamaha.midi.channels[0].drums && yamaha.midi.channels[0].xg &&
@@ -269,7 +295,7 @@ static bool knowsBanks() {
 // Zestawy latynoskie i orientalne Yamahy maja wlasny uklad klawiszy; zwykly zestaw z banku 127 zostaje bez zmian.
 static bool knowsYamahaKits() {
     const auto key = [](uint8_t bank, uint8_t program, uint8_t played) {
-        Arranger a;
+        Player a;
         a.sysEx(std::vector<uint8_t>{0xF0, 0x43, 0x10, 0x4C, 0, 0, 0x7E, 0, 0xF7});
         a.midiMessage(0xB9, 0, bank), a.midiMessage(0xC9, program, 0);
         const auto sound = drums::soundOf(a.midi.channels[9], played);
@@ -278,15 +304,13 @@ static bool knowsYamahaKits() {
     return key(126, 43, 36) == 60 && key(126, 36, 62) == 86 && key(126, 64, 32) == 46 && key(126, 36, 25) == 0 && key(126, 43, 49) == 49 && key(127, 0, 36) == 36;
 }
 
-static MidiFile fileOf(std::vector<uint8_t> track, bool riff = false);
-
 // Utwor na MT-32 bez zadnego podpisu poznaje sie po basie na numerze saksofonu, tylko gdy caly gra na kanalach 2..10.
 static bool recognisesMt32Song() {
     const auto song = [](uint8_t channel, uint8_t key) {
         std::vector<uint8_t> t{0, static_cast<uint8_t>(0xC0 | channel), 68};
         for (int i = 0; i < 12; i++) t.insert(t.end(), {0, static_cast<uint8_t>(0x90 | channel), key, 100, 48, static_cast<uint8_t>(0x80 | channel), key, 0});
         t.insert(t.end(), {0, 0xFF, 0x2F, 0});
-        return listen(fileOf(t), true).isMt32;
+        return isMt32Song(fileOf(t));
     };
     return song(1, 33) && !song(0, 33) && !song(1, 65);
 }
@@ -301,51 +325,42 @@ static bool lowRiffKeepsItsWave() {
             if (bass) t.insert(t.end(), {0, 0x91, 32, 100, 24, 0x81, 32, 0});
         }
         t.insert(t.end(), {0, 0xFF, 0x2F, 0});
-        const MidiFile file = fileOf(t);
-        Arranger a;
-        a.know(listen(file, true));
         std::set<bool> triangle;
-        size_t next = 0;
-        for (long tick = 0; tick < static_cast<long>(file.duration * Arranger::TICK_RATE); tick++) {
-            for (; next < file.events.size() && file.events[next].seconds * Arranger::TICK_RATE < static_cast<double>(tick) + 0.5; next++)
-                a.midiMessage(file.events[next].status, file.events[next].d1, file.events[next].d2);
-            a.tick();
-            for (const Note& n : a.playing())
-                if (n.channel == 0 && n.sounding) triangle.insert(n.voice == TRIANGLE);
-        }
+        for (const Played& n : play(fileOf(t)))
+            if (n.channel == 0) triangle.insert(n.voice == TRIANGLE);
         return triangle;
     };
     return waves(false) == std::set{true} && waves(true) == std::set{false};
 }
 
-// Niska partia pily zostaje na pile takze wtedy, gdy bas milknie; bez VRC6 pily nie ma i nuta idzie na trojkat.
+// Niska partia pily zostaje na pile takze wtedy, gdy bas milknie; bez VRC6 pily nie ma.
 static bool sawKeepsItsLine() {
-    const auto voiceOf = [](bool vrc6) {
-        Arranger a;
-        a.setVrc6(vrc6);
-        a.midiMessage(0xC0, 81, 0), a.midiMessage(0x90, 41, 100), a.tick();
-        return a.playing().front().voice;
-    };
-    return voiceOf(true) == SAW && voiceOf(false) == TRIANGLE;
+    std::vector<TestNote> notes;
+    for (int i = 0; i < 32; i++) {
+        notes.push_back({0, 41 + i * 5 % 7, 100, i * 480, 460});
+        if (i < 16) notes.push_back({1, 29 + i * 5 % 7, 100, i * 480, 460});
+    }
+    const auto onSaw = [&](bool vrc6) { return count(play(notes, std::array<uint8_t, 2>{81, 33}, vrc6), [](const Played& n) { return n.channel == 0 && n.voice == SAW; }); };
+    return onSaw(true) == 32 && onSaw(false) == 0;
 }
 
 // DPCM miksuje uderzenia, ma glosnosc i strojenie, a kazdy zestaw ma swoje brzmienia.
 static bool samplesMix() {
     const auto hit = [](Arranger& a, int key, int velocity) { a.midiMessage(0x99, static_cast<uint8_t>(key), static_cast<uint8_t>(velocity)); };
     const auto size = [](const Arranger& a) { return a.sampleMix().size(); };
-    Arranger a;
+    Player a;
     hit(a, 36, 100), hit(a, 45, 100), a.tick();
     bool ok = size(a) == 2; // razem
     for (int i = 0; i < 5; i++) a.tick();
     hit(a, 62, 100), a.tick();
     ok &= size(a) == 3; // konga i ogony obu
     ok &= std::ranges::count(a.sampleMix(), 0, &dpcm::Layer::milliseconds) == 1; // konga od poczatku, a ogony od miejsca, w ktorym sa
-    Arranger one, octaves; // orchestra hit w oktawach to ta sama probka: jedna, o 3 dB glosniejsza
+    Player one, octaves; // orchestra hit w oktawach to ta sama probka: jedna, o 3 dB glosniejsza
     for (Arranger* x : {&one, &octaves}) x->midiMessage(0xC0, 55, 0), x->midiMessage(0x90, 65, 80);
     octaves.midiMessage(0x90, 77, 80);
     one.tick(), octaves.tick();
     ok &= size(one) == 1 && size(octaves) == 1 && std::abs(octaves.sampleMix()[0].decibels - one.sampleMix()[0].decibels - 3) <= 2;
-    Arranger simple; // najprostszy miks w eksporcie: bez ogonow, ale nie bez uderzen
+    Player simple; // najprostszy miks w eksporcie: bez ogonow, ale nie bez uderzen
     simple.detail = dpcm::DETAILS.back();
     hit(simple, 36, 100), simple.tick(), hit(simple, 45, 100), simple.tick();
     ok &= size(simple) == 1;
@@ -356,7 +371,7 @@ static bool samplesMix() {
     for (int i = 0; i < 480; i++) a.tick();
     ok &= size(a) == 0 && !a.sampleHit.sound;
 
-    Arranger loud, soft, low;
+    Player loud, soft, low;
     for (const auto& [number, v] : {std::pair{99, 0x18}, std::pair{98, 45}, std::pair{6, 44}}) low.midiMessage(0xB9, static_cast<uint8_t>(number), static_cast<uint8_t>(v));
     hit(loud, 45, 60), hit(soft, 45, 30), hit(low, 45, 60);
     for (Arranger* x : {&loud, &soft, &low}) x->tick();
@@ -365,14 +380,14 @@ static bool samplesMix() {
     const auto& bytes = dpcm::encode({l}).data;
     ok &= bytes.size() % 16 == 1 && bytes.size() <= dpcm::MOST_BYTES && bytes.data() == dpcm::encode({l}).data.data() && bytes.data() != dpcm::encode({s}).data.data();
 
-    Arranger faint, silent;
+    Player faint, silent;
     silent.midiMessage(0xB9, 7, 0);
     for (Arranger* x : {&faint, &silent}) x->midiMessage(0xC9, 25, 0), hit(*x, 36, 50), x->tick();
     ok &= faint.sampleMix().size() == 1 && faint.sampleMix()[0].decibels == faint.sampleMix()[0].sound->quietest && size(silent) == 0;
 
     std::set<const RawSound*> kicks;
     for (const int program : {0, 8, 9, 11, 16, 24, 25, 30, 48}) {
-        Arranger k;
+        Player k;
         k.midiMessage(0xC9, static_cast<uint8_t>(program), 0), hit(k, 36, 100), k.tick();
         kicks.insert(k.sampleHit.sound ? k.sampleHit.sound->sample : nullptr);
     }
@@ -381,7 +396,7 @@ static bool samplesMix() {
 
 // Reverse Cymbal narasta do puszczenia klawisza, najwyzej 1,35 s, a werbel w tym czasie zawsze slychac.
 static bool cymbalSwells() {
-    Arranger a;
+    Player a;
     const auto run = [&a](double seconds) { for (const double end = a.now() + seconds; a.now() < end;) a.tick(); };
     const auto swelling = [&a] { return a.noise() && a.noise()->sound->held(); };
     a.midiMessage(0xC0, 119, 0);
@@ -403,58 +418,37 @@ static bool cymbalSwells() {
     return ok && a.idle();
 }
 
-// Bez VRC6 graja tylko kanaly samego NES, takze po wylaczeniu go w trakcie, z planem i bez.
+// Bez VRC6 graja tylko kanaly samego NES.
 static bool vrc6CanBeOff() {
-    const auto loud = [](const Arranger& a, int from, int to) {
-        bool any = false;
-        for (int v = from; v <= to; v++) any |= a.voices[static_cast<size_t>(v)].amplitude > 0.0f;
-        return any;
-    };
     std::mt19937 random(5);
-    Arranger a;
-    const auto send = [&a](int status, int d1, int d2) {
-        a.midiMessage(static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2));
+    std::vector<TestNote> notes;
+    for (int i = 0; i < 400; i++) notes.push_back({i % 6, (i % 6 == 3 ? 30 : 50) + static_cast<int>(random() % 20), 60 + static_cast<int>(random() % 60), i * 80, 400});
+    const auto voices = [&](bool vrc6) {
+        std::set<int> used;
+        for (const Played& n : play(notes, std::array<uint8_t, 6>{80, 81, 48, 33, 0, 124}, vrc6)) used.insert(n.voice); // tez pila i telefon
+        return used;
     };
-    bool ok = true;
-    for (const bool vrc6 : {true, false, true, false}) {
-        a.setVrc6(vrc6);
-        ok &= vrc6 || !loud(a, VRC_PULSE1, SAW);
-        for (int ch = 0; ch < 6; ch++) send(0xC0 | ch, std::array{80, 81, 48, 33, 0, 124}[static_cast<size_t>(ch)], 0); // tez pila i telefon
-        bool nes = false, extra = false;
-        for (int i = 0; i < 400; i++) {
-            const int ch = static_cast<int>(random() % 6), key = 30 + static_cast<int>(random() % 60);
-            send(0x90 | ch, key, 60 + static_cast<int>(random() % 60));
-            for (int k = 0; k < 20; k++) a.tick(), nes |= loud(a, PULSE1, PULSE2), extra |= loud(a, VRC_PULSE1, SAW);
-            send(0x80 | ch, key, 0);
-        }
-        ok &= nes && extra == vrc6;
-    }
-    return ok;
+    return voices(false) == std::set<int>{PULSE1, PULSE2, TRIANGLE} && voices(true).size() == MELODIC_VOICES;
 }
 
-// Trojkat bez instrumentu basowego gra niska linie, a nie akordy, ktore lewa reka gra na przemian z basem.
+// Niska gitara w pauzach basu nie wskakuje na trojkat, a gdy basu nie ma, fortepian gra melodie i kazdy dzwiek basu.
 static bool triangleIsSteady() {
-    const auto onTriangle = [](bool stride) {
-        std::vector<TestNote> notes;
-        for (int beat = 0; beat < 64; beat++) {
-            const int at = beat * 480, step = beat / 8 * 5 % 7;
-            notes.push_back({0, 76 + beat * 3 % 8, 100, at, 460});
-            if (!stride || beat % 2 == 0) notes.push_back({1, 36 + step, 100, at, 460});
-            if (!stride || beat % 2 == 1)
-                for (const int k : {52, 57}) notes.push_back({1, k + step, 100, at, 460});
-        }
-        const auto played = play(notes, std::array<uint8_t, 2>{0, 0});
-        return std::pair{count(played, [](const Played& n) { return n.voice == TRIANGLE; }), count(played, [](const Played& n) { return n.voice == TRIANGLE && n.key < 48; })};
-    };
-    std::vector<TestNote> riff; // niska gitara w pauzach basu nie wskakuje na trojkat
-    for (int beat = 0; beat < 64; beat++) riff.push_back({beat % 2, 40 + beat * 5 % 7, 100, beat * 480, 400});
-    const auto played = play(riff, std::array<uint8_t, 2>{33, 30});
-    if (count(played, [](const Played& n) { return n.voice == TRIANGLE; }) != 32 || count(played, [](const Played& n) { return n.channel == 1 && n.voice != TRIANGLE; }) != 32) return false;
-    return onTriangle(true) == std::pair{32, 32} && onTriangle(false) == std::pair{64, 64};
+    std::vector<TestNote> riff, stride;
+    for (int beat = 0; beat < 64; beat++) {
+        const int at = beat * 480, step = beat / 8 * 5 % 7;
+        riff.push_back({beat % 2, 40 + beat * 5 % 7, 100, at, 400});
+        stride.push_back({0, 76 + beat * 3 % 8, 100, at, 460});
+        if (beat % 2 == 0) stride.push_back({1, 36 + step, 100, at, 460});
+        else
+            for (const int k : {52, 57}) stride.push_back({1, k + step, 100, at, 460});
+    }
+    const auto played = play(riff, std::array<uint8_t, 2>{33, 30}), piano = play(stride, std::array<uint8_t, 2>{0, 0});
+    return count(played, [](const Played& n) { return n.channel == 0 && n.voice == TRIANGLE; }) == 32 && count(played, [](const Played& n) { return n.channel == 1 && n.voice != TRIANGLE; }) == 32 &&
+           count(piano, [](const Played& n) { return n.channel == 0 && n.seconds > 0.45; }) == 64 && count(piano, [](const Played& n) { return n.channel == 1 && n.key < 48 && n.seconds > 0.45; }) == 32;
 }
 
-// Szarpane struny, ktore wybrzmiewaja jedna na druga, to jedna linia: slychac kazdy dzwiek, takze gdy inne partie zajmuja
-// prawie wszystkie kanaly. Bez nich struny brzmia dalej na wolnych.
+// Szarpane struny, ktore wybrzmiewaja jedna na druga, to jedna linia: slychac kazdy dzwiek, a gdy inne partie zajmuja
+// prawie wszystkie kanaly, kazdy na poczatku i na szczycie taktu. Struny brzmia dalej na wolnych kanalach.
 static bool stringsAreOneLine() {
     const auto pluck = [](bool crowded) {
         std::vector<TestNote> notes;
@@ -467,7 +461,8 @@ static bool stringsAreOneLine() {
         return play(notes, std::array<uint8_t, 4>{24, 73, 68, 71});
     };
     const auto ownNote = [](const Played& n) { return n.channel == 0; };
-    return count(pluck(true), ownNote) == 128 && count(pluck(false), [](const Played& n) { return n.seconds > 0.4; }) > 80; // reszte przerywa ten sam dzwiek uderzony znowu albo nastepny bas
+    const auto high = [](const Played& n) { return n.channel == 0 && n.key >= 69; };
+    return count(pluck(true), high) == count(pluck(false), high) && count(pluck(false), ownNote) == 128 && count(pluck(false), [](const Played& n) { return n.seconds > 0.4; }) > 80; // reszte przerywa ten sam dzwiek uderzony znowu albo nastepny bas
 }
 
 // Srodkowe glosy akordow nie trafiaja na trojkat, gdy bas milczy.
@@ -485,7 +480,7 @@ static bool chordsStayOffTriangle() {
 
 // Portamento: CC5=64 to 23 poltony na sekunde od ostatniego klawisza; CC84 wskazuje poczatek tylko jednej nucie.
 static bool glides() {
-    Arranger a;
+    Player a;
     const auto send = [&a](int status, int d1, int d2) {
         a.midiMessage(static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2));
     };
@@ -521,6 +516,7 @@ static bool tonesAreSteady() {
     bool ok = true;
     for (const int key : {60, 84, 96, 105}) {
         Synth s;
+        s.arranger.follow(Player().plan);
         s.init(24000);
         for (const int ch : {0, 1}) s.midiMessage(static_cast<uint8_t>(0xC0 | ch), 80, 0), s.midiMessage(static_cast<uint8_t>(0x90 | ch), static_cast<uint8_t>(key), 100);
         std::vector<float> out(100);
@@ -536,7 +532,7 @@ static bool tonesAreSteady() {
 
 // Z rownych tonow najglosniejszy stroi dokladnie, takze gdy wejdzie jako ostatni.
 static bool loudestIsInTune() {
-    Arranger a;
+    Player a;
     const auto send = [&a](int status, int d1, int d2) {
         a.midiMessage(static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2));
     };
@@ -562,6 +558,7 @@ static bool detuneIsSmall() {
     bool ok = true;
     for (const int key : {36, 48, 60, 66, 71, 72, 84}) {
         Synth s;
+        s.arranger.follow(Player().plan);
         s.init(24000);
         std::vector<float> out(100);
         const auto apart = [&] { // centy miedzy dwoma kanalami pulse
@@ -572,7 +569,6 @@ static bool detuneIsSmall() {
             return periods.size() == 2 ? std::abs(1200.0 * std::log2(periods[0] / periods[1])) : -1.0;
         };
         for (const int ch : {0, 1}) s.midiMessage(static_cast<uint8_t>(0xC0 | ch), 80, 0);
-        s.midiMessage(0xC2, 33, 0), s.midiMessage(0x92, 23, 100); // zajmuje trojkat, inaczej gralby na nim nizszy z dwoch
         s.midiMessage(0x90, static_cast<uint8_t>(key), 100), s.midiMessage(0x91, static_cast<uint8_t>(key + 2), 90);
         ok &= std::abs(apart() - 200.0) < 8.0;
         s.midiMessage(0xE1, 0, 0); // dwa poltony w dol: teraz ten sam dzwiek
@@ -595,7 +591,7 @@ static bool effectsAreNotes() {
             a.midiMessage(0x90, 60, 100);
             for (int i = 0; i < 12; i++) a.tick();
         };
-        Arranger effect, other;
+        Player effect, other;
         play(effect, 0), play(other, 99);
         ok &= effects(effect) == 1 && !effect.noise() && effects(other) == 0;
         effect.midiMessage(0x80, 60, 0);
@@ -607,7 +603,7 @@ static bool effectsAreNotes() {
 
 // Szum ma jedna regule dla wszystkiego: morza nie przerywa cichy trojkat, a wazniejszy werbel tak, i na dobre.
 static bool seaIsAnInstrument() {
-    Arranger a;
+    Player a;
     const auto run = [&a](double seconds) { for (const double end = a.now() + seconds; a.now() < end;) a.tick(); };
     const auto sea = [&a] { return a.noise() && a.noise()->sound->held(); };
     a.midiMessage(0xC0, 122, 0), a.midiMessage(0x90, 60, 100);
@@ -650,22 +646,6 @@ static int repeatedDifferently() {
     return static_cast<int>(different.size());
 }
 
-// Zapisuje jedna sciezke (bez naglowka i konca) jako plik i go czyta. `riff`: w opakowaniu .rmi
-static MidiFile fileOf(std::vector<uint8_t> track, bool riff) {
-    track.insert(track.end(), {0, 0xFF, 0x2F, 0});
-    std::vector<uint8_t> data{'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 'M', 'T', 'r', 'k', 0, 0, static_cast<uint8_t>(track.size() >> 8), static_cast<uint8_t>(track.size())};
-    data.insert(data.end(), track.begin(), track.end());
-    if (riff) {
-        const auto size = static_cast<uint8_t>(data.size());
-        data.insert(data.begin(), {'R', 'I', 'F', 'F', static_cast<uint8_t>(size + 12), 0, 0, 0, 'R', 'M', 'I', 'D', 'd', 'a', 't', 'a', size, 0, 0, 0});
-    }
-    const auto path = std::filesystem::temp_directory_path() / "nesvrc6_robustness_test.mid";
-    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-    MidiFile file(path);
-    std::filesystem::remove(path);
-    return file;
-}
-
 // Partia gra przez caly utwor jedna szerokoscia, takze akordy, dzwieki wspolne z innym kanalem i nuty, ktore raz graja na 2A03, a raz na VRC6.
 static bool partKeepsWidth() {
     std::vector<uint8_t> track{0, 0xC0, 45, 0, 0xC1, 45, 0, 0xC2, 48, 0, 0xC3, 68};
@@ -679,27 +659,23 @@ static bool partKeepsWidth() {
             track.insert(track.end(), {wait, static_cast<uint8_t>(0xB0 | ch), 123, 0});
         }
     const MidiFile file = fileOf(track);
-    Arranger a;
-    a.song = listen(file, true);
     std::map<int, int> widths;
     std::set<int> chips;
-    size_t next = 0;
-    for (long t = 0; t < static_cast<long>(file.duration * Arranger::TICK_RATE); t++) {
-        for (; next < file.events.size() && file.events[next].seconds * Arranger::TICK_RATE < static_cast<double>(t) + 0.5; next++) a.midiMessage(file.events[next].status, file.events[next].d1, file.events[next].d2);
-        a.tick();
-        for (size_t i = 0; i < 4; i++) {
+    bool steady = true;
+    perform(file, makePlan(file, true, Arranger::TICK_RATE), [&](const Arranger& a) {
+        for (size_t i = 0; i < PULSES; i++) {
             const Voice& v = a.voices[i];
             if (v.amplitude <= 0.0f) continue;
             const int width = i >= VRC_PULSE1 ? v.duty : v.duty >= 6 ? HALF : v.duty >= 3 ? QUARTER : NARROW; // jak Synth
-            if (widths.try_emplace(v.channel, width).first->second != width) return false;
+            steady &= widths.try_emplace(v.channel, width).first->second == width;
             chips.insert(i >= VRC_PULSE1);
         }
-    }
-    return widths.size() >= 3 && chips.size() == 2;
+    });
+    return steady && widths.size() >= 3 && chips.size() == 2;
 }
 
 // Gdy pulse brakuje, partia, ktorej nuty przepadaja, dostaje wolna pile. Gdy pila ma juz wlasciciela, nie dostaje jej nikt inny.
-// Kazda partia gra jedna fala przez caly utwor: takze bas i pila z akordami. Tylko dalsze nuty akordow z pulse moga zejsc na trojkat.
+// Kazda partia gra jedna fala przez caly utwor: takze bas i pila z akordami.
 static bool partsKeepOneWave() {
     for (const bool owner : {false, true}) {
         constexpr std::array<uint8_t, 7> KEYS{76, 72, 67, 64, 60, 55, 36};
@@ -717,27 +693,10 @@ static bool partsKeepOneWave() {
                     strike(status, c, key, static_cast<uint8_t>(c ? 0 : 60));
                     if (c == 6 || c == 0) strike(status, c, key - 5, 0);
                 }
-        const MidiFile file = fileOf(track);
-        const SongFacts song = listen(file, true);
-        int onSaw = 0;
-        for (const auto& [part, fact] : song) onSaw += fact.wave == Wave::Saw && part.second->wave != Wave::Saw;
-        if (onSaw != (owner ? 0 : 1)) return false;
-        Arranger a;
-        a.know(song);
-        size_t next = 0;
-        std::array<bool, 3> used{};
-        for (int t = 0; t < static_cast<int>(file.duration * Arranger::TICK_RATE); t++) {
-            for (; next < file.events.size() && file.events[next].seconds * Arranger::TICK_RATE < t + 0.5; next++)
-                a.midiMessage(file.events[next].status, file.events[next].d1, file.events[next].d2);
-            a.tick();
-            for (const Note& n : a.playing()) {
-                if (n.voice < 0 || !n.sounding) continue;
-                const Wave wave = n.voice == TRIANGLE ? Wave::Triangle : n.voice == SAW ? Wave::Saw : Wave::Pulse;
-                if (!n.part || (n.part->wave != wave && !(n.layer && n.part->wave == Wave::Pulse && wave == Wave::Triangle))) return false;
-                used[wave == Wave::Pulse ? 0 : wave == Wave::Saw ? 1 : 2] = true;
-            }
-        }
-        if (!used[0] || !used[1] || !used[2]) return false;
+        std::array<std::set<Wave>, 7> waves;
+        for (const Played& n : play(fileOf(track))) waves[static_cast<size_t>(n.channel)].insert(n.voice == TRIANGLE ? Wave::Triangle : n.voice == SAW ? Wave::Saw : Wave::Pulse);
+        if (std::ranges::any_of(waves, [](const auto& w) { return w.size() > 1; }) || waves[6] != std::set{Wave::Triangle}) return false;
+        if (std::ranges::count(waves, std::set{Wave::Saw}) != 1 || (owner && waves[0] != std::set{Wave::Saw})) return false;
     }
     return true;
 }
@@ -770,7 +729,7 @@ static bool velocityDoesNotRoute() {
     if (voicesFor(false) != voicesFor(true)) return false;
     for (const uint8_t ride : {uint8_t{30}, uint8_t{127}})
         for (const bool hatFirst : {false, true}) {
-            Arranger a;
+            Player a;
             a.midiMessage(0x99, hatFirst ? 44 : 51, hatFirst ? 100 : ride), a.tick(), a.tick();
             a.midiMessage(0x99, hatFirst ? 51 : 44, hatFirst ? ride : 100), a.tick();
             if (!a.noise() || a.noise()->key != 44) return false;
@@ -787,57 +746,31 @@ static bool legatoKeepsEveryNote() {
         if (i) track.insert(track.end(), {8, 0x80, KEYS[i - 1U], 0});
     }
     track.insert(track.end(), {40, 0x80, KEYS.back(), 0});
-    const MidiFile file = fileOf(track);
-    SongFacts song = listen(file, true);
-    for (auto& [_, fact] : song) fact.wave = Wave::Saw;
-    Arranger a;
-    a.know(song);
-    size_t next = 0;
-    std::set<int> played;
-    for (int t = 0; t < static_cast<int>(file.duration * Arranger::TICK_RATE); t++) {
-        for (; next < file.events.size() && file.events[next].seconds * Arranger::TICK_RATE < t + 0.5; next++)
-            a.midiMessage(file.events[next].status, file.events[next].d1, file.events[next].d2);
-        a.tick();
-        for (const Note& n : a.playing())
-            if (n.voice == SAW && n.sounding) played.insert(n.id);
-    }
-    return played.size() == KEYS.size();
+    return play(fileOf(track)).size() == KEYS.size();
 }
 
-// Z pliku wiadomo, kto prowadzi, kto jest basem i jakie szerokosci odroznia partie, ale glosnosc zostaje taka, jak zapisano. Ozdobnik wysoko nad melodia nia nie jest,
+// Plan wybiera kanaly i szerokosci, ale glosnosc zostaje taka, jak zapisano. Melodia odroznia sie od tego, co gra tuz pod nia,
 // a instrument basowy, ktory gra wysoko, nie wchodzi na trojkat.
-static bool fileOnlyChoosesNotes() {
+static bool planOnlyChoosesNotes() {
     std::vector<uint8_t> track{0, 0xC0, 73, 0, 0xC1, 80, 0, 0xC2, 87};
     for (int beat = 0; beat < 16; beat++) {
         const auto key = static_cast<uint8_t>(74 + beat * 5 % 7);
-        track.insert(track.end(), {0, 0x90, key, 80, 0, 0x91, 98, 80, 0, 0x92, 70, 80, 96, 0x80, key, 0, 0, 0x81, 98, 0, 0, 0x82, 70, 0});
+        track.insert(track.end(), {0, 0x90, key, 80, 0, 0x91, 98, 50, 0, 0x92, 70, 80, 96, 0x80, key, 0, 0, 0x81, 98, 0, 0, 0x82, 70, 0});
     }
-    const SongFacts song = listen(fileOf(track), true);
-    if (song.size() != 3) return false;
-    std::array<float, 3> leads{};
-    std::array<int, 3> widths{};
-    for (const auto& [key, part] : song) {
-        leads[static_cast<size_t>(key.first)] = part.leads;
-        widths[static_cast<size_t>(key.first)] = part.width;
-        if (part.bass) return false;
-    }
-    if (leads[0] < 0.9f || leads[1] > 0.1f) return false;
-    if (widths[0] != NARROW || widths[2] == widths[0]) return false; // melodia odroznia sie od tego, co gra tuz pod nia
+    const MidiFile file = fileOf(track);
+    const Plan plan = makePlan(file, true, Arranger::TICK_RATE);
+    if (plan.of(1).width == plan.of(3).width) return false;
+    for (const Planned& n : plan.notes)
+        if (n.voice < 0 || n.voice == TRIANGLE) return false;
     std::array<std::array<float, 2>, 2> level{};
-    for (const int known : {0, 1}) {
-        Arranger a;
-        if (known) a.song = song;
-        a.midiMessage(0xC0, 73, 0), a.midiMessage(0xC1, 80, 0), a.midiMessage(0xC2, 87, 0);
-        a.midiMessage(0x90, 74, 80), a.midiMessage(0x91, 98, 50), a.midiMessage(0x92, 70, 80);
-        for (int i = 0; i < 60; i++) a.tick();
-        for (const Voice& v : a.voices)
-            if (v.channel >= 0 && v.channel < 2)
-                level[static_cast<size_t>(known)][static_cast<size_t>(v.channel)] = v.amplitude <= 0.0f ? 0.0f : loudness::decibels(v.amplitude) + loudness::at(loudness::curveOf(Wave::Pulse, v.duty), v.pitch);
-        if (known && a.voices[TRIANGLE].amplitude > 0.0f) return false;
-    }
-    for (size_t i = 0; i < 2; i++) // fony: inna szerokosc pulse ma inna korekte, ale brzmi rownie glosno
-        if (level[0][i] <= 0.0f || std::abs(level[0][i] - level[1][i]) > 0.1f) return false;
-    return true;
+    for (const bool planned : {false, true})
+        perform(file, planned ? plan : Player().plan, [&](const Arranger& a) {
+            if (std::abs(a.now() - 0.25) > 0.5 / Arranger::TICK_RATE) return;
+            for (size_t i = 0; i < MELODIC_VOICES; i++) // fony: inna szerokosc pulse ma inna korekte, ale brzmi rownie glosno
+                if (const Voice& v = a.voices[i]; v.channel == 0 || v.channel == 1)
+                    level[planned][static_cast<size_t>(v.channel)] = i == SAW || v.amplitude <= 0.0f ? 0.0f : loudness::decibels(v.amplitude) + loudness::at(loudness::curveOf(Wave::Pulse, v.duty), v.pitch);
+        });
+    return level[0][0] > 0.0f && std::abs(level[0][0] - level[1][0]) < 0.1f && (level[1][1] == 0.0f || std::abs(level[0][1] - level[1][1]) < 0.1f);
 }
 
 int main() {
@@ -866,8 +799,8 @@ int main() {
         std::puts("nuta na pile przepada, gdy poprzednia jeszcze trwa");
         failures++;
     }
-    if (!fileOnlyChoosesNotes()) {
-        std::puts("plik zmienia glosnosc albo zle rozpoznaje partie");
+    if (!planOnlyChoosesNotes()) {
+        std::puts("plik zmienia glosnosc albo zle dobiera kanaly");
         failures++;
     }
     if (!topNoteIsMelody()) {
@@ -878,8 +811,8 @@ int main() {
         std::puts("bas miesza trojkat z pulse");
         failures++;
     }
-    if (!onlyTheStateCounts()) {
-        std::puts("rozdzial nut zalezy od czegos wiecej niz to, co teraz brzmi");
+    if (!channelNumberDoesNotCount()) {
+        std::puts("rozdzial nut zalezy od numeru kanalu MIDI");
         failures++;
     }
     if (!lowVoiceKeepsItsOctave()) {
@@ -986,6 +919,7 @@ int main() {
         std::mt19937 rng(seed);
         const auto pick = [&rng](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
         auto synth = std::make_unique<Synth>();
+        synth->arranger.follow(Player().plan);
         const std::array rates{8000, 22050, 44100, 48000, 96000, 192000};
         synth->init(rates[seed % rates.size()]);
         std::vector<float> out(9000);

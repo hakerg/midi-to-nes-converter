@@ -3,7 +3,8 @@
 #include "midi/MidiState.h"
 #include "music/DrumMap.h"
 #include "music/Loudness.h"
-#include "router/Router.h"
+#include "plan/Note.h"
+#include "plan/Plan.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -11,12 +12,6 @@
 #include <memory>
 #include <optional>
 #include <vector>
-
-using SongFactsKey = std::pair<int, const Program*>; // kanal MIDI i instrument
-struct SongFacts : std::map<SongFactsKey, PartFacts> { // puste: utworu nie znamy
-    using Key = SongFactsKey;
-    bool isMt32 = false;
-};
 
 // Co ma w danej chwili zagrac kanal NES.
 struct Voice {
@@ -66,19 +61,17 @@ public:
     static constexpr float VIBRATO_HZ = 5.5f;
     static constexpr double CHORD = 0.0208; // s; tyle rozjezdzaja sie akordy, dalej sa juz osobne szybkie nuty
 
-    Router router;
     MidiState midi;
     bool detune = true; // rozstraja ten sam dzwiek na kilku kanalach
     dpcm::Detail detail;
-    SongFacts song;
+    Plan plan; // bez niego nuty melodyczne milcza
 
     Arranger() { reset(); }
 
-    void know(SongFacts facts) { // przed pierwszym zdarzeniem utworu
-        song = std::move(facts);
-        if (midi.songIsMt32 == song.isMt32) return; // zmiana ustawien w trakcie utworu nie gubi stanu kanalow
-        midi.songIsMt32 = song.isMt32;
-        midi.reset();
+    void follow(Plan p) { // przed pierwszym zdarzeniem utworu
+        plan = std::move(p);
+        midi.songIsMt32 = plan.isMt32;
+        reset();
     }
 
     void reset() {
@@ -89,7 +82,7 @@ public:
         sampleHit = {};
         sampled.clear();
         time = 0.0;
-        dirty = false;
+        lastId = 0;
     }
 
     void setTickRate(double hz) { DT = static_cast<float>(1.0 / hz), step = 1.0 / hz, muteTicks = std::max(1, static_cast<int>(std::lround(hz / 120.0))); }
@@ -113,27 +106,19 @@ public:
             silence();
     }
 
-    void setVrc6(bool on) {
-        if (router.vrc6 != on) silence(); // nic nie moze zostac na kanalach, ktorych juz nie ma
-        router.vrc6 = on;
-    }
-
     void silence() {
         notes.clear();
         voices = {};
         noiseHit.sound.reset();
         sampleHit.sound.reset();
         sampled.clear();
-        dirty = true;
     }
 
     // Jeden takt silnika: rozstrzyga nagromadzone zdarzenia i przelicza kanaly.
     void tick() {
         updateNotes();
-        if (dirty) {
-            router.route(notes, time);
-            dirty = false;
-        }
+        for (Note& n : notes)
+            if (!std::exchange(n.decided, true)) enter(n);
         for (Note& n : notes)
             n.amplitude = amplitudeOf(n);
         updateVoices();
@@ -207,20 +192,27 @@ private:
         if (!sound && (c.drums || drums::isXgEffect(c) || !isMelodic(program)))
             return;
         const float glide = sound ? 0.0f : c.glideStart(key);
-        // Ta sama nuta podwojona w jednej chwili zastepuje poprzednia, zanim router ja zobaczy.
+        const int id = ++lastId; // takze dla nut, ktore zaraz znikna: numer ma zalezec tylko od pliku
+        // Ta sama nuta podwojona w jednej chwili zastepuje poprzednia.
         std::erase_if(notes, [ch, key](const Note& n) { return n.channel == ch && n.key == key && !n.decided; });
         for (Note& n : notes)
             if (n.channel == ch && n.key == key && n.sounding)
                 release(n, true);
         if (notes.size() >= 128)
             return;
-        Note n{.id = ++lastId, .channel = ch, .key = key, .velocity = velocity, .program = &program, .start = time, .effect = std::move(sound)};
+        Note n{.id = id, .channel = ch, .key = key, .velocity = velocity, .program = &program, .start = time, .effect = std::move(sound)};
         n.pitch = static_cast<float>(key) + c.pitchOffset();
         n.glide = glide;
-        if (const auto part = song.find({ch, &program}); part != song.end() && !n.effect) n.part = part->second;
         setLevel(n, c, midi.masterVolume);
         notes.push_back(n);
-        dirty = true;
+    }
+
+    void enter(Note& n) {
+        const Planned p = plan.of(n.id);
+        if (p.voice < 0) return;
+        for (Note& o : notes)
+            if (o.voice == p.voice) o.voice = -1;
+        n.voice = p.voice, n.width = p.width, n.shift = p.shift;
     }
 
     void releaseNoise(int ch) { // klawisz puszczony i pedal go nie trzyma; zwykle uderzenia wybrzmiewaja same
@@ -244,7 +236,6 @@ private:
             return;
         n.sounding = false;
         n.releaseTime = force ? time : std::max(time, n.start + MIN_NOTE);
-        dirty = true;
     }
 
     void controlChange(int ch, uint8_t number, uint8_t value) {
@@ -262,7 +253,6 @@ private:
             std::erase_if(notes, [ch](const Note& n) { return n.channel == ch; });
             if (noiseHit.channel == ch) noiseHit.sound.reset();
             std::erase_if(sampled, [ch](const DrumHit& s) { return s.channel == ch; });
-            dirty = true;
             break;
         case 123:
         case 124:
@@ -279,9 +269,8 @@ private:
         }
     }
 
-    // Waznosc nie zalezy od velocity nuty, tylko od sredniej partii: velocity zmienia sie z nuty na nute i linia gubilaby pojedyncze dzwieki.
     static void setLevel(Note& n, const MidiChannel& c, float masterVolume) {
-        const float midi = loudness::midiDb(n.usualVelocity(), c, masterVolume);
+        const float midi = loudness::midiDb(n.velocity, c, masterVolume);
         n.level = midi + loudness::importance(*n.program);
         n.excess = loudness::triangleExcess(*n.program, static_cast<float>(n.key), midi);
     }
@@ -309,14 +298,11 @@ private:
             if (n.releaseTime >= 0.0 && time > n.releaseTime)
                 n.envelope -= midi.channels[static_cast<size_t>(n.channel)].releaseRate(n.program->releaseRate) * static_cast<float>(time - n.releaseTime);
         }
-        const auto before = notes.size();
         std::erase_if(notes, [this](const Note& n) {
             if (n.sounding)
                 return n.envelope < -50.0f;
             return n.releaseTime <= time && (n.voice < 0 ? n.decided : n.voice == TRIANGLE || n.envelope < SILENT_DB);
         });
-        if (notes.size() != before)
-            dirty = true;
     }
 
     // Przerwa miedzy cwierknieciami milczy, ale kanal zostaje.
@@ -372,7 +358,7 @@ private:
     std::vector<std::pair<int, float>> tuned; // nuty, dla ktorych ustalono odstrojenie, i ich wysokosci
     bool isTuned(const Note& n) const { return std::ranges::find(tuned, n.id, &std::pair<int, float>::first) != tuned.end(); }
     static float loudnessNow(const Note& n) { // dB; trojkat gra zawsze na pelnej glosnosci
-        return n.voice == TRIANGLE ? n.level + std::max(0.0f, n.excess) : n.level + n.envelope + loudness::gm(n.velocity) - loudness::gm(n.usualVelocity());
+        return n.voice == TRIANGLE ? n.level + std::max(0.0f, n.excess) : n.level + n.envelope;
     }
 
     void updateDetune() {
@@ -471,5 +457,4 @@ private:
     float DT = 1.0f / TICK_RATE;
     int muteTicks = 2; // 8 ms
     int lastId = 0;
-    bool dirty = false;
 };
