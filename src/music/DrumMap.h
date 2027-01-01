@@ -393,7 +393,7 @@ inline int factoryLevel(int key) {
 }
 inline bool isHat(int key) { return key == 42 || key == 44 || key == 46; }
 inline bool sameHat(int a, int b) { return isHat(a) && isHat(b); } // otwarty hi-hat zamyka sie pod kazdym innym
-// O ile dB glosniej niz w Sound Canvas VA, w proporcji do melodii. Wybrane ocena AI na 1100 utworach; o reszcie dzwiekow i o zestawach
+// O ile dB glosniej niz w Sound Canvas VA, w proporcji do melodii. Wybrane ocena AI; o reszcie dzwiekow i o zestawach
 // z osobna modele milcza albo sie spieraja. Hi-hat bez tego gra na stopniach 1-5 z 15 i ginie w utworze.
 inline float louder(const DrumSound& s) {
     if (s.variation != Variation::None) return s.variation == Variation::Chimes ? -4.0f : -7.0f; // cichsze od pierwszego telefonu
@@ -403,12 +403,10 @@ inline float louder(const DrumSound& s) {
     case 116: case 118: return -5.0f; // taiko i tom syntetyczny
     default: if (s.program >= 0) return 0.0f;
     }
-    switch (s.key) {
-    case 42: case 44: return 13.0f;                          // zamkniety hi-hat
-    case 46: return 10.0f;                                   // otwarty
-    case 35: case 36: case 38: case 40: case 51: case 53: case 59: return 5.0f; // stopy, werble i ride
-    case 56: return -2.0f;                                   // cowbell
-    default: return 2.0f;
+    switch (s.key) { // tylko to, co jasne. Glosniej nie: juz teraz najmocniejsze uderzenia dochodza do szczytu kanalu i gina akcenty
+    case 42: case 44: case 46: return 16.0f;                         // hi-hat
+    case 38: case 40: case 51: case 53: case 59: return 8.0f;        // werble i ride
+    default: return 0.0f;
     }
 }
 

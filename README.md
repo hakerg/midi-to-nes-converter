@@ -168,12 +168,14 @@ The AI score would like every kit to be the same: the best kick, snare and hi-ha
 
 Rare drums used to lower the score, and it was better to mute them. There were three reasons: samples had no volume, so a conga was 12 phons and a kick 10 phons louder than on Sound Canvas VA; some sounds were poor, such as a clap on metallic noise; and hits on DPCM cut each other. Now muting them no longer helps (-0.004 +-0.003).
 
-**Drum levels** start from Sound Canvas VA (see Loudness) and are then corrected for the AI score, relative to the melody (`drums::louder`): closed and pedal hi-hats +13 dB, open hi-hat +10, kicks, snares and rides +5, cowbell -2, other drums +2. Every key, every kit and the kick and snare of every kit were varied at random, 8,800 clips of 770 songs, in two rounds on different songs. On 160 songs not used for that the corrections gain +0.039 +-0.009.
+**Drum levels** are those of Sound Canvas VA (see Loudness), with two corrections for the AI score (`drums::louder`): hi-hats +16 dB, snares and rides +8. Kicks, toms, cymbals, claps and the rest need none. Every correction of version 2.1 was tested again with the new sounds: hi-hats had +13 and +10, kicks, snares and rides +5, the cowbell -2, all others +2. Fewer numbers score higher: together with the limit below, +0.008 +-0.002 on 1047 songs. The level of a kick hardly matters to the score: 5 dB less gains 0.003 +-0.002, while a snare 3 dB quieter loses 0.010.
 
-- All kits want to be louder: +0.024 for 3 dB, +0.037 for 6 dB, +0.039 for 9 dB. More than that only pushes hits against the full scale of DPCM and noise, where loud and soft ones sound alike.
+- Louder hi-hats, snares and rides would score up to 0.005 more, at +20 and +12 dB. But then 80% of the hits reach the full scale of the noise channel (now 43% of the hi-hats and 62% of the snares, before 33% and 39%), where loud and soft ones sound alike.
+- A drum sample is never amplified above its recorded level before these corrections. The table asked for up to 6 dB more for low kicks and toms, which only drove them into the full scale of DPCM. The limit gains 0.0013 +-0.0003 on all songs and 0.020 +-0.004 on 54 songs with the Yamaha Dance kit, where the kick was too loud by ear.
+- Holding every drum 3 dB below the energy it has on Sound Canvas VA loses 0.009, and 6 dB below 0.033.
 - The melodic programs on DPCM were 3-5 phons too quiet by ear and by measurement, so the orchestra hit is 4 dB louder than its measured level and the timpani 2 dB; the taiko and synth drum are at -5 dB (before -7). The score does not ask for this: it sees no clear difference for the orchestra hit and prefers the other three quieter (-0.02 to -0.03 for 4 dB more). Letting them go past the full scale of DPCM costs 0.022, so a hit at full velocity gains less than 1 phon.
 - Without a correction a hi-hat plays on steps 1 to 5 of 15 and is lost in the song.
-- With the new tones a snare 3 dB louder scores 0.012 +-0.003 higher, so it has the correction of the kicks. Toms, crashes, claps, congas and the differences between kits have no measurable effect, so they have no numbers of their own.
+- Toms, cymbals, cowbell and other drums change the score by less than 0.003 for 3 dB either way, so they have no numbers of their own.
 
 A closed or pedal hi-hat always stops an open one. Cymbal and open hi-hat tails are about half as long as on Sound Canvas VA, on purpose: full-length tails hid other hits and lowered the AI score by 0.011 +-0.002.
 
