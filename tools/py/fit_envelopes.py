@@ -1,5 +1,5 @@
 """Atak, wybrzmiewanie i zanik po puszczeniu klawisza jak w Sound Canvas VA, w fonach (Zwicker, ISO 532-1).
-Uzycie: fit_envelopes.py measure <vsthost64.exe> <plugin.dll> <wynik.npz>      glosnosc co 20 ms, 3 wysokosci na program
+Uzycie: fit_envelopes.py measure <vsthost64.exe> <plugin.dll | NesVrc6Export.exe> <wynik.npz>      glosnosc co 20 ms, 3 wysokosci na program
         fit_envelopes.py fit <scva.npz> <nes.npz> <src/music/ProgramTable.h>    poprawia obwiednie pulse i pily; 2-3 powtorzenia"""
 import os, re, sys
 os.environ.update(OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')
@@ -16,8 +16,8 @@ def curve(x):
     return np.where(n >= 1, 40 + 10 * np.log2(np.maximum(n, 1e-9)), 40 * (n + .0005) ** .35)
 
 def measure(host, dll, out):
-    from vst_host import VstHost, GS_RESET
-    with ProcessPoolExecutor(10) as pool, VstHost(host, os.path.abspath(dll), SR, timeout=500) as h:
+    from vst_host import synth, GS_RESET
+    with ProcessPoolExecutor(10) as pool, synth(host, os.path.abspath(dll), SR, timeout=500) as h:
         jobs = []
         for p in range(120):
             ev = [(0, GS_RESET)] + [(.2, [0xB0, c, v]) for c, v in ((91, 0), (93, 0), (7, 100), (11, 127))] + [(.22, [0xC0, p])]

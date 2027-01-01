@@ -1,9 +1,28 @@
-"""Gra zdarzenia MIDI w dowolnym pluginie VST2 przez vsthost64.exe z foo_midi.
+"""Gra zdarzenia MIDI w dowolnym pluginie VST2 przez vsthost64.exe z foo_midi albo w NesVrc6Export.exe.
 Sound Canvas VA: tylko jeden VstHost naraz. Host otwiera trzy instancje, a wiecej ten plugin nie obsluguje."""
-import struct, subprocess, threading
+import io, struct, subprocess, threading
 import mido, numpy as np
 
 GS_RESET = bytes([0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7F, 0x00, 0x41, 0xF7])
+
+def synth(host, path, rate=48000, timeout=100):
+    return Converter(path, rate) if path.lower().endswith('.exe') else VstHost(host, path, rate, timeout)
+
+class Converter:
+    """Konwerter daje kazdy utwor tak glosno, jak sie da. Zeby zmierzyc prawdziwa glosnosc, na koncu gra nuta trojkata, ktory ma zawsze te sama."""
+    TRIANGLE, LENGTH = 0.0364, .5 # RMS nuty wzorcowej
+    def __init__(self, path, rate): self.path, self.rate = path, rate
+    def play(self, events, seconds):
+        end = seconds + 1; song, track, now = mido.MidiFile(ticks_per_beat=1000), mido.MidiTrack(), 0 # 120 BPM: 2000 taktow na sekunde
+        for t, b in [*events, *((end, [0xB0 | c, 120, 0]) for c in range(15)), (end, [0xBF, 7, 127]), (end, [0xCF, 33]), (end + .1, [0x9F, 33, 100]), (end + .1 + self.LENGTH, [0x8F, 33, 0])]:
+            at = max(now, round(t * 2000)); track.append(mido.Message.from_bytes(list(b), time=at - now)); now = at
+        song.tracks.append(track); data = io.BytesIO(); song.save(file=data)
+        out = subprocess.run([self.path, '--pipe', '--sample-rate', str(self.rate)], input=data.getvalue(), stdout=subprocess.PIPE, check=True).stdout
+        raw = np.frombuffer(out[44:], 'u1').reshape(-1, 3).astype(np.int32); x = ((raw[:, 0] << 8 | raw[:, 1] << 16 | raw[:, 2] << 24) >> 8) / 2 ** 23
+        mark = x[int((end + .2) * self.rate):int((end + self.LENGTH) * self.rate)]
+        return (x[:int(seconds * self.rate)] * self.TRIANGLE / mark.std())[:, None]
+    def __enter__(self): return self
+    def __exit__(self, *e): pass
 
 class VstHost:
     def __init__(self, host, dll, rate=48000, timeout=100):

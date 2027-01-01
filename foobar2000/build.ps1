@@ -1,11 +1,13 @@
 # Buduje foo_nesvrc6.fb2k-component (foobar2000 2.x, 64 bity) kompilatorem z Visual Studio.
-# Uzycie: build.ps1 <folder SDK foobara 2025-03-07>
-param([Parameter(Mandatory)][string]$Sdk)
+# Uzycie: build.ps1 <folder SDK foobara 2025-03-07> [-Develop]
+# W paczce jest tez konwerter z build\release. Z -Develop go nie ma i foobar uruchamia ten z build\release.
+param([Parameter(Mandatory)][string]$Sdk, [switch]$Develop)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
 $out = "$repo\build\foobar2000"
 New-Item -ItemType Directory -Force $out | Out-Null
-Set-Content "$out\converter.h" "#define CONVERTER R`"($repo\build\release\NesVrc6Export.exe)`"" -Encoding utf8
+$converter = "$repo\build\release\NesVrc6Export.exe"
+Set-Content "$out\converter.h" $(if ($Develop) { "#define CONVERTER R`"($converter)`"" }) -Encoding utf8
 
 $flags = '/nologo /c /MP /O2 /MD /EHsc /std:c++20 /utf-8 /W0 /Zc:__cplusplus /DUNICODE /D_UNICODE /DNDEBUG /D_WINDLL'
 $include = ($out, $Sdk, "$Sdk\foobar2000", "$Sdk\pfc" | ForEach-Object { '/I"{0}"' -f $_ }) -join ' '
@@ -33,6 +35,6 @@ Set-Content "$out\make.cmd" ('@call "{0}\VC\Auxiliary\Build\vcvars64.bat" >nul' 
 & "$out\make.cmd"
 if ($LASTEXITCODE) { exit 1 }
 
-Compress-Archive "$out\foo_nesvrc6.dll" "$out\foo_nesvrc6.zip" -Force
+Compress-Archive (@("$out\foo_nesvrc6.dll") + $(if (-not $Develop) { $converter })) "$out\foo_nesvrc6.zip" -Force
 Move-Item "$out\foo_nesvrc6.zip" "$out\foo_nesvrc6.fb2k-component" -Force
 "$out\foo_nesvrc6.fb2k-component"

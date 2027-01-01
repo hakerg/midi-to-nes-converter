@@ -1,6 +1,6 @@
 # MIDI to NES converter
 
-NesVrc6Export turns any General MIDI, GS or XG song into music for the NES: a FamiTracker module to edit, an NSF file, a `.nes` cartridge that runs on an emulator or a console, or a sound file. It writes for the NES sound chip (2A03) with the Konami VRC6 expansion: 4 pulses, sawtooth, triangle, noise and DPCM samples.
+NesVrc6Export turns any General MIDI, GS or XG song into music for the NES: a FamiTracker module to edit, an NSF file, a `.nes` cartridge that runs on an emulator or a console, or a sound file. It also plays MIDI files in foobar2000. It writes for the NES sound chip (2A03) with the Konami VRC6 expansion: 4 pulses, sawtooth, triangle, noise and DPCM samples.
 
 A MIDI file often has 20 or more notes at a time and this chip plays six. The converter reads the whole song first and then plans every note: whether it plays, on which channel and for how long, so that the melody and the bass stay whole. It never changes how loud the file says a part is. There is nothing to configure per song. It is written in C++23 without any libraries; the sound chip comes from my emulator [NitroNES](https://github.com/hakerg/NitroNES), the first instrument tables from my older [Midi-to-FamiTracker-converter](https://github.com/hakerg/Midi-to-FamiTracker-converter).
 
@@ -16,6 +16,20 @@ NesVrc6Export -f ftm,nes --rate 120 -o exported song.mid folder_with_songs
 `NesVrc6Export --help` lists all options.
 
 **Building it yourself:** `cmake --preset release` and `cmake --build --preset release` (CMake 3.25, Ninja, MinGW-w64 GCC 15 or newer). The program appears in `build/release`.
+
+## Playing in foobar2000
+
+With a small component, [foobar2000](https://www.foobar2000.org/) plays MIDI files (mid, midi, kar, rmi) through the converter, with exactly the sound of an exported file.
+
+1. Download `foo_nesvrc6.fb2k-component` from [Releases](https://github.com/hakerg/midi-to-nes-converter/releases/latest). The converter is inside. It needs foobar2000 2.x, 64-bit.
+2. Open the file with foobar2000 (or *File > Preferences > Components > Install...*), press Apply and let foobar2000 restart.
+3. Add MIDI files to a playlist and play them. If another component plays them, such as foo_midi, move *NES VRC6 MIDI player* above it in *Preferences > Playback > Decoding*.
+
+Options of the converter can be added in *Preferences > Advanced > Decoding > NES VRC6 MIDI player: converter and its options*, after the path: for example `--no-vrc6` for the NES alone, or `--no-detune`. To play MIDI files as before, move the component down or remove it.
+
+The component only gives the song to `NesVrc6Export --pipe` and plays what comes back; nothing is written to disk. Four minutes of music are ready in about half a second.
+
+**Building it yourself:** build the converter first, then run `powershell -File foobar2000/build.ps1 <SDK folder>` (Visual Studio and the [foobar2000 SDK](https://www.foobar2000.org/SDK) 2025-03-07). The package appears in `build/foobar2000`. With `-Develop` the component runs the converter from `build/release`, so a new build plays at once.
 
 ## Formats
 
@@ -169,7 +183,7 @@ A closed or pedal hi-hat always stops an open one. Cymbal and open hi-hat tails 
 
 **Latin and oriental kits of Yamaha keyboards** (bank 126, `YamahaKits.h`). The Cuban, Pop Latin, Arabic, Khaligi, Iranian, Turkish and Indian kits have key layouts of their own: read as GM, a bongo was a bass drum and a half-open hi-hat a snare. The layouts come from the PSR-A2000 data list. Each sound plays as its nearest GM relative, for example the *dum* of a darbuka as a low conga and its *tak* as a bongo. The score of the 29 songs that use them rises by +0.26 +-0.07 and +0.14 +-0.06 in two places of each song.
 
-**MT-32** (`Mt32.h`). The older Roland modules number their 128 sounds in another order; the table to GM is the one from [ScummVM](https://github.com/scummvm/scummvm/blob/master/audio/mididrv.cpp). It is used in three cases: the song sends data that only an MT-32 understands (timbres, patches, the display), a GS song selects bank 127, which holds the MT-32 sounds, or the whole file shows it: no GM, GS or XG reset, only channels 2-10, and a bass line on program 64-69, too low for the saxophones that GM has there (`SongFacts.h`). The plugin can know the last one only when it knows the file. The bend range starts at 12 semitones, as on the module. Custom timbres are not decoded. In a song without a reset, bank 127 with the number of an XG drum kit is that kit, as in the XG files that leave out the reset. +0.18 +-0.05 on 62 songs with bank 127.
+**MT-32** (`Mt32.h`). The older Roland modules number their 128 sounds in another order; the table to GM is the one from [ScummVM](https://github.com/scummvm/scummvm/blob/master/audio/mididrv.cpp). It is used in three cases: the song sends data that only an MT-32 understands (timbres, patches, the display), a GS song selects bank 127, which holds the MT-32 sounds, or the whole file shows it: no GM, GS or XG reset, only channels 2-10, and a bass line on program 64-69, too low for the saxophones that GM has there (`Score.h`). The bend range starts at 12 semitones, as on the module. Custom timbres are not decoded. In a song without a reset, bank 127 with the number of an XG drum kit is that kit, as in the XG files that leave out the reset. +0.18 +-0.05 on 62 songs with bank 127.
 
 **Sound effects.** GS keeps rain, engines, laughter or explosions in the banks of programs 122-127, XG in bank 64. All of them were built on noise and pulse from measurements of Sound Canvas VA and S-YXG2006LE, and in songs the AI judge preferred silence to nearly every one. Only the wind chimes and the second telephone play. Silencing the rest, which used to sound like the sea or a helicopter, gave +0.044 +-0.008 on 210 songs.
 
@@ -202,7 +216,9 @@ Which of several equal tones stays exactly in tune is decided by a separate numb
 
 ## How it is measured
 
-**GroovaScore** (the MusicJudge paper) is a neural model that rates music by ear, without a reference. Its instrumental version was chosen because it agrees with the listener's verdicts on earlier versions of this converter: it prefers the better one in 64-70% of 130 songs. Its licence allows only non-commercial research, so neither the model nor the script that runs it is in this repository.
+The score is one number from three neural models that rate music by ear, without a reference: GroovaScore (the MusicJudge paper), Audiobox Aesthetics and TuneJury. Each difference is divided by the spread between songs, and the three are averaged. So 1.0 is the standard deviation between songs; most changes here are worth about 0.01. Older numbers in this file come from GroovaScore alone.
+
+**GroovaScore** came first. Its instrumental version was chosen because it agrees with the listener's verdicts on earlier versions of this converter: it prefers the better one in 64-70% of 130 songs. Its licence and that of TuneJury allow only non-commercial research, so neither the models nor the scripts that run them are in this repository.
 
 Two clips of 40 s per song. Compared with the version before the last round of changes (4170673), on three sets of 200 songs: +0.018, +0.008 and +0.044, each +-0.006. The first set was also used to choose the triangle level; the other two were not used for anything.
 
@@ -238,10 +254,9 @@ Two clips of 40 s per song. Compared with the version before the last round of c
 | `fit_envelopes.py` | fit the envelopes in `ProgramTable.h` to another VST synth, in phons |
 | `measure_loudness.py`, `usage.py`, `gen_loudness.py` | measure instrument loudness on a VST synth, find the pitches each instrument usually plays, generate `LoudnessTable.h` |
 | `compare_channels.py` | compare the balance between channels of real songs with Sound Canvas VA |
-| `audio_check.py` | compare with a soundfont render |
 | `gen_player.py` | assemble the NSF and cartridge player (`src/export/player`, needs cc65) into `PlayerCode.h` |
 
-They need Python with numpy, scipy, matplotlib, mido, torch and mosqito, and BASS/BASSMIDI and `vsthost64.exe` from foo_midi. Never run more than one `vsthost64.exe` with Sound Canvas VA at a time: it fails with "Parameter File1 Read Error".
+They need Python with numpy, scipy, mido and mosqito, and `vsthost64.exe` from foo_midi to play Sound Canvas VA. They measure the converter through `--pipe`. Never run more than one `vsthost64.exe` with Sound Canvas VA at a time: it fails with "Parameter File1 Read Error".
 
 ## Background
 
@@ -249,16 +264,6 @@ They need Python with numpy, scipy, matplotlib, mido, torch and mosqito, and BAS
 - [Equivalent rectangular bandwidth](https://en.wikipedia.org/wiki/Equivalent_rectangular_bandwidth) and [auditory masking](https://en.wikipedia.org/wiki/Auditory_masking): basis of the loudness model
 - Simonetta et al., [melody line identification](https://arxiv.org/abs/1906.10547): why "the highest note is the melody" is not enough
 - Nakamura and Yoshii, [statistical piano reduction](https://arxiv.org/abs/1808.05006): reduction as a trade-off between fidelity and playability
-
-## Playing in foobar2000
-
-`foobar2000/` holds a small component that plays MIDI files through the converter. It starts `NesVrc6Export --pipe`, gives it the song and plays the sound it returns; nothing is written to disk. Four minutes of music are ready in about half a second. The component runs the program from `build/release`, so a newly built converter plays at once, without copying anything.
-
-1. `cmake --preset release` and `cmake --build --preset release`.
-2. Build the component with Visual Studio and the [foobar2000 SDK](https://www.foobar2000.org/SDK) 2025-03-07: `powershell -File foobar2000/build.ps1 <SDK folder>`.
-3. Open `build/foobar2000/foo_nesvrc6.fb2k-component` in foobar2000 2.x (64-bit). A new component goes before foo_midi; the order is in *Preferences > Playback > Decoding*.
-
-The path and the options of the converter, such as `--no-vrc6`, are in *Preferences > Advanced > Decoding*.
 
 ## License
 

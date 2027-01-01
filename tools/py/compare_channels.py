@@ -1,12 +1,12 @@
 """Czy proporcje glosnosci miedzy kanalami prawdziwych utworow sa jak w Sound Canvas VA? Kazdy kanal gra solo.
-Uzycie: compare_channels.py <vsthost64.exe> <scva.dll> <lista utworow> <ile> <nes.dll>...
+Uzycie: compare_channels.py <vsthost64.exe> <scva.dll> <lista utworow> <ile> <NesVrc6Export.exe>...
 Wynik: odchylenie od SCVA w fonach (10 fonow = 2 razy glosniej w sonach) po odjeciu sredniej utworu."""
 import collections, os, re, sys
 os.environ.update(OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import numpy as np
 from mosqito.sq_metrics import loudness_zwst
-from vst_host import VstHost, GS_RESET, events_of
+from vst_host import synth, GS_RESET, events_of
 SECONDS, SR = 20, 48000
 
 def phon(x, spl):  # srednia sonow z odcinkow po 0.5 s
@@ -18,7 +18,7 @@ def solo(events, ch):
     return [(0, GS_RESET), (.2, [0xB0 | ch, 91, 0]), (.2, [0xB0 | ch, 93, 0])] + keep + [(SECONDS + .3, [0xB0 | ch, 120, 0])]
 
 def record(host, dll, delay, jobs):
-    with VstHost(host, dll, SR, timeout=900) as h:
+    with synth(host, dll, SR, timeout=900) as h:
         return [h.play(j, SECONDS + .6 + delay).mean(1)[int((.3 + delay) * SR):] for j in jobs]
 
 if __name__ == '__main__':

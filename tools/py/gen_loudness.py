@@ -1,7 +1,7 @@
 """Generuje src/music/LoudnessTable.h: o ile sciszyc kazdy instrument, zeby proporcje w sonach byly jak w Sound Canvas VA.
 Uzycie: gen_loudness.py <scva.json> <nes.json> <src/music> <usage.json>   (pomiary z measure_loudness.py, usage z usage.py)
 Zamiast <nes.json> mozna podac '-': korekty zostaja, odswieza sie tylko reszta. Pomiary z --drums zmieniaja tylko perkusje.
-Pomiar `nes` moze pochodzic z pluginu z dowolna wczesniejsza tablica: korekta dodaje sie do niej, wiec 2-3 powtorzenia
+Pomiar `nes` moze pochodzic z konwertera z dowolna wczesniejsza tablica: korekta dodaje sie do niej, wiec 2-3 powtorzenia
 usuwaja bledy z zaokraglen glosnosci do 15 stopni. Bez tablicy w src/music zaczyna od zera."""
 import json, os, re, sys
 import numpy as np

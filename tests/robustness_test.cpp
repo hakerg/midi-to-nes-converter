@@ -1,4 +1,4 @@
-// Losowy strumien MIDI, bloki i czestotliwosci: plugin ma nie wyjsc poza tablice (asercje libstdc++),
+// Losowy strumien MIDI, bloki i czestotliwosci: silnik ma nie wyjsc poza tablice (asercje libstdc++),
 // nie wyprodukowac NaN i zamilknac po All Notes Off.
 #include "../src/plan/Planner.h"
 #include "../src/Synth.h"

@@ -1,5 +1,5 @@
-"""Mierzy glosnosc instrumentow GM i perkusji w pluginie VST: model Zwickera (ISO 532-1, mosqito), wynik w fonach.
-Uzycie: measure_loudness.py <vsthost64.exe> <plugin.dll> <usage.json> <wynik.json> [opoznienie pluginu w s] [--spl dB dla pelnej skali] [--drums]
+"""Mierzy glosnosc instrumentow GM i perkusji w pluginie VST albo w konwerterze: model Zwickera (ISO 532-1, mosqito), wynik w fonach.
+Uzycie: measure_loudness.py <vsthost64.exe> <plugin.dll | NesVrc6Export.exe> <usage.json> <wynik.json> [opoznienie pluginu w s] [--spl dB dla pelnej skali] [--drums]
 Wpisy 128 + n to zestaw perkusyjny o programie n. --drums mierzy tylko perkusje i programy grane szumem albo DPCM, gen_loudness.py nie zmieni wtedy pozostalych korekt.
 Klucz "K..." to poziom K w dB (BS.1770, najglosniejsze 100 ms). Fony mierza dzwiek sam, w ciszy, a w utworze niska
 stopa o tych samych fonach co stopa z trzaskiem zaglusza bas i melodie: poziom K to widzi.
@@ -10,7 +10,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from scipy.signal import lfilter
 from mosqito.sq_metrics import loudness_zwtv
-from vst_host import VstHost, GS_RESET
+from vst_host import synth, GS_RESET
 KEYS = (24, 36, 48, 60, 72, 84, 96, 108); DRUMS = range(27, 88); STEP, SR = 1.6, 48000
 KITS = (0, 8, 9, 26, 16, 24, 25, 30, 32, 40, 48) # programy GS w kolejnosci drums::Kit
 NOISE = (47, 55, 113, 115, 116, 117, 118, 119, 122, 123, 124, 125, 126, 127) # programy, ktore graja szum albo DPCM
@@ -38,7 +38,7 @@ if __name__ == '__main__':
     a = sys.argv[1:]; spl = float(a[a.index('--spl') + 1]) if '--spl' in a else 95.
     host, dll, usage, out = a[:4]; delay = float(a[4]) if len(a) > 4 and a[4][0] != '-' else 0.
     U = json.load(open(usage)); jobs, heard, levels = {}, {}, {} # zestawy maja wiele wspolnych dzwiekow: kazdy mierzymy raz
-    with ProcessPoolExecutor(12) as pool, VstHost(host, os.path.abspath(dll), SR, timeout=400) as h:
+    with ProcessPoolExecutor(12) as pool, synth(host, os.path.abspath(dll), SR, timeout=400) as h:
         todo = [*(NOISE if '--drums' in a else range(128)), *(128 + k for k in KITS)]
         for i, p in enumerate(todo):
             if i >= 4: [f.result() for f in jobs[todo[i - 4]]] # nagranie jest szybsze niz analiza, a czekajacy dzwiek zajmuje pamiec

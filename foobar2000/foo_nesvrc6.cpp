@@ -1,18 +1,30 @@
 // Komponent foobara: gra pliki MIDI przez konwerter NesVrc6Export. Sam nic nie liczy, tylko uruchamia program wskazany w ustawieniach,
-// domyslnie ten z folderu build, wiec po przebudowaniu konwertera foobar od razu gra nowa wersja i niczego nie trzeba kopiowac.
+// domyslnie ten, ktory lezy obok niego, a z build.ps1 -Develop ten z folderu build: po przebudowaniu konwertera foobar od razu gra nowa wersja.
 #include <SDK/foobar2000.h>
 #include <string>
 #include <vector>
-#include "converter.h" // z build.ps1: gdzie jest konwerter
+#include "converter.h" // z build.ps1: CONVERTER z -Develop, inaczej nic
+
+extern "C" IMAGE_DOS_HEADER __ImageBase;
 
 #undef min
 #undef max
 
-DECLARE_COMPONENT_VERSION("NES VRC6 MIDI player", "2.1", "Plays MIDI files through NesVrc6Export, as an NES with the VRC6 chip.")
+DECLARE_COMPONENT_VERSION("NES VRC6 MIDI player", "3.0", "Plays MIDI files through NesVrc6Export, as an NES with the VRC6 chip.")
 VALIDATE_COMPONENT_FILENAME("foo_nesvrc6.dll")
 
+static std::string defaultConverter() {
+#ifdef CONVERTER
+    return "\"" CONVERTER "\"";
+#else
+    wchar_t path[MAX_PATH]{};
+    GetModuleFileNameW(reinterpret_cast<HMODULE>(&__ImageBase), path, MAX_PATH);
+    const std::wstring here(path);
+    return "\"" + std::string(pfc::stringcvt::string_utf8_from_wide((here.substr(0, here.rfind(L'\\') + 1) + L"NesVrc6Export.exe").c_str()).get_ptr()) + "\"";
+#endif
+}
 static const GUID SETTING = {0x5f0c1b7f, 0x2d43, 0x4c19, {0x9a, 0x61, 0x3e, 0x8d, 0x27, 0xb4, 0x50, 0xc2}};
-static advconfig_string_factory converter("NES VRC6 MIDI player: converter and its options", "foo_nesvrc6.converter", SETTING, advconfig_branch::guid_branch_decoding, 0, "\"" CONVERTER "\"");
+static advconfig_string_factory converter("NES VRC6 MIDI player: converter and its options", "foo_nesvrc6.converter", SETTING, advconfig_branch::guid_branch_decoding, 0, defaultConverter().c_str());
 
 // Podaje programowi utwor na wejscie i zwraca wszystko, co napisal. Najpierw program czyta caly utwor, dopiero potem pisze.
 static std::vector<uint8_t> convert(const std::vector<uint8_t>& song, const char* options, abort_callback& abort) {
