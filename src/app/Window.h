@@ -156,8 +156,6 @@ private:
         row(L"Sound files", sound);
         choice(L"44.1 kHz", 74, L"Sample rate of the sound files.", settings.sampleRate, 44100);
         choice(L"48 kHz", 74, L"Sample rate of the sound files.", settings.sampleRate, 48000);
-        x += 14;
-        toggle(L"Equalizer", 88, L"8 dB less around 6 kHz, where the chip is sharper than real instruments. Off: the bare sound of the chip.", settings.equalizer);
 
         const auto module = [this] { return wants({Format::Ftm}); };
         row(L"FTM: one row is", module);

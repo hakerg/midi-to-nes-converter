@@ -22,7 +22,6 @@ struct ExportSettings {
     std::wstring title, artist, copyright; // pusty tytul: nazwa pliku
     // dzwiek
     int sampleRate = 44100;
-    bool equalizer = true;
     double seconds = 1e9;
     // FamiTracker
     int rowsPerBeat = 0, barsPerPattern = 0; // 0 = dobierz
@@ -146,7 +145,7 @@ private:
 
     Take play(const MidiFile& file, double tickRate, int audioRate = 0, size_t mostSampleBytes = 0) const {
         TakeOptions t;
-        t.tickRate = tickRate, t.vrc6 = s.vrc6, t.detune = s.detune, t.equalizer = s.equalizer, t.audioRate = audioRate, t.seconds = s.seconds;
+        t.tickRate = tickRate, t.vrc6 = s.vrc6, t.detune = s.detune, t.audioRate = audioRate, t.seconds = s.seconds;
         if (mostSampleBytes) t.mostSamples = stream::MAX_SAMPLES, t.mostSampleBytes = mostSampleBytes;
         t.progress = [this](double x) { return report(x * 0.95); };
         return Take(file, t);
