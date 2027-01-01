@@ -243,6 +243,7 @@ Two clips of 40 s per song. Compared with the version before the last round of c
 - **No limiter.** Each song is as loud as it can be without clipping, in files and in foobar2000. Single loud hits can still leave the rest of a song quieter than modern recordings, and a quiet song plays as loud as a noisy one.
 - **Mono.** MIDI pan is ignored.
 - Pulse and noise have 16 volume steps, so very quiet notes are louder than they should be.
+- The loudest VRC6 pulse is as loud as the loudest NES pulse, as measured on consoles ([NESdev forum](https://forums.nesdev.org/viewtopic.php?t=17741)). Emulators that mix the VRC6 at another level play NSF and `.nes` files with another balance.
 - **GS and XG variations** (bank select) play as the basic instrument. Taking the nearest GM instrument instead, or matching their loudness, did not improve the AI score (-0.016 +-0.010 each).
 
 ## Tests

@@ -80,12 +80,11 @@ private:
             const Voice& v = arranger.voices[PULSE1 + i];
             const uint16_t period = periods[PULSE1 + i];
             out.pulse[i] = {.duty = static_cast<uint8_t>(v.duty >= 6 ? 2 : v.duty >= 3 ? 1 : 0), .volume = volumeOf(period < 8 ? 0.0f : v.amplitude), .period = period};
-            // Pulse VRC6 jest w mikserze o 24% glosniejszy od pulse 2A03.
             const Voice& w = arranger.voices[VRC_PULSE1 + i];
-            out.vrcPulse[i] = {.duty = static_cast<uint8_t>(w.duty), .volume = volumeOf(w.amplitude * 0.87f), .period = periods[VRC_PULSE1 + i]};
+            out.vrcPulse[i] = {.duty = static_cast<uint8_t>(w.duty), .volume = volumeOf(w.amplitude * 1.075f), .period = periods[VRC_PULSE1 + i]};
         }
         const float saw = arranger.voices[SAW].amplitude;
-        out.saw = {.rate = static_cast<uint8_t>(saw <= 0.0f ? 0 : std::clamp(static_cast<int>(std::lround(saw * 30.0f)), 2, 42)), .period = periods[SAW]};
+        out.saw = {.rate = static_cast<uint8_t>(saw <= 0.0f ? 0 : std::clamp(static_cast<int>(std::lround(saw * 37.0f)), 2, 42)), .period = periods[SAW]};
         out.triangle = {.on = arranger.voices[TRIANGLE].amplitude > 0.0f && periods[TRIANGLE] >= 2, .period = periods[TRIANGLE]};
         out.noise = noiseState();
         sampleState(out);

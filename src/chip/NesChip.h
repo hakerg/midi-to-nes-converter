@@ -129,14 +129,13 @@ private:
                                                           202, 254, 380, 508, 762, 1016, 2034, 4068};
     static constexpr int DMC_REST = 64;
     static constexpr std::array<uint8_t, 3> DUTY_LENGTH = {1, 2, 4};
-    static constexpr float VRC6_UNIT = 0.75f / 61.0f;
-
     static constexpr auto PULSE_MIXER = [] {
         std::array<float, 31> t{};
         for (size_t i = 1; i < t.size(); i++)
             t[i] = 95.52f / (8128.0f / static_cast<float>(i) + 100.0f);
         return t;
     }();
+    static constexpr float VRC6_UNIT = PULSE_MIXER[15] / 15.0f; // najglosniejszy pulse VRC6 gra jak pulse 2A03 (pomiary konsol, forums.nesdev.org t=17741)
     static constexpr auto TND_MIXER = [] {
         std::array<float, 203> t{};
         for (size_t i = 1; i < t.size(); i++)

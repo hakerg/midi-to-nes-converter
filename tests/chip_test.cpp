@@ -18,7 +18,6 @@ static std::vector<double> reference(const std::function<void(APU&, VRC6Audio&)>
     NESBus::instance().audio = &settings;
     APU apu;
     VRC6Audio vrc;
-    vrc.setSettings(settings);
     apu.triangle.seqPos = 15; // NesChip zaczyna od ciszy, a emulator od szczytu trojkata
     apu.writeData(0x4015, 0x0F, false);
     apu.writeData(0x4011, 64, false); // NesChip::DMC_REST: poziom DPCM przycisza trojkat i szum
