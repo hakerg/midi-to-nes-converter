@@ -19,6 +19,7 @@ bool isSound(uint16_t a) { return (a >= 0x4000 && a <= 0x4015 && a != 0x4014) ||
 struct Tape : NESHeadlessNSF {
     std::vector<Write> writes;
     using NESHeadlessNSF::NESHeadlessNSF;
+    int triangle() { return a2a03.getAPU().triangle.output(); }
     void writeMemoryMapped(uint16_t a, uint8_t v) override {
         if (isSound(a)) writes.push_back({cycleNo(), a, v});
         NESHeadlessNSF::writeMemoryMapped(a, v);
@@ -235,6 +236,7 @@ int wmain(int argc, wchar_t** argv) try {
             const Take take(file, o);
             const auto path = save(cartridge::Builder(take, options, true).nsfFile(), ".nsf");
             auto player = std::make_unique<Tape>(path.string());
+            if (player->triangle()) std::cout << "trojkat nie spoczywa na zerze\n", good = false;
             player->tickCycles(cycles);
             good &= compare(("NSF " + std::to_string(hz)).c_str(), player->writes, take, seconds);
             std::filesystem::remove(path);

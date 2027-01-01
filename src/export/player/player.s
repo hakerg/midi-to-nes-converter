@@ -200,6 +200,20 @@ done:   rts
         lda #$08           ; pulse: bez przestrajania sprzetowego
         sta $4001
         sta $4005
+        lda #$FF           ; trojkat stoi po wlaczeniu na szczycie i przycisza szum i DPCM (mikser jest nieliniowy);
+        sta $4008          ; 15 krokow po 2048 cykli sprowadza go do zera, jak w silniku
+        sta $400A
+        sta $400B
+        lda #$C0
+        sta $4017
+        ldx #25            ; 15,7 kroku; krok 16 to tez zero
+        ldy #0
+:       dey
+        bne :-
+        dex
+        bne :-
+        stx $4008
+        sta $4017
         lda #0
         sta $9003          ; VRC6 gra z normalna predkoscia
         sta muted
