@@ -96,11 +96,9 @@ private:
         const DrumHit* hit = arranger.noise();
         if (!hit) return {};
         const DrumSound& s = *hit->sound;
-        const int frame = hit->frame(arranger.now());
-        const int drop = s.pitchDrop ? (frame < 2 ? 2 : frame < 4 ? 1 : 0) : 0;
         const int volume = s.held() ? static_cast<int>(std::lround(hit->envelope(arranger.now()) * static_cast<float>(volumeOf(hit->peak())))) // od ciszy
                                     : volumeOf(hit->level(arranger.now()));
-        return {.volume = static_cast<uint8_t>(volume), .period = static_cast<uint8_t>(std::min(15, s.noisePeriod + drop)), .shortMode = s.shortMode};
+        return {.volume = static_cast<uint8_t>(volume), .period = static_cast<uint8_t>(s.noisePeriod), .shortMode = s.shortMode};
     }
 
     void sampleState(ChipState& out) {

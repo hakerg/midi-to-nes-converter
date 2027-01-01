@@ -410,7 +410,7 @@ private:
 
     static float noiseGain(const MidiChannel& c, const DrumSound& s) {
         float db = s.program >= 0 ? loudness::at(PROGRAM_GAIN[static_cast<size_t>(s.program)], static_cast<float>(s.key))
-                         : s.key < 27 || s.key > 87 ? 0.0f : DRUM_GAIN[static_cast<size_t>(s.kit)][static_cast<size_t>(s.key - 27)] + s.trim;
+                         : (s.key < 27 || s.key > 87 ? 0.0f : DRUM_GAIN[static_cast<size_t>(s.kit)][static_cast<size_t>(s.key - 27)]) + s.trim;
         db += drums::louder(s);
         if (const int level = c.drumLevel[static_cast<size_t>(s.setupKey)]; level >= 0 && c.drums)
             db += loudness::gm(level) - (c.xg ? 0.0f : loudness::gm(drums::factoryLevel(s.key)));

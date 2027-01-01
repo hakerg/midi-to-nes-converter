@@ -270,7 +270,7 @@ private:
 
     // Uderzenia szumu o tym samym brzmieniu dostaja ten sam numer.
     std::vector<DrumSound> drums;
-    static auto identity(const DrumSound& s) { return std::tuple(s.program, s.program >= 0 ? 0 : s.key, s.decayFrames, s.riseFrames, s.shortMode, s.pitchDrop); }
+    static auto identity(const DrumSound& s) { return std::tuple(s.program, s.program >= 0 ? 0 : s.key, s.decayFrames, s.riseFrames, s.shortMode); }
     void findDrums() {
         for (Span& s : spans[MELODIC_VOICES]) {
             const DrumSound& sound = take.hits[static_cast<size_t>(s.sound.program)].sound;
@@ -448,12 +448,6 @@ private:
             const DrumSound& d = drums[static_cast<size_t>(s.program)];
             in.name = nameOf(d);
             if (d.shortMode) in.macros[ftm::Duty] = module.addSequence(false, ftm::Duty, {.items = {1}});
-            if (d.pitchDrop) {
-                ftm::Sequence drop;
-                for (int i = 0; i * 60 < 4 * grid.hz; i++) drop.items.push_back(static_cast<int8_t>(i * 60 < 2 * grid.hz ? -2 : -1));
-                drop.items.push_back(0);
-                in.macros[ftm::Arpeggio] = module.addSequence(false, ftm::Arpeggio, drop);
-            }
             return in;
         }
         in.name = PROGRAM_NAMES[static_cast<size_t>(s.program)];

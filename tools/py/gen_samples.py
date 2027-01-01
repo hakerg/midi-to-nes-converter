@@ -15,18 +15,25 @@ def sweep(high, low, fall, seconds, decay=None):
     t = np.arange(int(seconds * SR)) / SR; loud = 1 - t / seconds if decay is None else np.exp(-t / decay) * np.clip((seconds - t) / .03, 0, 1)
     return np.sin(2 * np.pi * (low * t + (high - low) * fall * (1 - np.exp(-t / fall)))) * loud
 
+def click(x):
+    """Trzask bijaka: 3 ms szumu na poczatku stopy."""
+    n = int(.003 * SR); return x + np.pad(.5 * np.random.default_rng(1).uniform(-1, 1, n) * np.linspace(1, 0, n), (0, len(x) - n))
+
 # Niskie dzwieki musza byc krotkie i czyste. Szum DPCM jest zawsze tak samo glosny, wiec w dlugim, cichym ogonie slychac same trzaski,
 # a szybko powtarzane uderzenia zlewaja sie w pomruk. GroovaScore tez je woli: kociol +0.04, stopa +0.02 wobec nagran. Sinus dluzszy niz 0,3 s brzmi sztucznie.
-MADE = dict(kick=sweep(260, 60, .03, .2), kick_low=sweep(260, 50, .03, .2), kick_short=sweep(260, 60, .03, .17), kick_tight=sweep(300, 60, .03, .15), kick_soft=sweep(230, 55, .03, .17),
-            timpani=sweep(150, 87.3, .015, .35, .12), snare_tone=sweep(330, 170, .02, .09))
+MADE = dict(kick=sweep(260, 60, .03, .28), kick_room=sweep(400, 60, .02, .28), kick_hiphop=sweep(180, 45, .05, .2), kick_techno=sweep(400, 60, .02, .2), kick_power=sweep(260, 60, .03, .2),
+            kick_electronic=click(sweep(180, 60, .03, .2)), kick_808=sweep(150, 50, .04, .28), kick_dance=sweep(600, 55, .015, .2), kick_jazz=sweep(180, 60, .03, .2), kick_orchestra=sweep(120, 45, .04, .3),
+            snare_techno=sweep(260, 140, .02, .12), snare_electronic=sweep(330, 170, .02, .15),
+            snare_808=sweep(234, 180, .01, .1) + .6 * sweep(429, 330, .01, .1), snare_jazz=sweep(330, 170, .02, .06),
+            tom=sweep(221, 130, .03, .18), tom_hiphop=sweep(200, 110, .03, .2), tom_jazz=sweep(240, 150, .02, .15), timpani=sweep(150, 87.3, .015, .35, .12))
 # nazwa: (program zestawu, klawisz)
-RECORDED = dict(clap=(0, 39), clap_808=(25, 39), side_stick=(0, 37), claves=(0, 75), wood_block=(0, 76), cowbell=(0, 56), cowbell_808=(25, 56), crash=(0, 49), splash=(0, 55), china=(0, 52),
-                bongo=(25, 60), conga=(25, 63), timbale_high=(0, 65), timbale_low=(0, 66),
-                snare_electronic=(24, 40), snare_dance=(26, 38), tom_electronic=(24, 47), tom_808=(25, 47), tom_606=(28, 47), snare_808=(25, 38), stick=(0, 31), tom=(0, 47))
-SHORT = dict(tom=(.25, .17)) # s: dlugosc i wyciszenie. Tom ma alikwoty, ktorych brak sinusowi: przy tej samej energii jest 9 fonow glosniejszy
+RECORDED = dict(clap_808=(25, 39), side_stick=(0, 37), side_stick_808=(11, 37), claves=(0, 75), wood_block=(0, 76), cowbell=(0, 56), cowbell_808=(25, 56), bongo=(25, 60), conga=(0, 63), stick=(0, 31), dum=(49, 65), tak=(49, 79),
+                tom_606=(28, 47), tom_power=(0, 47), tom_808=(25, 47), tom_dance=(27, 47))
+SHORT = dict(dum=(.3, .18), tak=(.1, .06), tom_power=(.25, .17), tom_808=(.25, .15), tom_dance=(.25, .15)) # s: dlugosc i wyciszenie. Nagrany tom ma alikwoty, ktorych brak sinusowi: przy tej samej energii jest 9 fonow glosniejszy
 # (program, klawisz, wariacja GS) na zwyklym kanale. Orchestra hit to Bam Hit: zwykly ma 0,8 s, a jego ogon na DPCM warczy
 MELODIC = dict(wood=(115, 60, 0), orchestra_hit=(55, 65, 19), taiko=(116, 60, 0), tom_synth=(118, 60, 0))
-IMPORTED = dict(kick_room='modul FamiTrackera, RushJet1', tom_room='modul FamiTrackera, hEYDON', snare_room='gra Super Mario Bros. 3', snare_hiphop='gra Ninja Gaiden')
+IMPORTED = dict(tom_room='modul FamiTrackera, hEYDON', snare_hiphop='gra Ninja Gaiden', snare='to samo 3 poltony wyzej') | {n: f'Yamaha S-YXG2006LE, bank 127, program {p}, klawisz {k}' for n, p, k in (
+    ('snare_power', 0, 38), ('snare_room', 8, 38), ('snare_dance', 25, 40), ('tom_electronic', 24, 47), ('timbale', 24, 65))}
 
 def shape(x, short=None):
     if short: x = x[np.nonzero(abs(x) > .02 * abs(x).max())[0][0]:][:int(short[0] * SR)].copy(); n = int(short[1] * SR); x[-n:] *= np.linspace(1, 0, n) ** 1.5

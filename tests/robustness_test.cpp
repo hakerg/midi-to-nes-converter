@@ -292,16 +292,17 @@ static bool knowsBanks() {
            play(chimes, 5, 124) && !play(laugh, 1, 126) && !play(rain, 1, 122) && play(sea, 0, 122);
 }
 
-// Zestawy latynoskie i orientalne Yamahy maja wlasny uklad klawiszy; zwykly zestaw z banku 127 zostaje bez zmian.
+// Zestawy latynoskie i orientalne Yamahy maja wlasny uklad klawiszy, a orientalne takze wlasne bebny; zwykly zestaw z banku 127 zostaje bez zmian.
 static bool knowsYamahaKits() {
     const auto key = [](uint8_t bank, uint8_t program, uint8_t played) {
         Player a;
         a.sysEx(std::vector<uint8_t>{0xF0, 0x43, 0x10, 0x4C, 0, 0, 0x7E, 0, 0xF7});
         a.midiMessage(0xB9, 0, bank), a.midiMessage(0xC9, program, 0);
         const auto sound = drums::soundOf(a.midi.channels[9], played);
-        return sound ? sound->key : 0;
+        return !sound ? -1 : sound->sample == &samples::DUM ? -2 : sound->key;
     };
-    return key(126, 43, 36) == 60 && key(126, 36, 62) == 86 && key(126, 64, 32) == 46 && key(126, 36, 25) == 0 && key(126, 43, 49) == 49 && key(127, 0, 36) == 36;
+    return key(126, 43, 36) == 60 && key(126, 36, 62) == -2 && key(126, 64, 32) == 46 && key(126, 36, 25) == -1 && key(126, 43, 49) == 49 && key(127, 0, 36) == 36 &&
+           drums::kitOf(85, true) == drums::Kit::Brush && drums::kitOf(85, false) == drums::Kit::Standard && drums::kitOf(17, false) == drums::Kit::Power;
 }
 
 // Utwor na MT-32 bez zadnego podpisu poznaje sie po basie na numerze saksofonu, tylko gdy caly gra na kanalach 2..10.
