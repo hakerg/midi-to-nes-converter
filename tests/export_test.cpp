@@ -141,6 +141,8 @@ void modules() {
     std::filesystem::remove(quick);
     const auto dense = FamiTrackerExport::make(quickFile, {});
     limits(*dense, "przednutki");
+    const auto& parked = dense->module.patterns[ftm::Triangle][static_cast<size_t>(dense->module.frames[0][ftm::Triangle])][0];
+    check(parked.note == 11 && parked.octave == 0 && parked.effects == decltype(parked.effects){{ftm::Cut, 4}}, "trojkat na poczatku schodzi do zera");
     check(dense->info.lost == 0 && dense->info.moved == 0, "przednutki: kazda nuta ma swoj rzad");
     FamiTrackerOptions coarse;
     coarse.grid.rowsPerBeat = 4;

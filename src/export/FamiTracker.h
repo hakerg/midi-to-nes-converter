@@ -240,6 +240,11 @@ private:
             }
             if (before.noteId) list.back().to = static_cast<long>(take.ticks.size()), list.back().last = true;
         }
+        // Trojkat stoi na poczatku na szczycie i przycisza szum i DPCM. 1/60 s nuty A#0 to 15,5 kroku: zostaje na zerze. Przy petli
+        // od poczatku kazdy obieg przesuwalby go znowu, wiec tam tego nie ma.
+        if (auto& list = spans[TRIANGLE]; (!o.loop || take.loopTick > 0) && (list.empty() || grid.rowAt(list.front().from) > 0))
+            list.insert(list.begin(), {.voice = TRIANGLE, .to = std::max(1l, std::lround(o.grid.hz / 60.0)), .note = 10,
+                                       .sound = list.empty() ? Sound{.chip = 3, .program = 38} : list.front().sound, .last = true});
         { // szum
             int before = -1;
             auto& list = spans[MELODIC_VOICES];
