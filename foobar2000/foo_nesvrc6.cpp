@@ -10,7 +10,7 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #undef min
 #undef max
 
-DECLARE_COMPONENT_VERSION("NES VRC6 MIDI player", "3.0", "Plays MIDI files through NesVrc6Export, as an NES with the VRC6 chip.")
+DECLARE_COMPONENT_VERSION("NES VRC6 MIDI player", "3.1", "Plays MIDI files through NesVrc6Export, as an NES with the VRC6 chip.")
 VALIDATE_COMPONENT_FILENAME("foo_nesvrc6.dll")
 
 static std::string defaultConverter() {
