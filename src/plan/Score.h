@@ -25,6 +25,7 @@ struct Part {
 };
 struct Score {
     bool isMt32 = false;
+    double tickRate = 0.0;
     long chord = 0; // takty: tak rozjezdzaja sie nuty jednego akordu
     std::vector<ScoreNote> notes; // wedlug poczatku
     std::vector<Part> parts;
@@ -60,6 +61,7 @@ inline Score readScore(const MidiFile& file, double tickRate) {
     constexpr float AUDIBLE = -28.0f, SILENT = -60.0f; // dB: dalej nuta wybrzmiala; kanal sciszony do zera
     Score score;
     score.isMt32 = isMt32Song(file);
+    score.tickRate = tickRate;
     score.chord = std::lround(Arranger::CHORD * tickRate);
     auto arranger = std::make_unique<Arranger>();
     arranger->setTickRate(tickRate);

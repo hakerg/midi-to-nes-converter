@@ -15,12 +15,12 @@
 //   - najwieksza jest tam, gdzie lezy melodia, czyli przy C5. Bas ma tyle samo na kazdej wysokosci
 //   - druga z gory nuta akordu jest warta polowe pierwszej, trzecia jedna trzecia
 //   - maleje z kwadratem zagranej czesci: nuta ucieta w polowie jest warta cwierc, wiec lepiej jej nie zaczynac, gdy inna zagra cala.
-//   - nuta partii, z ktorej gra polowa, jest warta cwierc, wiec graja raczej cale linie niz strzepy wielu
+//   - nuta linii, z ktorej w poblizu gra polowa, jest warta cwierc, wiec graja raczej cale linie niz strzepy wielu
 // Glosnosc partii nie ma znaczenia. Plan szuka najwiekszej sumy wartosci.
 // ============================================================================
 class Planner {
 public:
-    Planner(const Score& score, bool vrc6) : score(score), vrc6(vrc6), wave(score.parts.size(), Wave::Pulse), weight(score.parts.size(), 1.0), stop(score.notes.size()) {
+    Planner(const Score& score, bool vrc6) : score(score), vrc6(vrc6), wave(score.parts.size(), Wave::Pulse), weight(score.notes.size(), 1.0), stop(score.notes.size()) {
         for (const Part& p : score.parts) low.push_back(isBass(p));
         if (const auto lowest = std::ranges::min_element(score.parts, {}, &Part::pitch); !std::ranges::contains(low, true) && lowest != score.parts.end())
             low[static_cast<size_t>(lowest - score.parts.begin())] = lowest->pitch <= LOW;
@@ -33,12 +33,12 @@ public:
     }
 
     Plan run() {
-        std::vector<double> plays(score.parts.size(), 1.0); // kwadrat czesci partii, ktora gra
         for (int round = 0; round < 3; round++) {
-            weight = plays;
             chooseWaves();
-            for (size_t p = 0; p < plays.size(); p++) plays[p] = share(p) * share(p);
+            weighLines();
         }
+        for (double& w : weight)
+            if (w < SCRAP * SCRAP) w = 0.0;
         beam = 24;
         for (const Wave w : WAVES) schedule(w);
         return assign();
@@ -50,13 +50,15 @@ private:
     static constexpr double FAR = 1e-4;                 // najdalsza nuta tez ma wartosc, wiec nie milczy, gdy jakis kanal jest wolny
     static constexpr double LOW = 57.0;                 // srednia wysokosc partii. Wyzej gra melodie takze instrument basowy
     static constexpr double FOREIGN = 0.8;              // wartosc partii na innej fali niz jej wlasna
+    static constexpr double NEARBY = 20.0;              // s: tyle linii w obie strony decyduje, czy gra
+    static constexpr double SCRAP = 0.4;                // linia, z ktorej gralaby mniejsza czesc, milczy cala
 
     const Score& score;
     const bool vrc6;
     std::vector<double> whole;  // wartosc calej nuty
     std::vector<bool> low;      // partie, ktore moga grac na trojkacie: basy, a gdy ich nie ma, najnizsza
     std::vector<Wave> wave;     // jedyna fala partii: zmiany barwy slychac
-    std::vector<double> weight; // partii
+    std::vector<double> weight; // kwadrat czesci linii, ktora gra w poblizu nuty; 0 = nuta milczy
     std::vector<long> stop;     // takt, do ktorego gra nuta; jej poczatek = milczy
     size_t beam = 4;            // ile zestawow pamieta schedule(); do wyboru fal wystarczy malo
 
@@ -100,15 +102,25 @@ private:
     double value(size_t i, long to) const {
         const ScoreNote& n = score.notes[i];
         const double part = static_cast<double>(std::min(to, n.end) - n.start) / static_cast<double>(n.end - n.start);
-        return whole[i] * weight[n.part] * suits(n.part, wave[n.part]) * part * part;
+        return whole[i] * weight[i] * suits(n.part, wave[n.part]) * part * part;
     }
-    double share(size_t part) const {
-        double plays = 0.0, all = 1e-9;
-        for (const size_t i : score.parts[part].notes) {
-            const double x = static_cast<double>(stop[i] - score.notes[i].start) / static_cast<double>(score.notes[i].end - score.notes[i].start);
-            plays += whole[i] * x * x, all += whole[i];
+    void weighLines() {
+        const long nearby = std::lround(NEARBY * score.tickRate);
+        for (const Part& p : score.parts) {
+            double plays = 0.0, all = 0.0;
+            const auto add = [&](size_t i, double sign) {
+                const ScoreNote& n = score.notes[i];
+                const double x = static_cast<double>(stop[i] - n.start) / static_cast<double>(n.end - n.start);
+                plays += sign * whole[i] * x * x, all += sign * whole[i];
+            };
+            size_t from = 0, to = 0;
+            for (const size_t i : p.notes) {
+                for (; to < p.notes.size() && score.notes[p.notes[to]].start <= score.notes[i].start + nearby; to++) add(p.notes[to], 1.0);
+                for (; score.notes[p.notes[from]].start < score.notes[i].start - nearby; from++) add(p.notes[from], -1.0);
+                const double share = std::max(0.01, plays / all);
+                weight[i] = share * share;
+            }
         }
-        return std::max(0.01, plays / all);
     }
 
     // Najlepszy rozklad nut partii z fala `w` na jej rownych kanalach. Idzie od akordu do akordu i pamieta najlepsze zestawy
@@ -128,7 +140,10 @@ private:
             const long now = score.notes[at].start;
             std::vector<size_t> entering;
             for (; at < score.notes.size() && score.notes[at].start <= now + score.chord; at++)
-                if (wave[score.notes[at].part] == w) entering.push_back(at), stop[at] = score.notes[at].start;
+                if (wave[score.notes[at].part] == w) {
+                    stop[at] = score.notes[at].start;
+                    if (weight[at] > 0.0) entering.push_back(at);
+                }
             if (entering.empty()) continue;
             next.clear();
             for (size_t s = steps.back(); s < history.size(); s++) {
