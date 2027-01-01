@@ -21,7 +21,7 @@ NesVrc6Export -f ftm,nes --rate 120 -o exported song.mid folder_with_songs
 
 | Format | What it is |
 |---|---|
-| wav, mp3, flac, ogg | Sound, mono, by default raised to a peak of -1 dB. All but wav need `ffmpeg.exe` in the PATH or next to the program. |
+| wav, mp3, flac, ogg | Sound, mono. The loudest moment of every song is at -1 dB, so nothing clips. All but wav need `ffmpeg.exe` in the PATH or next to the program. |
 | ftm | FamiTracker module, made to be edited (below). |
 | nsf | Music file with its own player. The chip gets the same register values as in the audio formats. |
 | nes | Cartridge with mapper 24 (VRC6), up to 256 KB. Optional: a piano roll with a keyboard, channel levels and time; control with the pad (Start pauses, left and right jump, Select picks a channel, A mutes it, B plays it alone). |
@@ -212,7 +212,7 @@ Two clips of 40 s per song. Compared with the version before the last round of c
 
 - **Uneven chords and lines.** Of two neighbouring chords of a part, one often loses a note, and a background line has holes where more important notes need the channels.
 - **No console filters** (90 Hz, 440 Hz, 14 kHz), by design. Only a 1 Hz high-pass stays, which removes the DC offset.
-- **No limiter.** At the default volume (50%) the first 40 s of 4948 songs peak at 0.77 of full scale at most, half of them below 0.36. Near 100% loud songs can clip.
+- **No limiter.** Each song is as loud as it can be without clipping, in files and in foobar2000. Single loud hits can still leave the rest of a song quieter than modern recordings, and a quiet song plays as loud as a noisy one.
 - **Mono.** MIDI pan is ignored.
 - Pulse and noise have 16 volume steps, so very quiet notes are louder than they should be.
 - **GS and XG variations** (bank select) play as the basic instrument. Taking the nearest GM instrument instead, or matching their loudness, did not improve the AI score (-0.016 +-0.010 each).

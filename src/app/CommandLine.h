@@ -49,7 +49,6 @@ private:
             out.assign(text.begin(), text.end());
         } else {
             Take take(file, {.tickRate = static_cast<double>(s.hz), .vrc6 = s.vrc6, .detune = s.detune, .audioRate = s.sampleRate, .seconds = s.seconds, .progress = {}});
-            if (s.normalize) Exporter::normalize(take.audio);
             out = audio::wav(take.audio, s.sampleRate);
         }
         for (size_t at = 0; at < out.size();) {
@@ -91,7 +90,6 @@ Sound:
 
 wav, mp3, flac, ogg:
   --sample-rate HZ       default 44100
-  --no-normalize         keep the level of the chip instead of a peak of -1 dB
   --seconds N            only the beginning
 
 ftm:
@@ -167,7 +165,6 @@ For other programs, such as foobar2000 (the song comes in standard input):
             else if (a == L"--artist") s.artist = value();
             else if (a == L"--copyright") s.copyright = value();
             else if (a == L"--sample-rate") s.sampleRate = whole(a, value(), 8000, 192000);
-            else if (a == L"--no-normalize") s.normalize = false;
             else if (a == L"--seconds") s.seconds = parseSeconds(value());
             else if (a == L"--row") s.rowsPerBeat = rowsOf(value());
             else if (a == L"--bars") s.barsPerPattern = whole(a, value(), 1, 16);

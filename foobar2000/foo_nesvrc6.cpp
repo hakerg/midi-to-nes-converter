@@ -8,11 +8,11 @@
 #undef min
 #undef max
 
-DECLARE_COMPONENT_VERSION("NES VRC6 MIDI player", "2.0", "Plays MIDI files through NesVrc6Export, as an NES with the VRC6 chip.")
+DECLARE_COMPONENT_VERSION("NES VRC6 MIDI player", "2.1", "Plays MIDI files through NesVrc6Export, as an NES with the VRC6 chip.")
 VALIDATE_COMPONENT_FILENAME("foo_nesvrc6.dll")
 
-static const GUID SETTING = {0x5f0c1b7e, 0x2d43, 0x4c19, {0x9a, 0x61, 0x3e, 0x8d, 0x27, 0xb4, 0x50, 0xc2}};
-static advconfig_string_factory converter("NES VRC6 MIDI player: converter and its options", "foo_nesvrc6.converter", SETTING, advconfig_branch::guid_branch_decoding, 0, "\"" CONVERTER "\" --no-normalize");
+static const GUID SETTING = {0x5f0c1b7f, 0x2d43, 0x4c19, {0x9a, 0x61, 0x3e, 0x8d, 0x27, 0xb4, 0x50, 0xc2}};
+static advconfig_string_factory converter("NES VRC6 MIDI player: converter and its options", "foo_nesvrc6.converter", SETTING, advconfig_branch::guid_branch_decoding, 0, "\"" CONVERTER "\"");
 
 // Podaje programowi utwor na wejscie i zwraca wszystko, co napisal. Najpierw program czyta caly utwor, dopiero potem pisze.
 static std::vector<uint8_t> convert(const std::vector<uint8_t>& song, const char* options, abort_callback& abort) {

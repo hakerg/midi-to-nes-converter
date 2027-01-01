@@ -156,8 +156,6 @@ private:
         row(L"Sound files", sound);
         choice(L"44.1 kHz", 74, L"Sample rate of the sound files.", settings.sampleRate, 44100);
         choice(L"48 kHz", 74, L"Sample rate of the sound files.", settings.sampleRate, 48000);
-        x += 14;
-        toggle(L"Normalize", 88, L"Make the loudest moment reach -1 dB. Off: the level of the chip, the same for every song.", settings.normalize);
 
         const auto module = [this] { return wants({Format::Ftm}); };
         row(L"FTM: one row is", module);

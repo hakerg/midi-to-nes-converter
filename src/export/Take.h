@@ -18,7 +18,6 @@ struct TakeOptions {
     bool detune = true;
     int audioRate = 0;        // 0 = bez dzwieku
     double seconds = 1e9;     // najwyzej tyle
-    float gain = 0.7f;
     // Najwiecej roznych probek DPCM i ich bajtow. Gdy jest wiecej, utwor gra jeszcze raz z prostszym miksem.
     size_t mostSamples = 1000000, mostSampleBytes = 1000000000;
     std::function<bool(double)> progress; // 0..1; false przerywa
@@ -54,6 +53,11 @@ struct Take {
             const auto [count, bytes] = samplesUsed();
             if (count <= o.mostSamples && bytes <= o.mostSampleBytes) break;
         }
+        // Kazdy utwor tak glosno, jak sie da bez przesterowania: najglosniejsza chwila ma -1 dB.
+        float peak = 0.0f;
+        for (const float x : audio) peak = std::max(peak, std::abs(x));
+        if (peak > 0.0f)
+            for (float& x : audio) x *= 0.891f / peak;
     }
 
     std::pair<size_t, size_t> samplesUsed() const { // ile i ile bajtow
@@ -76,7 +80,6 @@ private:
         arranger.follow(plan);
         arranger.detail = detail;
         arranger.detune = o.detune;
-        synth->gain = o.gain;
         const int rate = o.audioRate ? o.audioRate : 8000; // dzwiek liczy sie zawsze, bo od niego zalezy poziom DPCM
         synth->init(rate, tickRate);
 
