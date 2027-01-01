@@ -773,10 +773,26 @@ static bool planOnlyChoosesNotes() {
     return level[0][0] > 0.0f && std::abs(level[0][0] - level[1][0]) < 0.1f && (level[1][1] == 0.0f || std::abs(level[0][1] - level[1][1]) < 0.1f);
 }
 
+// Bez instrumentu basowego basem jest jedna partia, najnizsza. Reszta niskich nie tloczy sie z nia na trojkacie (Metallica, One, 2:43).
+static bool lowPartsShareNoTriangle() {
+    std::vector<uint8_t> track{0, 0xC0, 30, 0, 0xC1, 50};
+    for (int step = 0; step < 20; step++) {
+        const auto up = static_cast<uint8_t>(step % 4);
+        for (const uint8_t key : {43, 50, 55}) track.insert(track.end(), {0, 0x90, static_cast<uint8_t>(key + up), 90});
+        track.insert(track.end(), {0, 0x91, static_cast<uint8_t>(31 + up), 90, 96, 0xB0, 123, 0, 0, 0xB1, 123, 0});
+    }
+    const std::vector<Played> notes = play(fileOf(track));
+    return notes.size() == 80 && std::ranges::all_of(notes, [](const Played& n) { return (n.voice == TRIANGLE) == (n.channel == 1); });
+}
+
 int main() {
     int failures = 0;
     if (fileOf({0, 0x90, 60, 90, 96, 0x80, 60, 0}, true).events.size() != 2) {
         std::puts("plik .rmi sie nie wczytuje");
+        failures++;
+    }
+    if (!lowPartsShareNoTriangle()) {
+        std::puts("niskie partie tlocza sie na trojkacie");
         failures++;
     }
     if (!partKeepsWidth()) {

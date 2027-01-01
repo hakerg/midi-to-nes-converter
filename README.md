@@ -56,7 +56,7 @@ Nothing is decided in real time. `readScore` (`src/plan/Score.h`) runs the song 
 - A note of a part that plays only half is worth a quarter too. So whole lines play instead of scraps of many.
 - The loudness of a part does not matter, and neither does the velocity of a note. They only set how loud it plays.
 
-**One waveform per part.** A line that jumps between pulse, saw and triangle changes its timbre, so each part has one of them for the whole song. All parts start on the pulses, and then each moves to another waveform as long as the sum grows. So a free saw or triangle finds its part by itself. Bass instruments belong on the triangle, saw instruments on the saw and the others on the pulses; elsewhere a part is worth a fifth less. Only basses may take the triangle, or all low parts when the song has no bass.
+**One waveform per part.** A line that jumps between pulse, saw and triangle changes its timbre, so each part has one of them for the whole song. All parts start on the pulses, and then each moves to another waveform as long as the sum grows. So a free saw or triangle finds its part by itself. Bass instruments belong on the triangle, saw instruments on the saw and the others on the pulses; elsewhere a part is worth a fifth less. Only basses may take the triangle, or the lowest part when no bass instrument plays. Once every low part was a bass then: three guitars and strings shared one triangle while the pulses were silent (Metallica, One, at 2:43).
 
 **The best arrangement of the notes** of a waveform is found by going from chord to chord and remembering the sets of notes that may sound at that moment, with the best sum for each. Only the 24 best sets are kept. Notes struck within 21 ms are one chord, or some of them would start and be replaced a few milliseconds later.
 
@@ -87,6 +87,8 @@ Until January 2027 a router decided about each note the moment it started, from 
 | Times a line stops or comes back | 47,400 | 53,300 |
 
 More melody notes are silent because the plan does not care which of two parts plays a tone they share: nearly always another one plays it, sometimes in another octave. More often than before a background line has a hole.
+
+The rule that whole lines play instead of scraps does not change the score (-0.001 +-0.004 without it), but without it lines have 16% more holes.
 
 Tried and left out, because the score did not rise: a bonus for the part that leads, for the highest note or for loud parts, leaving out parts of which little would play, a smaller value for tones that already sound (-0.021 when much smaller), a wider or narrower range of the melody, a value above zero for very high and low notes (-0.013 +-0.006), a harder loss for cut notes (-0.005 +-0.004), counting a cut by loudness instead of time, and the lowest note as the bass in every song (-0.039 +-0.018). More notes are not the way either: with as many channels as needed for all of them, the score is 0.12 lower.
 

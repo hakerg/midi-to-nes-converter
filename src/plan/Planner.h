@@ -21,8 +21,9 @@
 class Planner {
 public:
     Planner(const Score& score, bool vrc6) : score(score), vrc6(vrc6), wave(score.parts.size(), Wave::Pulse), weight(score.parts.size(), 1.0), stop(score.notes.size()) {
-        const bool bass = std::ranges::any_of(score.parts, [](const Part& p) { return isBass(p); });
-        for (const Part& p : score.parts) low.push_back(bass ? isBass(p) : p.pitch <= LOW);
+        for (const Part& p : score.parts) low.push_back(isBass(p));
+        if (const auto lowest = std::ranges::min_element(score.parts, {}, &Part::pitch); !std::ranges::contains(low, true) && lowest != score.parts.end())
+            low[static_cast<size_t>(lowest - score.parts.begin())] = lowest->pitch <= LOW;
         const std::vector<bool> isBassNote = findBass();
         for (size_t i = 0; i < score.notes.size(); i++) {
             const ScoreNote& n = score.notes[i];
@@ -53,7 +54,7 @@ private:
     const Score& score;
     const bool vrc6;
     std::vector<double> whole;  // wartosc calej nuty
-    std::vector<bool> low;      // partie, ktore moga grac na trojkacie: basy, a gdy ich nie ma, wszystkie niskie
+    std::vector<bool> low;      // partie, ktore moga grac na trojkacie: basy, a gdy ich nie ma, najnizsza
     std::vector<Wave> wave;     // jedyna fala partii: zmiany barwy slychac
     std::vector<double> weight; // partii
     std::vector<long> stop;     // takt, do ktorego gra nuta; jej poczatek = milczy
