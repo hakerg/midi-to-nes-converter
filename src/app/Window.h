@@ -5,7 +5,7 @@
 #include <shobjidl.h>
 
 // ============================================================================
-// Okno eksportera: lista utworow, ustawienia i postep. Wyglad ten sam co okna wtyczki (Canvas).
+// Okno eksportera: lista utworow, ustawienia i postep. Wyglad: Canvas.
 // Wszystko, co mozna kliknac, jest na jednej liscie `items`; Tab i strzalki chodza po niej, spacja klika.
 // ============================================================================
 class Window : Canvas {
@@ -141,11 +141,11 @@ private:
         format(Format::Ogg, L"OGG", L"Sound, Ogg Vorbis. Needs ffmpeg.");
         x += 14;
         format(Format::Ftm, L"FTM", L"FamiTracker module to edit: instruments, patterns and the tempo of the song.");
-        format(Format::Nsf, L"NSF", L"Music file for NES players and emulators, exactly what the plugin plays.");
+        format(Format::Nsf, L"NSF", L"Music file for NES players and emulators, with the same register values as the sound.");
         format(Format::Nes, L"NES", L"Cartridge with the VRC6 chip (mapper 24) for emulators and flash cartridges.");
 
         row(L"Ticks per second");
-        for (const int hz : {60, 120, 180, 240, 300, 360}) choice(std::to_wstring(hz), 50, L"How often volume and pitch change. 240 is what the plugin uses; 60 is typical of NES games and sounds a little rougher.", settings.hz, hz);
+        for (const int hz : {60, 120, 180, 240, 300, 360}) choice(std::to_wstring(hz), 50, L"How often volume and pitch change. 240 is as good as it gets; 60 is typical of NES games and sounds a little rougher.", settings.hz, hz);
 
         row(L"Playing");
         toggle(L"VRC6 expansion", 118, L"Two more pulses and a sawtooth. Off: only the channels of the NES itself, so fewer notes fit.", settings.vrc6);
@@ -157,7 +157,7 @@ private:
         choice(L"44.1 kHz", 74, L"Sample rate of the sound files.", settings.sampleRate, 44100);
         choice(L"48 kHz", 74, L"Sample rate of the sound files.", settings.sampleRate, 48000);
         x += 14;
-        toggle(L"Normalize", 88, L"Make the loudest moment reach -1 dB. Off: the level the plugin has at 50% volume.", settings.normalize);
+        toggle(L"Normalize", 88, L"Make the loudest moment reach -1 dB. Off: the level of the chip, the same for every song.", settings.normalize);
 
         const auto module = [this] { return wants({Format::Ftm}); };
         row(L"FTM: one row is", module);

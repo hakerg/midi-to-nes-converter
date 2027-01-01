@@ -71,7 +71,7 @@ struct Layer {
     float peak() const { return start() < end() ? gain() * sound->loudestAfter(start()) : 0.0f; } // tego, co zostalo, 0..1
 };
 
-// Jak dokladnie miksowac. Wtyczka robi to najdokladniej; w pliku miesci sie tylko tyle roznych probek, wiec eksport bierze
+// Jak dokladnie miksowac. Dzwiek robi to najdokladniej; w pliku miesci sie tylko tyle roznych probek, wiec eksport bierze
 // pierwszy stopien, przy ktorym jest ich dosc malo.
 struct Detail {
     int decibels = 1, milliseconds = 1; // zaokraglenie glosnosci i polozenia ogona

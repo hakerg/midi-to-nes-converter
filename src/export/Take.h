@@ -18,7 +18,6 @@ struct TakeOptions {
     bool detune = true;
     int audioRate = 0;        // 0 = bez dzwieku
     double seconds = 1e9;     // najwyzej tyle
-    bool live = false;        // zdarzenia trafiaja do silnika dokladnie wtedy, co we wtyczce
     float gain = 0.7f;
     // Najwiecej roznych probek DPCM i ich bajtow. Gdy jest wiecej, utwor gra jeszcze raz z prostszym miksem.
     size_t mostSamples = 1000000, mostSampleBytes = 1000000000;
@@ -97,10 +96,8 @@ private:
             }
             e.status == 0xF0 ? synth->sysEx(e.sysex) : synth->midiMessage(e.status, e.d1, e.d2);
         };
-        const auto events = [&](int frame) {
-            const double tick = static_cast<double>(chip.size());
-            while (next < file.events.size() && (o.live ? static_cast<int>(file.events[next].seconds * rate) <= static_cast<int>(done) + frame
-                                                        : file.events[next].seconds * tickRate < tick + 0.5))
+        const auto events = [&](int) {
+            while (next < file.events.size() && file.events[next].seconds * tickRate < static_cast<double>(chip.size()) + 0.5)
                 send(file.events[next++]);
         };
         const auto ticked = [&](const ChipState& state) {
@@ -116,7 +113,7 @@ private:
         const size_t loopEnd = file.repeat ? static_cast<size_t>(std::lround(file.repeat->toSeconds * tickRate)) : 0; // petla nie czeka na wybrzmienie
         while (!loopEnd || chip.size() < loopEnd) {
             const double now = static_cast<double>(done) / rate;
-            if (now >= o.seconds || now >= length + (o.live ? 1.0 : TAIL) || (!o.live && !loopEnd && now >= length && next >= file.events.size() && arranger.idle())) break;
+            if (now >= o.seconds || now >= length + TAIL || (!loopEnd && now >= length && next >= file.events.size() && arranger.idle())) break;
             const int frames = static_cast<int>(std::min<double>(static_cast<double>(block.size()), std::ceil(std::min(length + 1.0, o.seconds) * rate) - static_cast<double>(done)));
             const int run = frames > 0 ? frames : static_cast<int>(block.size());
             synth->render(block.data(), run, events, ticked);

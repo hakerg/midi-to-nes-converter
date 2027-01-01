@@ -1,3 +1,0 @@
-LIBRARY NesVrc6
-EXPORTS
-    VSTPluginMain

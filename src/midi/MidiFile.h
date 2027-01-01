@@ -41,9 +41,8 @@ public:
 
     std::set<int> ports; // porty, na ktorych graja nuty poza perkusja (kanal 10)
 
-    explicit MidiFile(const std::filesystem::path& path) {
-        std::ifstream in(path, std::ios::binary);
-        data.assign(std::istreambuf_iterator<char>(in), {});
+    explicit MidiFile(const std::filesystem::path& path) : MidiFile(read(path)) {}
+    explicit MidiFile(std::vector<uint8_t> bytes) : data(std::move(bytes)) {
         if (data.size() > 20 && std::string_view(reinterpret_cast<const char*>(data.data()), 4) == "RIFF" && data[8] == 'R' && data[9] == 'M') // .rmi: zwykly plik MIDI w opakowaniu
             data.erase(data.begin(), data.begin() + 20);
         size_t p = 0;
@@ -142,6 +141,11 @@ public:
 
 private:
     static constexpr double EPSILON = 1e-6; // cwiercnuty
+
+    static std::vector<uint8_t> read(const std::filesystem::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return {std::istreambuf_iterator<char>(in), {}};
+    }
 
     const Tempo& tempoAt(double beat) const {
         const auto t = std::ranges::upper_bound(tempos, beat, {}, &Tempo::beat);

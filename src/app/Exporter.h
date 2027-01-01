@@ -24,7 +24,6 @@ struct ExportSettings {
     int sampleRate = 44100;
     bool normalize = true;
     double seconds = 1e9;
-    bool live = false; // dokladnie jak wtyczka, ktora dostaje zdarzenia na biezaco
     // FamiTracker
     int rowsPerBeat = 0, barsPerPattern = 0; // 0 = dobierz
     bool exact = true;
@@ -134,6 +133,13 @@ public:
         return results;
     }
 
+    static void normalize(std::vector<float>& sound) {
+        float peak = 0.0f;
+        for (const float x : sound) peak = std::max(peak, std::abs(x));
+        if (peak > 0.0f)
+            for (float& x : sound) x *= 0.891f / peak; // -1 dB
+    }
+
 private:
     const ExportJob& job;
     const ExportSettings& s;
@@ -147,7 +153,7 @@ private:
 
     Take play(const MidiFile& file, double tickRate, int audioRate = 0, size_t mostSampleBytes = 0) const {
         TakeOptions t;
-        t.tickRate = s.live ? Arranger::TICK_RATE : tickRate, t.vrc6 = s.vrc6, t.detune = s.detune, t.audioRate = audioRate, t.seconds = s.seconds, t.live = s.live;
+        t.tickRate = tickRate, t.vrc6 = s.vrc6, t.detune = s.detune, t.audioRate = audioRate, t.seconds = s.seconds;
         if (mostSampleBytes) t.mostSamples = stream::MAX_SAMPLES, t.mostSampleBytes = mostSampleBytes;
         t.progress = [this](double x) { return report(x * 0.95); };
         return Take(file, t);
@@ -192,10 +198,7 @@ private:
             Take take = play(file, s.hz, s.sampleRate);
             sound = std::move(take.audio);
             note = number(static_cast<size_t>(take.seconds()) / 60) + L":" + (static_cast<int>(take.seconds()) % 60 < 10 ? L"0" : L"") + number(static_cast<size_t>(take.seconds()) % 60) + otherPorts(take.skipped);
-            float peak = 0.0f;
-            for (const float x : sound) peak = std::max(peak, std::abs(x));
-            if (s.normalize && !s.live && peak > 0.0f)
-                for (float& x : sound) x *= 0.891f / peak; // -1 dB
+            if (s.normalize) normalize(sound);
         }
         const audio::Tags tags{title(), s.artist, s.copyright};
         replace(path, [&](const std::filesystem::path& p) {

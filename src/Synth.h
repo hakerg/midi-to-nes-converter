@@ -12,7 +12,7 @@ public:
     Arranger arranger;
     float gain = 0.7f;
 
-    // `ticks` to liczba taktow silnika na sekunde; wtyczka gra zawsze 240.
+    // `ticks` to liczba taktow silnika na sekunde.
     void init(double rate, double ticks = Arranger::TICK_RATE) {
         tickRate = ticks;
         arranger.setTickRate(ticks);

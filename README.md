@@ -23,25 +23,25 @@ NesVrc6Export -f ftm,nes --rate 120 -o exported song.mid folder_with_songs
 |---|---|
 | wav, mp3, flac, ogg | Sound, mono, by default raised to a peak of -1 dB. All but wav need `ffmpeg.exe` in the PATH or next to the program. |
 | ftm | FamiTracker module, made to be edited (below). |
-| nsf | Music file with its own player. The chip gets the same register values as in the plugin. |
+| nsf | Music file with its own player. The chip gets the same register values as in the audio formats. |
 | nes | Cartridge with mapper 24 (VRC6), up to 256 KB. Optional: a piano roll with a keyboard, channel levels and time; control with the pad (Start pauses, left and right jump, Select picks a channel, A mutes it, B plays it alone). |
 
-The tick rate, 240 per second by default, is how often volume and pitch change; the plugin always uses 240. In AI score 120 costs 0.001 and 60 costs 0.012-0.020. A cartridge counts ticks from the picture, so there 60 means 60.1. A song that does not fit in a cartridge is saved at a lower rate and the program says so; at 240 this happened to one song in 300. Notes start on the nearest tick, which is the only difference from the plugin.
+The tick rate, 240 per second by default, is how often volume and pitch change. In AI score 120 costs 0.001 and 60 costs 0.012-0.020. A cartridge counts ticks from the picture, so there 60 means 60.1. A song that does not fit in a cartridge is saved at a lower rate and the program says so; at 240 this happened to one song in 300. Notes start on the nearest tick.
 
 **Loop.** With this setting ftm, nsf and nes files repeat. They follow the loop markers of the MIDI file: the texts `loopStart` and `loopEnd` (also as the end of a longer name), `[` and `]`, two or more markers `Loop` (from the first to the second), controllers 116 and 117 (EMIDI, XMI), 110 and 111 (HMI), or 111 alone (RPG Maker). Without an end the loop reaches the end of the file; what follows the end of the loop is left out. A file whose loop holds only silence plays once. Without markers, or with a single `Loop`, which does not say where to go back to, the song starts again from the beginning after the last note fades. In a module the loop starts with a pattern and the last row has Bxx; NSF and nes files return to the exact tick.
 
-**FamiTracker modules.** The song is laid out first and then played by the engine on FamiTracker's own clock, so the module follows the plugin closely. Exported by Dn-FamiTracker to NSF and played in an emulator, 24 songs (some at 60 ticks, some without VRC6) have about 98% of the sounding time of each channel in common with the plugin, and the volume differs by 0.5 dB on average.
+**FamiTracker modules.** The song is laid out first and then played by the engine on FamiTracker's own clock, so the module follows the sound closely. Exported by Dn-FamiTracker to NSF and played in an emulator, 24 songs (some at 60 ticks, some without VRC6) have about 98% of the sounding time of each channel in common with the engine, and the volume differs by 0.5 dB on average.
 
 - By default a row is the longest on which the notes still fall, made two times shorter as long as even one note has no row of its own (two notes of a channel in one row, or a note moved to the next row). About a fifth of the songs need no shorter rows than 1/16, others go down to 1/256. When the whole song no longer fits with shorter rows, only the bars that need them get them; there the speed changes in the middle of the song. Notes are lost only when that does not fit either, or when a row would have to be shorter than FamiTracker can play (about 10 ms). With a length of row chosen by hand it stays as chosen. Patterns are whole bars, about 64 rows, and start where the bar starts, also after a change of metre.
 - The tempo is the BPM of the song when a row is a 1/16 (speed 6). Tempo changes are written as Fxx in the DPCM channel, only when they exceed 1.5%.
 - A note between two rows gets Gxx. With exact timing off every note starts on a row.
 - A song of more than 128 patterns gets longer patterns, or two patterns in which every other row is empty become one at half the speed. If that is not enough, patterns are filled up to 256 rows with as many bars as fit, and a bar of more than 256 rows is divided.
 - There is one instrument for each program and pulse width, with the usual envelope of its notes as a volume macro. The volume column changes in the middle of a note only when the note departs from it.
-- Pitch bend is Qxx, Rxx and Pxx, portamento 3xx, vibrato 4xx, detune Pxx. Pxx reaches only 127 timer steps to each side, so a bend of more than 0.6 semitone moves the note by whole semitones with Qxx or Rxx and Pxx holds the rest; in 205 songs with 349,000 Pxx none reached the end of its range. The lowest note of FamiTracker is C-0 (MIDI 24): the VRC6 notes A0 to B0 that the plugin can play sound an octave higher in a module. The DPCM drums lie on their General MIDI keys. The plugin mixes DPCM hits, so one drum can need several samples (another volume, or with the tail of the previous hit). A module holds 64: when a song needs more, it is played again with volumes rounded to 2, 3, 4, 8 or 16 dB and shorter tails, and at last with only the loudest of simultaneous hits, until they fit. NSF and .nes files do the same with 126 samples and a limit on their total size.
-- The level of the DPCM channel sets the volume of the triangle and the noise. The plugin moves it back to the middle (64) after each sample; FamiTracker leaves it where the sample ended. So every sample gets a short tail that returns to 64 by itself, and the song starts with Z40 (without it the triangle was 4.3 dB louder until the first drum). As in the plugin, every sample has the level it starts from; one that carries on the sound of an interrupted hit starts away from 64 and lies three octaves higher.
+- Pitch bend is Qxx, Rxx and Pxx, portamento 3xx, vibrato 4xx, detune Pxx. Pxx reaches only 127 timer steps to each side, so a bend of more than 0.6 semitone moves the note by whole semitones with Qxx or Rxx and Pxx holds the rest; in 205 songs with 349,000 Pxx none reached the end of its range. The lowest note of FamiTracker is C-0 (MIDI 24): the VRC6 notes A0 to B0 that the engine can play sound an octave higher in a module. The DPCM drums lie on their General MIDI keys. The engine mixes DPCM hits, so one drum can need several samples (another volume, or with the tail of the previous hit). A module holds 64: when a song needs more, it is played again with volumes rounded to 2, 3, 4, 8 or 16 dB and shorter tails, and at last with only the loudest of simultaneous hits, until they fit. NSF and .nes files do the same with 126 samples and a limit on their total size.
+- The level of the DPCM channel sets the volume of the triangle and the noise. The engine moves it back to the middle (64) after each sample; FamiTracker leaves it where the sample ended. So every sample gets a short tail that returns to 64 by itself, and the song starts with Z40 (without it the triangle was 4.3 dB louder until the first drum). As in the engine, every sample has the level it starts from; one that carries on the sound of an interrupted hit starts away from 64 and lies three octaves higher.
 - When two notes of a channel start in the same row and there is no room for shorter rows, one of them is lost. The program reports the number.
 
-Vibrato starts at another phase than in the plugin, and FamiTracker's vibrato at 240 ticks can only be 3.75 or 7.5 Hz instead of 5.5.
+Vibrato starts at another phase than in the engine, and FamiTracker's vibrato at 240 ticks can only be 3.75 or 7.5 Hz instead of 5.5.
 
 ## How a song is arranged
 
@@ -240,7 +240,7 @@ How much a part matters to the router is a separate number: the same GM curve pl
 
 ## How it is measured
 
-**GroovaScore** (the MusicJudge paper) is a neural model that rates music by ear, without a reference. Its instrumental version was chosen because it agrees with the listener's verdicts on earlier versions of this plugin: it prefers the better one in 64-70% of 130 songs. Its licence allows only non-commercial research, so neither the model nor the script that runs it is in this repository.
+**GroovaScore** (the MusicJudge paper) is a neural model that rates music by ear, without a reference. Its instrumental version was chosen because it agrees with the listener's verdicts on earlier versions of this converter: it prefers the better one in 64-70% of 130 songs. Its licence allows only non-commercial research, so neither the model nor the script that runs it is in this repository.
 
 Two clips of 40 s per song. Compared with the version before the last round of changes (4170673), on three sets of 200 songs: +0.018, +0.008 and +0.044, each +-0.006. The first set was also used to choose the triangle level; the other two were not used for anything.
 
@@ -261,8 +261,7 @@ Two clips of 40 s per song. Compared with the version before the last round of c
 
 ## Tests
 
-- `ctest --test-dir build/release` after building `robustness_test`, `plugin_test`, `chip_test`, `export_test` and `cartridge_test`. The first feeds random MIDI and checks single rules, GS and XG. The second loads the DLL as a host does and checks settings and the window, which stays hidden; with a song and a file name it also saves a picture of the window. The third compares every channel with the NitroNES classes and needs that repository next to this one. `export_test` checks FamiTracker modules and the export program. `cartridge_test` plays NSF and .nes files in the NitroNES emulator and compares the registers with the engine after every tick.
-- `python tests/host_test.py <vsthost64.exe> <NesVrc6.dll> <NesVrc6Export.exe> <song.mid>` plays a song through foo_midi's own plugin host and checks that the result equals `NesVrc6Export --live`. With `HOST_TEST_SHOW=<picture>` it plays in real time and opens the window in a second host process, as foo_midi does.
+- `ctest --test-dir build/release` after building `robustness_test`, `chip_test`, `export_test` and `cartridge_test`. `robustness_test` feeds random MIDI and checks single rules, GS and XG. `chip_test` compares every channel with the NitroNES classes and needs that repository next to this one. `export_test` checks FamiTracker modules and the export program. `cartridge_test` plays NSF and .nes files in the NitroNES emulator and compares the registers with the engine after every tick.
 
 ## Retuning
 
@@ -287,34 +286,15 @@ They need Python with numpy, scipy, matplotlib, mido, torch and mosqito, and BAS
 - Simonetta et al., [melody line identification](https://arxiv.org/abs/1906.10547): why "the highest note is the melody" is not enough
 - Nakamura and Yoshii, [statistical piano reduction](https://arxiv.org/abs/1808.05006): reduction as a trade-off between fidelity and playability
 
-## The VST2 plugin
+## Playing in foobar2000
 
-The same engine also builds as a VST2 instrument (64-bit), for listening to MIDI files without converting them. It plays whatever it is sent, in real time and without delay, in any host. To know the parts of a song it also needs the file, which a VST2 host does not tell it; foo_midi in foobar2000 does with the patch below. Without it the plugin plays by the sounding notes alone. The window says which is the case.
-
-### Install
+`foobar2000/` holds a small component that plays MIDI files through the converter. It starts `NesVrc6Export --pipe`, gives it the song and plays the sound it returns; nothing is written to disk. Four minutes of music are ready in about half a second. The component runs the program from `build/release`, so a newly built converter plays at once, without copying anything.
 
 1. `cmake --preset release` and `cmake --build --preset release`.
-2. Copy `build/release/NesVrc6.dll` into the VST folder of the host. In foobar2000 it is set under *Preferences > Playback > Decoding > MIDI*; select **NES VRC6** as the player on the same page.
+2. Build the component with Visual Studio and the [foobar2000 SDK](https://www.foobar2000.org/SDK) 2025-03-07: `powershell -File foobar2000/build.ps1 <SDK folder>`.
+3. Open `build/foobar2000/foo_nesvrc6.fb2k-component` in foobar2000 2.x (64-bit). A new component goes before foo_midi; the order is in *Preferences > Playback > Decoding*.
 
-The DLL has no dependencies.
-
-### The song file (optional)
-
-The patch in `foo_midi/` makes foo_midi pass the path of the song to its plugin host in the environment variable `FOO_MIDI_FILE`. The plugin reads that file at start; nothing is stored on disk.
-
-1. Make a folder with `foo_midi` (clone tag `v3.2.3.0` with `--recurse-submodules`), `sdk` (foobar2000 SDK 2025-03-07) and `3rdParty/WTL10_10320` (unpacked from `Releases/WTL10_10320_Final.zip` in the WTL repository; its main branch is the older 9.1).
-2. In `foo_midi`, run `git apply --ignore-whitespace` with `song-path.patch`.
-3. Copy `build.ps1` next to those folders and run it. Replace only `foo_midi.dll`. Updating foo_midi in foobar2000 removes the patch.
-
-### Settings
-
-The plugin has a window (in foobar2000: the *Configure* button next to the player). It shows what each NES channel plays at the moment: loudness, note, pulse width and instrument or drum. It also says whether the song is arranged from the whole file or live. A host renders ahead without saying how far, so the window works it out from the clock and may be off by a fraction of a second. foo_midi opens the window in a separate process, so the playing one passes this through shared memory (`Status.h`); nothing is written to disk. There, changes apply from the next song.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| Volume | 50% | |
-| VRC6 expansion | on | two more pulses and a sawtooth; off: only the channels of the NES itself |
-| Detune equal tones | on | when several channels play the same tone, each is tuned slightly apart, so they do not cancel each other |
+The path and the options of the converter, such as `--no-vrc6`, are in *Preferences > Advanced > Decoding*.
 
 ## License
 

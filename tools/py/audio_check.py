@@ -36,7 +36,7 @@ def one(a):
         ref = br.render(dll, sf2, path.replace('/', '\\'), sec); ra = feats(ref); w = ra[0].sum(1) + 1e-6; out = []
         for r in ROUTERS:
             t = os.path.join(tempfile.gettempdir(), 'ac_%d.wav' % os.getpid())
-            subprocess.run([exe, '--live', '-y', '-o', t, '--seconds', str(sec)] + ([] if r == 'default' else ['--params', r]) + [path], check=True, stdout=subprocess.DEVNULL); x = wavfile.read(t)[1] / 2**31; os.remove(t)
+            subprocess.run([exe, '--no-normalize', '--sample-rate', '44100', '-y', '-o', t, '--seconds', str(sec)] + ([] if r == 'default' else ['--params', r]) + [path], check=True, stdout=subprocess.DEVNULL); x = wavfile.read(t)[1] / 2**31; os.remove(t)
             b = feats(x); n = min(len(ra[0]), len(b[0])); k = min(len(ra[1]), len(b[1]))
             best = max(np.corrcoef(ra[1][5:k - 5], b[1][5 + s:k - 5 + s])[0, 1] for s in range(-3, 4))
             sure = np.sort(ra[3][:n], 1)[:, -1] > 1.15 * np.sort(ra[3][:n], 1)[:, -2]

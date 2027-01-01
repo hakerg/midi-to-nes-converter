@@ -14,6 +14,7 @@ public:
     int run() try {
         parse();
         if (help) return say(HELP), 0;
+        if (pipe || length) return serve();
         const std::vector<ExportJob> jobs = plan();
         if (!overwrite)
             if (const auto there = existingFiles(jobs, s); !there.empty())
@@ -37,15 +38,37 @@ public:
     }
 
 private:
+    // Utwor ze standardowego wejscia, wynik na standardowe wyjscie; nic nie trafia na dysk.
+    int serve() const {
+        std::vector<uint8_t> song, out;
+        std::array<uint8_t, 65536> part{};
+        for (DWORD n = 0; ReadFile(GetStdHandle(STD_INPUT_HANDLE), part.data(), static_cast<DWORD>(part.size()), &n, nullptr) && n;) song.insert(song.end(), part.begin(), part.begin() + n);
+        const MidiFile file(std::move(song));
+        if (length) {
+            const std::string text = std::to_string(file.duration);
+            out.assign(text.begin(), text.end());
+        } else {
+            Take take(file, {.tickRate = static_cast<double>(s.hz), .vrc6 = s.vrc6, .detune = s.detune, .audioRate = s.sampleRate, .seconds = s.seconds, .progress = {}});
+            if (s.normalize) Exporter::normalize(take.audio);
+            out = audio::wav(take.audio, s.sampleRate);
+        }
+        for (size_t at = 0; at < out.size();) {
+            DWORD n = 0;
+            if (!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), out.data() + at, static_cast<DWORD>(std::min<size_t>(out.size() - at, 1 << 20)), &n, nullptr)) return 1; // odtwarzacz juz nie slucha
+            at += n;
+        }
+        return 0;
+    }
+
     struct Usage { std::wstring text; };
     std::vector<std::wstring> args;
     ExportSettings s;
     std::vector<std::filesystem::path> inputs;
     std::filesystem::path output;
-    bool help = false, overwrite = false, quiet = false;
+    bool help = false, overwrite = false, quiet = false, pipe = false, length = false;
 
     static constexpr const wchar_t* HELP =
-        LR"(Exports MIDI songs as played by the NES VRC6 plugin.
+        LR"(Exports MIDI songs as played by an NES with the VRC6 chip.
 
 NesVrc6Export                             open the window
 NesVrc6Export song.mid ...                open the window with these songs
@@ -68,7 +91,7 @@ Sound:
 
 wav, mp3, flac, ogg:
   --sample-rate HZ       default 44100
-  --no-normalize         keep the plugin's level instead of a peak of -1 dB
+  --no-normalize         keep the level of the chip instead of a peak of -1 dB
   --seconds N            only the beginning
 
 ftm:
@@ -81,8 +104,9 @@ nes:
   --no-screen            without the piano roll
   --no-pad               without the controller
 
-For tests:
-  --live                 exactly as the plugin plays it, at its own level
+For other programs, such as foobar2000 (the song comes in standard input):
+  --pipe                 write a WAV file to standard output
+  --length               write only the length of the song in seconds
 )";
 
     static void say(const std::wstring& text, bool error = false) {
@@ -150,7 +174,8 @@ For tests:
             else if (a == L"--no-exact") s.exact = false;
             else if (a == L"--no-screen") s.screen = false;
             else if (a == L"--no-pad") s.pad = false;
-            else if (a == L"--live") s.live = true;
+            else if (a == L"--pipe") pipe = true;
+            else if (a == L"--length") length = true;
             else throw Usage{L"unknown option: " + a};
             if (given) throw Usage{a + L" takes no value"};
         }
@@ -190,7 +215,6 @@ For tests:
         if (s.formats.empty()) throw Usage{L"choose the format with --format or with the extension of --output"};
         const auto songs = findSongs(inputs);
         if (songs.empty()) throw Usage{L"no MIDI files there"};
-        if (s.live && std::ranges::any_of(s.formats, [](Format f) { return !isAudio(f); })) throw Usage{L"--live is for sound only"};
         auto jobs = makeJobs(songs, s);
         if (!file.empty()) jobs[0].exact = file;
         return jobs;

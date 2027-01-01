@@ -11,7 +11,7 @@
 #include <windows.h>
 
 // ============================================================================
-// Wyglad okien wtyczki i eksportera: kolory, czcionki i proste ksztalty w GDI. Wspolrzedne sa w pikselach przy 96 DPI.
+// Wyglad okna eksportera: kolory, czcionki i proste ksztalty w GDI. Wspolrzedne sa w pikselach przy 96 DPI.
 // ============================================================================
 class Canvas {
 public:

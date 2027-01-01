@@ -31,7 +31,7 @@ inline std::filesystem::path findFfmpeg() {
 
 inline int32_t sample24(float x) { return static_cast<int32_t>(std::lround(std::clamp(x, -1.0f, 1.0f) * 8388607.0f)); }
 
-inline void writeWav(const std::filesystem::path& path, std::span<const float> x, int rate) { // 24 bity, mono
+inline std::vector<uint8_t> wav(std::span<const float> x, int rate) { // 24 bity, mono
     const auto bytes = static_cast<uint32_t>(x.size() * 3);
     std::vector<uint8_t> out;
     out.reserve(44 + bytes + 1);
@@ -41,6 +41,11 @@ inline void writeWav(const std::filesystem::path& path, std::span<const float> x
     put(static_cast<uint32_t>(rate), 4), put(static_cast<uint32_t>(rate) * 3, 4), put(3, 2), put(24, 2), text("data"), put(bytes, 4);
     for (const float v : x) put(static_cast<uint32_t>(sample24(v)), 3);
     if (bytes % 2) out.push_back(0);
+    return out;
+}
+
+inline void writeWav(const std::filesystem::path& path, std::span<const float> x, int rate) {
+    const auto out = wav(x, rate);
     std::ofstream f(path, std::ios::binary);
     f.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
     if (!f.flush()) throw std::runtime_error("cannot write the file");
