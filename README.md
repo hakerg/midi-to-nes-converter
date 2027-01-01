@@ -205,8 +205,25 @@ Two clips of 40 s per song. Compared with the version before the last round of c
 - The model is not enough on its own. It does not notice a melody note cut short or a missing bass line, and does not mind random triangle notes. Such errors are found by counting which notes find no channel, and by ear.
 - Helpful but left out: repeating the melody on a second, slightly detuned pulse. It scores higher in 83% of songs, but a synthesizer should play the notes in the file and not add voices of its own.
 - Useless or harmful: echo, vibrato, changing the duty during a note.
-- Not to be trusted: a low-pass filter raises the score in 99% of songs, but it does the same to Sound Canvas VA itself.
+- The judges like less treble in any music, so the score alone cannot set an equalizer (next section).
 - Tuning weights is nearly useless. CMA-ES and 16,000 clips with random weights on 403 songs gave at most 0.01.
+
+### Equalizer
+
+Sound files and foobar2000 get one filter: 8 dB less around 6 kHz (Q 0.7). `--no-equalizer`, or *Equalizer* in the window and in foobar2000, turns it off. It is not in ftm, nsf and nes files, which a console or an emulator plays.
+
+Pulses and saws are bright. With the same share of the whole, they have 5 to 7 dB more between 5 and 8 kHz than songs on Sound Canvas VA, and 10 to 15 dB more above 10 kHz. Each octave was raised and lowered by 4 dB: the score wants less at 5 and 10 kHz and a little more at 2.5 kHz.
+
+| Filter (43-55 songs) | Score | GroovaScore | Audiobox | TuneJury | the same on Sound Canvas VA |
+|---|---|---|---|---|---|
+| -8 dB at 6 kHz (315 songs) | +0.144 +-0.004 | +0.19 | +0.28 | -0.04 | +0.11 |
+| -12 dB at 6 kHz | +0.17 to +0.23 | +0.26 | +0.41 | -0.10 | +0.13 |
+| -20 dB at 6 kHz | +0.32 | +0.40 | +0.78 | -0.22 | +0.14 |
+| first-order low-pass at 4 kHz | +0.08 | +0.17 | +0.15 | -0.07 | +0.13 |
+
+The mean never stops growing, so it is not followed to the end. 8 dB takes away what the chip has too much of, and deeper cuts lose with TuneJury, the only judge that hears the whole band. Most of the gain is taste: the judges like the same cut on Sound Canvas VA, which does not need it.
+
+The judges work at different sample rates: GroovaScore at 24 kHz, Audiobox at 16 kHz and TuneJury at 48 kHz. Until this measurement all of them got songs rendered at 24 kHz. Now a song is rendered at 48 kHz, as it is played, and converted for each. The hi-hats were checked again that way: quieter ones are still worse (-0.040 +-0.012 at 13 dB less), and louder ones no better.
 
 ## Known limits
 
@@ -252,7 +269,7 @@ They need Python with numpy, scipy, matplotlib, mido, torch and mosqito, and BAS
 2. Build the component with Visual Studio and the [foobar2000 SDK](https://www.foobar2000.org/SDK) 2025-03-07: `powershell -File foobar2000/build.ps1 <SDK folder>`.
 3. Open `build/foobar2000/foo_nesvrc6.fb2k-component` in foobar2000 2.x (64-bit). A new component goes before foo_midi; the order is in *Preferences > Playback > Decoding*.
 
-The path and the options of the converter, such as `--no-vrc6`, are in *Preferences > Advanced > Decoding*.
+The path and the options of the converter, such as `--no-vrc6`, and the switch of the equalizer are in *Preferences > Advanced > Decoding*.
 
 ## License
 

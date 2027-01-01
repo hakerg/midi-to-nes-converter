@@ -1,5 +1,6 @@
 // Losowy strumien MIDI, bloki i czestotliwosci: plugin ma nie wyjsc poza tablice (asercje libstdc++),
 // nie wyprodukowac NaN i zamilknac po All Notes Off.
+#include "../src/export/Equalizer.h"
 #include "../src/plan/Planner.h"
 #include "../src/Synth.h"
 #include <cstdio>
@@ -773,10 +774,30 @@ static bool planOnlyChoosesNotes() {
     return level[0][0] > 0.0f && std::abs(level[0][0] - level[1][0]) < 0.1f && (level[1][1] == 0.0f || std::abs(level[0][1] - level[1][1]) < 0.1f);
 }
 
+// Equalizer scisza okolice 6 kHz tak samo przy kazdej czestotliwosci probkowania, a dolu nie rusza.
+static bool equalizerCutsTheEdge() {
+    const auto change = [](double rate, double hz) { // dB
+        std::vector<float> sound(static_cast<size_t>(rate));
+        for (size_t i = 0; i < sound.size(); i++) sound[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * hz * static_cast<double>(i) / rate));
+        equalize(sound, rate);
+        double power = 0.0;
+        for (size_t i = sound.size() / 2; i < sound.size(); i++) power += sound[i] * sound[i];
+        return 10.0 * std::log10(power / (static_cast<double>(sound.size() / 2) / 2.0));
+    };
+    bool ok = std::abs(change(8000, 1000)) < 0.01; // tu filtr sie nie miesci
+    for (const double rate : {22050.0, 44100.0, 48000.0, 192000.0}) ok &= std::abs(change(rate, 6000) + 8.0) < 0.1 && std::abs(change(rate, 400)) < 0.3;
+    for (const double hz : {3000.0, 11000.0}) ok &= std::abs(change(48000, hz) + 4.0) < 1.0;
+    return ok;
+}
+
 int main() {
     int failures = 0;
     if (fileOf({0, 0x90, 60, 90, 96, 0x80, 60, 0}, true).events.size() != 2) {
         std::puts("plik .rmi sie nie wczytuje");
+        failures++;
+    }
+    if (!equalizerCutsTheEdge()) {
+        std::puts("equalizer scisza nie to, co powinien");
         failures++;
     }
     if (!partKeepsWidth()) {

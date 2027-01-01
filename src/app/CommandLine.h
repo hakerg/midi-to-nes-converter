@@ -48,7 +48,7 @@ private:
             const std::string text = std::to_string(file.duration);
             out.assign(text.begin(), text.end());
         } else {
-            Take take(file, {.tickRate = static_cast<double>(s.hz), .vrc6 = s.vrc6, .detune = s.detune, .audioRate = s.sampleRate, .seconds = s.seconds, .progress = {}});
+            Take take(file, {.tickRate = static_cast<double>(s.hz), .vrc6 = s.vrc6, .detune = s.detune, .equalizer = s.equalizer, .audioRate = s.sampleRate, .seconds = s.seconds, .progress = {}});
             out = audio::wav(take.audio, s.sampleRate);
         }
         for (size_t at = 0; at < out.size();) {
@@ -90,6 +90,7 @@ Sound:
 
 wav, mp3, flac, ogg:
   --sample-rate HZ       default 44100
+  --no-equalizer         the bare sound of the chip, brighter and sharper
   --seconds N            only the beginning
 
 ftm:
@@ -164,6 +165,7 @@ For other programs, such as foobar2000 (the song comes in standard input):
             else if (a == L"--title") s.title = value();
             else if (a == L"--artist") s.artist = value();
             else if (a == L"--copyright") s.copyright = value();
+            else if (a == L"--no-equalizer") s.equalizer = false;
             else if (a == L"--sample-rate") s.sampleRate = whole(a, value(), 8000, 192000);
             else if (a == L"--seconds") s.seconds = parseSeconds(value());
             else if (a == L"--row") s.rowsPerBeat = rowsOf(value());

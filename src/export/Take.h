@@ -1,6 +1,7 @@
 #pragma once
 #include "../Synth.h"
 #include "../plan/Planner.h"
+#include "Equalizer.h"
 #include <array>
 #include <functional>
 #include <map>
@@ -16,6 +17,7 @@ struct TakeOptions {
     double tickRate = Arranger::TICK_RATE;
     bool vrc6 = true;
     bool detune = true;
+    bool equalizer = true;
     int audioRate = 0;        // 0 = bez dzwieku
     double seconds = 1e9;     // najwyzej tyle
     // Najwiecej roznych probek DPCM i ich bajtow. Gdy jest wiecej, utwor gra jeszcze raz z prostszym miksem.
@@ -53,6 +55,7 @@ struct Take {
             const auto [count, bytes] = samplesUsed();
             if (count <= o.mostSamples && bytes <= o.mostSampleBytes) break;
         }
+        if (o.equalizer) equalize(audio, o.audioRate);
         // Kazdy utwor tak glosno, jak sie da bez przesterowania: najglosniejsza chwila ma -1 dB.
         float peak = 0.0f;
         for (const float x : audio) peak = std::max(peak, std::abs(x));

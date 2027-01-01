@@ -8,11 +8,13 @@
 #undef min
 #undef max
 
-DECLARE_COMPONENT_VERSION("NES VRC6 MIDI player", "2.1", "Plays MIDI files through NesVrc6Export, as an NES with the VRC6 chip.")
+DECLARE_COMPONENT_VERSION("NES VRC6 MIDI player", "2.2", "Plays MIDI files through NesVrc6Export, as an NES with the VRC6 chip.")
 VALIDATE_COMPONENT_FILENAME("foo_nesvrc6.dll")
 
 static const GUID SETTING = {0x5f0c1b7f, 0x2d43, 0x4c19, {0x9a, 0x61, 0x3e, 0x8d, 0x27, 0xb4, 0x50, 0xc2}};
 static advconfig_string_factory converter("NES VRC6 MIDI player: converter and its options", "foo_nesvrc6.converter", SETTING, advconfig_branch::guid_branch_decoding, 0, "\"" CONVERTER "\"");
+static const GUID EQUALIZER = {0x1de3a9c4, 0x86f7, 0x4b02, {0xa5, 0x3c, 0x70, 0x1b, 0xe9, 0x42, 0xd8, 0x6f}};
+static advconfig_checkbox_factory equalizer("NES VRC6 MIDI player: equalizer", "foo_nesvrc6.equalizer", EQUALIZER, advconfig_branch::guid_branch_decoding, 1, true);
 
 // Podaje programowi utwor na wejscie i zwraca wszystko, co napisal. Najpierw program czyta caly utwor, dopiero potem pisze.
 static std::vector<uint8_t> convert(const std::vector<uint8_t>& song, const char* options, abort_callback& abort) {
@@ -80,7 +82,7 @@ public:
     t_filestats get_file_stats(abort_callback& abort) { return source->get_stats(abort); }
 
     void decode_initialize(unsigned, abort_callback& abort) {
-        sound = convert(song, ("--pipe --sample-rate " + std::to_string(RATE)).c_str(), abort);
+        sound = convert(song, ("--pipe --sample-rate " + std::to_string(RATE) + (equalizer ? "" : " --no-equalizer")).c_str(), abort);
         at = HEADER;
     }
     bool decode_run(audio_chunk& chunk, abort_callback&) {
