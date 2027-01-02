@@ -16,7 +16,6 @@ struct ScoreNote {
     size_t part = 0;
     float pitch = 0.0f;
     int above = 0;           // ktora z gory w akordzie swojej partii
-    long least = 0;          // takty: urwana wczesniej ledwie zdazy narosnac, wiec lepiej, zeby nie zaczynala
     long start = 0, end = 0; // takty: od uderzenia do puszczenia albo wybrzmienia
 };
 struct Part {
@@ -88,7 +87,7 @@ inline Score readScore(const MidiFile& file, double tickRate) {
                 if (first) score.parts.push_back({.program = n.program});
                 Part& p = score.parts[part->second];
                 p.notes++, p.pitch += n.pitch;
-                score.notes.push_back({n.id, part->second, n.pitch, 0, std::lround(2.0f * Program::attackTime(arranger->attackMs(n)) * tickRate), t, 0});
+                score.notes.push_back({n.id, part->second, n.pitch, 0, t, 0});
             }
             score.notes[at->second].end = t + 1;
         }

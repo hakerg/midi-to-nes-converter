@@ -15,7 +15,8 @@
 //   - najwieksza jest tam, gdzie lezy melodia, czyli przy C5. Bas ma tyle samo na kazdej wysokosci
 //   - druga z gory nuta akordu jest warta polowe pierwszej, trzecia jedna trzecia
 //   - echo, czyli ton, ktory inna partia zagrala do pol sekundy wczesniej, jest warte polowe: inaczej mogloby grac zamiast melodii
-//   - maleje z kwadratem zagranej czesci: nuta ucieta w polowie jest warta cwierc, wiec lepiej jej nie zaczynac, gdy inna zagra cala.
+//   - to iloczyn zagranej czesci nuty i zagranej czesci do nastepnej nuty tej linii. Nuta ucieta w polowie jest warta cwierc, wiec lepiej
+//     jej nie zaczynac, gdy inna zagra cala. Gdy przerywa ja dopiero nastepna nuta linii, jak w arpeggio z pedalem, traci tylko wybrzmienie
 //   - nuta linii, z ktorej w poblizu gra polowa, jest warta cwierc, wiec graja raczej cale linie niz strzepy wielu. Linia to jeden glos
 //     akordow partii: najwyzszy, drugi z gory i tak dalej
 // Glosnosc partii nie ma znaczenia. Plan szuka najwiekszej sumy wartosci.
@@ -31,7 +32,10 @@ public:
             const ScoreNote& n = score.notes[i];
             const double away = (n.pitch - MELODY) / NEAR;
             whole.push_back((isBassNote[i] ? 1.0 : (FAR + std::exp2(-away * away)) / (1.0 + n.above)) * std::sqrt(static_cast<double>(n.end - n.start)) * (isEcho(i) ? 0.5 : 1.0));
+            next.push_back(n.end);
         }
+        for (const auto& [line, notes] : score.lines)
+            for (size_t k = 1; k < notes.size(); k++) next[notes[k - 1]] = std::min(next[notes[k - 1]], score.notes[notes[k]].start);
     }
 
     Plan run() {
@@ -40,7 +44,6 @@ public:
             weighLines();
         }
         beam = 24;
-        silenceScraps();
         do {
             for (const Wave w : WAVES) schedule(w);
             weighLines();
@@ -55,11 +58,12 @@ private:
     static constexpr double LOW = 57.0;                 // srednia wysokosc partii. Wyzej gra melodie takze instrument basowy
     static constexpr double FOREIGN = 0.8;              // wartosc partii na innej fali niz jej wlasna
     static constexpr double NEARBY = 20.0;              // s: tyle linii w obie strony decyduje, czy gra
-    static constexpr double SCRAP = 0.5;                // linia, z ktorej gralaby mniejsza czesc, milczy cala
+    static constexpr double SCRAP = 0.5;                // linia, z ktorej gralaby mniejsza czesc, milczy cala. Tak samo jej kolejne nuty
 
     const Score& score;
     const bool vrc6;
     std::vector<double> whole;  // wartosc calej nuty
+    std::vector<long> next;     // koniec nuty albo poczatek nastepnej nuty tej samej linii, jesli jest wczesniej
     std::vector<bool> low;      // partie, ktore moga grac na trojkacie: basy, a gdy ich nie ma, najnizsza
     std::vector<Wave> wave;     // jedyna fala partii: zmiany barwy slychac
     std::vector<double> weight; // kwadrat czesci linii, ktora gra w poblizu nuty; 0 = nuta milczy
@@ -110,31 +114,36 @@ private:
         return w == own ? 1.0 : FOREIGN;
     }
 
+    static double part(long start, long to, long end) { return static_cast<double>(std::min(to, end) - start) / static_cast<double>(end - start); }
+    double heard(size_t i, long to) const { return part(score.notes[i].start, to, next[i]); } // jaka czesc nuty slychac przed nastepna nuta linii
+    double plays(size_t i, long to) const { return part(score.notes[i].start, to, score.notes[i].end) * heard(i, to); }
     double value(size_t i, long to) const {
-        const ScoreNote& n = score.notes[i];
-        const double part = static_cast<double>(std::min(to, n.end) - n.start) / static_cast<double>(n.end - n.start);
-        return whole[i] * weight[i] * suits(n.part, wave[n.part]) * part * part;
+        const size_t p = score.notes[i].part;
+        return whole[i] * weight[i] * suits(p, wave[p]) * plays(i, to);
     }
-    bool silenceScraps() { // czy jakas linia wlasnie zamilkla; inne dostaja jej miejsce
+    // Czy cos wlasnie zamilklo; inne linie dostaja jego miejsce. Jedna ucieta nuta gra dalej: bez niej melodia mialaby dziure.
+    bool silenceScraps() {
         bool any = false;
         for (double& w : weight)
             if (w > 0.0 && w < SCRAP * SCRAP) w = 0.0, any = true;
+        const auto silence = [&](size_t i) { if (weight[i] > 0.0 && heard(i, stop[i]) > 0.0) weight[i] = 0.0, any = true; };
+        for (const auto& [line, notes] : score.lines)
+            for (size_t k = 1; k < notes.size(); k++)
+                if (heard(notes[k - 1], stop[notes[k - 1]]) < SCRAP && heard(notes[k], stop[notes[k]]) < SCRAP) silence(notes[k - 1]), silence(notes[k]);
         return any;
     }
     void weighLines() {
         const long nearby = std::lround(NEARBY * score.tickRate);
         for (const auto& [line, notes] : score.lines) {
-            double plays = 0.0, all = 0.0;
+            double played = 0.0, all = 0.0;
             const auto add = [&](size_t i, double sign) {
-                const ScoreNote& n = score.notes[i];
-                const double x = static_cast<double>(stop[i] - n.start) / static_cast<double>(n.end - n.start);
-                plays += sign * whole[i] * x * x, all += sign * whole[i];
+                played += sign * whole[i] * plays(i, stop[i]), all += sign * whole[i];
             };
             size_t from = 0, to = 0;
             for (const size_t i : notes) {
                 for (; to < notes.size() && score.notes[notes[to]].start <= score.notes[i].start + nearby; to++) add(notes[to], 1.0);
                 for (; score.notes[notes[from]].start < score.notes[i].start - nearby; from++) add(notes[from], -1.0);
-                const double share = std::max(0.01, plays / all);
+                const double share = std::max(0.01, played / all);
                 if (weight[i] > 0.0) weight[i] = share * share;
             }
         }
@@ -198,10 +207,8 @@ private:
         const double sum = history[s].value;
         for (size_t t = times.size(); t-- > 0; s = history[s].from)
             for (const int i : history[s].held)
-                if (const size_t k = static_cast<size_t>(i); i >= 0 && stop[k] == score.notes[k].start) {
-                    const ScoreNote& n = score.notes[k];
-                    if (const long to = t + 1 < times.size() ? std::min(n.end, times[t + 1]) : n.end; to == n.end || to >= n.start + n.least) stop[k] = to;
-                }
+                if (const size_t n = static_cast<size_t>(i); i >= 0 && stop[n] == score.notes[n].start)
+                    stop[n] = t + 1 < times.size() ? std::min(score.notes[n].end, times[t + 1]) : score.notes[n].end;
         return sum;
     }
 
