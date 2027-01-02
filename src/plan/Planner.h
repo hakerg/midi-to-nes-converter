@@ -16,7 +16,8 @@
 //   - druga z gory nuta akordu jest warta polowe pierwszej, trzecia jedna trzecia
 //   - echo, czyli ton, ktory inna partia zagrala do pol sekundy wczesniej, jest warte polowe: inaczej mogloby grac zamiast melodii
 //   - to iloczyn zagranej czesci nuty i zagranej czesci do nastepnej nuty tej linii. Nuta ucieta w polowie jest warta cwierc, wiec lepiej
-//     jej nie zaczynac, gdy inna zagra cala. Gdy przerywa ja dopiero nastepna nuta linii, jak w arpeggio z pedalem, traci tylko wybrzmienie
+//     jej nie zaczynac, gdy inna zagra cala. Gdy przerywa ja dopiero nastepna nuta linii, jak w arpeggio z pedalem, traci tylko wybrzmienie.
+//     Nizsza nuta jej nie konczy: to akompaniament pod trzymana melodia
 //   - nuta linii, z ktorej w poblizu gra polowa, jest warta cwierc, wiec graja raczej cale linie niz strzepy wielu. Linia to jeden glos
 //     akordow partii: najwyzszy, drugi z gory i tak dalej
 // Glosnosc partii nie ma znaczenia. Plan szuka najwiekszej sumy wartosci.
@@ -35,7 +36,9 @@ public:
             next.push_back(n.end);
         }
         for (const auto& [line, notes] : score.lines)
-            for (size_t k = 1; k < notes.size(); k++) next[notes[k - 1]] = std::min(next[notes[k - 1]], score.notes[notes[k]].start);
+            for (auto i = notes.begin(); i != notes.end(); ++i)
+                if (const auto o = std::find_if(i + 1, notes.end(), [&](size_t k) { return score.notes[k].pitch >= score.notes[*i].pitch; }); o != notes.end())
+                    next[*i] = std::min(next[*i], score.notes[*o].start);
     }
 
     Plan run() {
@@ -63,7 +66,7 @@ private:
     const Score& score;
     const bool vrc6;
     std::vector<double> whole;  // wartosc calej nuty
-    std::vector<long> next;     // koniec nuty albo poczatek nastepnej nuty tej samej linii, jesli jest wczesniej
+    std::vector<long> next;     // koniec nuty albo poczatek nastepnej nie nizszej nuty tej samej linii, jesli jest wczesniej
     std::vector<bool> low;      // partie, ktore moga grac na trojkacie: basy, a gdy ich nie ma, najnizsza
     std::vector<Wave> wave;     // jedyna fala partii: zmiany barwy slychac
     std::vector<double> weight; // kwadrat czesci linii, ktora gra w poblizu nuty; 0 = nuta milczy
