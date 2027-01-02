@@ -14,6 +14,7 @@
 //   - rosnie z pierwiastkiem czasu, przez ktory nuta brzmi
 //   - najwieksza jest tam, gdzie lezy melodia, czyli przy C5. Bas ma tyle samo na kazdej wysokosci
 //   - druga z gory nuta akordu jest warta polowe pierwszej, trzecia jedna trzecia
+//   - echo, czyli ton, ktory inna partia zagrala do pol sekundy wczesniej, jest warte polowe: inaczej mogloby grac zamiast melodii
 //   - maleje z kwadratem zagranej czesci: nuta ucieta w polowie jest warta cwierc, wiec lepiej jej nie zaczynac, gdy inna zagra cala.
 //   - nuta linii, z ktorej w poblizu gra polowa, jest warta cwierc, wiec graja raczej cale linie niz strzepy wielu. Linia to jeden glos
 //     akordow partii: najwyzszy, drugi z gory i tak dalej
@@ -29,7 +30,7 @@ public:
         for (size_t i = 0; i < score.notes.size(); i++) {
             const ScoreNote& n = score.notes[i];
             const double away = (n.pitch - MELODY) / NEAR;
-            whole.push_back((isBassNote[i] ? 1.0 : (FAR + std::exp2(-away * away)) / (1.0 + n.above)) * std::sqrt(static_cast<double>(n.end - n.start)));
+            whole.push_back((isBassNote[i] ? 1.0 : (FAR + std::exp2(-away * away)) / (1.0 + n.above)) * std::sqrt(static_cast<double>(n.end - n.start)) * (isEcho(i) ? 0.5 : 1.0));
         }
     }
 
@@ -93,6 +94,13 @@ private:
             else if (const size_t n = *std::ranges::min_element(now, {}, pitch); pitch(n) <= LOW && rests(score.notes[n])) bass[n] = true;
         }
         return bass;
+    }
+
+    bool isEcho(size_t i) const {
+        const ScoreNote& n = score.notes[i];
+        for (size_t k = i; k-- > 0 && score.notes[k].start >= n.start - score.tickRate / 2;)
+            if (const ScoreNote& o = score.notes[k]; o.part != n.part && o.start < n.start - score.chord && std::abs(o.pitch - n.pitch) < 0.5f) return true;
+        return false;
     }
 
     size_t room(Wave w) const { return w == Wave::Pulse ? (vrc6 ? 4 : 2) : w == Wave::Saw ? vrc6 : 1; }

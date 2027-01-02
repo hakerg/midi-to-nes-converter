@@ -68,6 +68,7 @@ Nothing is decided in real time. `readScore` (`src/plan/Score.h`) runs the song 
 - It grows with the square root of the time the note sounds.
 - It is highest where melodies lie, at C5, and falls to half 9 semitones away. The bass is worth as much as C5 at any pitch.
 - The second note of a chord from the top is worth half of the first, the third a third.
+- An echo, a tone that another part started up to half a second earlier, is worth half.
 - It falls with the square of the part that is played: a note cut in the middle keeps a quarter. So a note that would be cut soon is better not started.
 - A note of a line that plays only half within 20 s before and after it is worth a quarter too. So whole lines play instead of scraps of many. A line is one voice of the chords of a part: the top notes, the second ones from the top, and so on. A line of which less than half would play there is silent and the others get its place, until no such line is left.
 - The loudness of a part does not matter, and neither does the velocity of a note. They only set how loud it plays.
@@ -107,6 +108,10 @@ More melody notes are silent because the plan does not care which of two parts p
 The rule that whole lines play instead of scraps used to look at the whole song at once, so a part that played well in one place kept its scraps in another. In *Golden Hymn* from *Hollow Song of Birds*, with 15 melodic parts at a time, the trumpet lost up to half of its theme and every tenth note of two guitars came through. Looking 20 s around each note, and leaving out a line that would be mostly holes, scores +0.005 +-0.002 on 1126 songs not used for the choice. Stretches of 5 s in which something, but less than 30%, of a line plays went down from 6.1% to 2.4% (in that song from 10.5% to 3.6%); stretches in which a line is silent went up from 8.3% to 14.6%.
 
 A line was a whole part at first. In *Chaos King* from *Deltarune*, between 2:18 and 2:28, a power chord of the guitar came through in 7 of 36 strokes, because the part played more a few seconds later. Now every voice of its chords counts apart, and the plan is made again after scraps are silenced: +0.010 +-0.004 on 1126 songs not used for the choice. All or nothing is too strict: a line that must play 80% of its notes costs 0.03 for voices and 0.10 for whole parts.
+
+In *Field of Hopes and Dreams* from *Deltarune*, at 1:40, the melody was silent and its echo played, 8 dB quieter and 0.12 s late: the same notes were worth the same. An echo worth half scores +0.006 +-0.003 on the same 1126 songs. Preferring louder parts instead also brought the melody back, but the score fell the more, the stronger it was (-0.001 to -0.011).
+
+A part is not split after a long rest, although it may come back with another melody. Splitting at every rest of 8 s costs 0.011 +-0.004. Splitting only when the mean pitch differs by an octave gives +0.002 +-0.002, too little for two more constants.
 
 Which waveform suits which pitch was measured by moving random parts to other waveforms (4,800 moves). The triangle is better than a pulse below about E3 (+0.23 +-0.07 for a part between E2 and E3) and worse above (-0.15 +-0.05 up to E4); the saw is as good as a pulse at every pitch. Rules made from this (the triangle for every part below F#3, the saw without a penalty) looked better on the first sets, up to +0.02, and gave nothing on new ones. One pool of six channels for all notes, with waveforms chosen afterwards, scored -0.05 +-0.02.
 
