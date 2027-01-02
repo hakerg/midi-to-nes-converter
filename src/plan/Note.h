@@ -30,8 +30,7 @@ struct Note {
     float detuneTo = 0.0f; // centy, dokad plynnie zmierza
     int detuneSide = 0;    // 0 = stroi, 1 = wyzej, -1 = nizej
     float steady = 0.0f;   // `pitch` bez vibrato
-    float level = 0.0f;    // dB: velocity, volume, expression i typowa glosnosc instrumentu
-    float excess = 0.0f;   // o ile fonow za glosno zagralby te nute trojkat, ktory nie ma regulacji glosnosci
+    float level = 0.0f;    // dB: velocity, volume i expression
     float envelope = 0.0f; // dB
     float amplitude = 0.0f; // docelowa glosnosc na kanale NES, 0..1
 

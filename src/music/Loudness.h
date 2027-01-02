@@ -29,10 +29,6 @@ inline float at(const LoudnessCurve& curve, float key) {
 
 inline size_t indexOf(const Program& p) { return static_cast<size_t>(&p - PROGRAM_TABLE.data()); }
 
-// Ile instrument dodaje do waznosci partii, dB. Celowo nie zalezy od granej nuty: linia, ktora idzie w dol, nie moze
-// przez to tracic kanalu.
-inline float importance(const Program& p) { return PROGRAM_IMPORTANCE[indexOf(p)]; }
-
 inline const LoudnessCurve& curveOf(Wave wave, int duty) {
     return WAVE_LOUDNESS[wave == Wave::Triangle ? 4 : wave == Wave::Saw ? 3 : duty >= 6 ? 2 : duty >= 3 ? 1 : 0];
 }
@@ -71,12 +67,7 @@ inline float bassShift(const Program& p) {
     return (i >= 32 && i <= 39) || i == 43 || i == 58 || i == 87 ? 12.0f : 0.0f;
 }
 
-// O ile fonow trojkat zagra glosniej, niz nuta ma brzmiec: zawsze gra na pelnej glosnosci. `midiDb`: 0 = wszystko na 127.
-inline float triangleExcess(const Program& p, float key, float midiDb) {
-    return at(WAVE_LOUDNESS[4], key + bassShift(p)) - at(PROGRAM_LOUDNESS[indexOf(p)], key) - (midiDb - MEASURED);
-}
-
-// Ile z tego jeszcze nie razi. Bas na trojkacie to zwykle brzmienie NES i nawet za glosny jest lepszy niz na pile.
-inline float triangleTolerance(const Program& p, float key) { return p.wave == Wave::Triangle && key < 55.0f ? 14.0f : 6.0f; }
+// Ile fonow ma nuta w Sound Canvas VA. `midiDb`: 0 = wszystko na 127.
+inline float phons(const Program& p, float key, float midiDb) { return at(PROGRAM_LOUDNESS[indexOf(p)], key) + midiDb - MEASURED; }
 
 } // namespace loudness

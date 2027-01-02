@@ -16,8 +16,6 @@ struct Program {
     float decay2;      // dB/s za kolanem, 0 = podtrzymanie
     float releaseRate; // dB/s po puszczeniu klawisza
 
-    bool sustains() const { return decay2 <= 8.0f && kneeDb > -9.0f; } // syntezatory opadaja o kilka dB, fortepian o kilkadziesiat
-
     static float attackTime(float ms) { return ms * 0.002f; } // s, do pelnej glosnosci
     // Narastanie amplitudy 0..1 po `t` sekundach.
     static float attack(float t, float ms) { return ms <= 0.0f ? 1.0f : std::min(1.0f, t / attackTime(ms)); }

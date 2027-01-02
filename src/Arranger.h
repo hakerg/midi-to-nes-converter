@@ -153,10 +153,8 @@ public:
             const auto rounded = [](double x, int unit) { return static_cast<int>(std::lround(x / unit)) * unit; };
             // Ciche uderzenia graja na najnizszym poziomie zamiast znikac, a milcza dopiero, gdy byloby to o wiele za glosno.
             if (amplitude < 0.01f) continue; // -40 dB
-            // Kazda probka gra tylko tak cicho, zeby bylo ja slychac ponad szumem DPCM. Druga warstwa, ktora musialaby grac ciszej, milczy: uderzenie slychac na szumie.
-            const int wanted = rounded(loudness::decibels(amplitude), detail.decibels), quietest = s.sound->sample->quietest;
-            if (s.sound->trim < 0.0f && wanted < quietest) continue;
-            const int decibels = std::max(wanted, quietest);
+            // Kazda probka gra tylko tak cicho, zeby bylo ja slychac ponad szumem DPCM.
+            const int decibels = std::max(rounded(loudness::decibels(amplitude), detail.decibels), s.sound->sample->quietest);
             const dpcm::Layer layer{s.sound->sample, static_cast<int>(std::lround(s.sound->semitones * 100.0f)), decibels,
                                     rounded(std::max(0.0, now - s.start) * 1000.0, detail.milliseconds)};
             if (now - s.start < step / 2 || layer.peak() >= detail.quietestTail) mix.push_back(layer);
@@ -203,7 +201,6 @@ private:
         Note n{.id = id, .channel = ch, .key = key, .velocity = velocity, .program = &program, .start = time, .effect = std::move(sound)};
         n.pitch = static_cast<float>(key) + c.pitchOffset();
         n.glide = glide;
-        setLevel(n, c, midi.masterVolume);
         notes.push_back(n);
     }
 
@@ -269,11 +266,6 @@ private:
         }
     }
 
-    static void setLevel(Note& n, const MidiChannel& c, float masterVolume) {
-        const float midi = loudness::midiDb(n.velocity, c, masterVolume);
-        n.level = midi + loudness::importance(*n.program);
-        n.excess = loudness::triangleExcess(*n.program, static_cast<float>(n.key), midi);
-    }
     // Krzywa GM: kwadrat velocity, volume i expression, tak samo jak w Sound Canvas VA.
     static float midiGain(int velocity, const MidiChannel& c, float masterVolume) {
         const float x = static_cast<float>(velocity) / 100.0f * static_cast<float>(c.volume) / 100.0f * static_cast<float>(c.expression) / 127.0f * masterVolume;
@@ -283,7 +275,7 @@ private:
         for (Note& n : notes) {
             const MidiChannel& c = midi.channels[static_cast<size_t>(n.channel)];
             const float age = n.age(time);
-            setLevel(n, c, midi.masterVolume);
+            n.level = loudness::midiDb(n.velocity, c, midi.masterVolume);
             n.pitch = n.steady = static_cast<float>(n.key) + c.pitchOffset();
             if (n.effect) {
                 playEffect(n, c);
@@ -357,8 +349,8 @@ private:
     static constexpr float RETUNE = 50.0f;    // centy na sekunde
     std::vector<std::pair<int, float>> tuned; // nuty, dla ktorych ustalono odstrojenie, i ich wysokosci
     bool isTuned(const Note& n) const { return std::ranges::find(tuned, n.id, &std::pair<int, float>::first) != tuned.end(); }
-    static float loudnessNow(const Note& n) { // dB; trojkat gra zawsze na pelnej glosnosci
-        return n.voice == TRIANGLE ? n.level + std::max(0.0f, n.excess) : n.level + n.envelope;
+    static float loudnessNow(const Note& n) { // fony; trojkat gra zawsze na pelnej glosnosci
+        return n.voice == TRIANGLE ? loudness::at(WAVE_LOUDNESS[4], n.steady + static_cast<float>(n.shift)) : loudness::phons(*n.program, n.steady, n.level) + n.envelope;
     }
 
     void updateDetune() {

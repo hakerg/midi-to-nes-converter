@@ -1,5 +1,5 @@
 """Generuje src/music/LoudnessTable.h: o ile sciszyc kazdy instrument, zeby proporcje w sonach byly jak w Sound Canvas VA.
-Uzycie: gen_loudness.py <scva.json> <nes.json> <src/music> <usage.json>   (pomiary z measure_loudness.py, usage z usage.py)
+Uzycie: gen_loudness.py <scva.json> <nes.json> <src/music>   (pomiary z measure_loudness.py)
 Zamiast <nes.json> mozna podac '-': korekty zostaja, odswieza sie tylko reszta. Pomiary z --drums zmieniaja tylko perkusje.
 Pomiar `nes` moze pochodzic z konwertera z dowolna wczesniejsza tablica: korekta dodaje sie do niej, wiec 2-3 powtorzenia
 usuwaja bledy z zaokraglen glosnosci do 15 stopni. Bez tablicy w src/music zaczyna od zera."""
@@ -13,7 +13,7 @@ OFFSET = 0.0
 # Uderzenie ma miec tyle fonow, ile w SCVA, ale najwyzej o tyle dB wyzszy poziom K: czysty niski dzwiek ma malo fonow, wiec bez tego
 # ograniczenia zagluszalby utwor sama energia.
 SPARE = 3.0
-ref, nes, out, usage = json.load(open(sys.argv[1])), {} if sys.argv[2] == '-' else json.load(open(sys.argv[2])), sys.argv[3], json.load(open(sys.argv[4]))
+ref, nes, out = json.load(open(sys.argv[1])), {} if sys.argv[2] == '-' else json.load(open(sys.argv[2])), sys.argv[3]
 table = re.findall(r'\{Wave::(\w+), (\d)', open(out + '/ProgramTable.h', encoding='utf-8').read()); path = out + '/LoudnessTable.h'
 old = {}
 if os.path.exists(path):
@@ -38,10 +38,6 @@ drum = np.array(old['DRUM_GAIN'] if len(old.get('DRUM_GAIN', ())) == len(KITS) e
 errors = {k: np.minimum(*(np.array(ref[a + str(128 + k)]) - np.array(nes[a + str(128 + k)]) + more for a, more in (('', 0), ('K', SPARE)))) for k in KITS} if nes else {}
 if nes: drum += [errors[k] for k in KITS]
 loud = np.clip(S, np.median(S[:, 1:7], 1)[:, None] - 12, None)
-# Waznosc: o ile instrument jest glosniejszy od przecietnego na tej samej wysokosci, tam, gdzie zwykle gra. Dzieki temu
-# niski bas, cichy w fonach tylko dlatego, ze jest niski, nie traci na waznosci.
-typical = np.median(S[:120], 0)
-weight = np.ravel(old['PROGRAM_IMPORTANCE']) if '0' not in ref else np.clip([np.mean([np.interp(k, KEYS, S[p] - typical) for k in usage[str(p)]['keys'][1:4]]) for p in range(128)], -5, 5)
 row = lambda v: '    {' + ', '.join('%.1ff' % x for x in v) + '},'
 with open(path, 'w', encoding='utf-8', newline='\n') as f:
     f.write('#pragma once\n// Plik generowany: tools/py/gen_loudness.py. Nie edytowac recznie.\n#include <array>\n\n'
@@ -49,7 +45,6 @@ with open(path, 'w', encoding='utf-8', newline='\n') as f:
     for name, note, rows in (('PROGRAM_LOUDNESS', 'glosnosc instrumentu w Sound Canvas VA, fony (velocity i volume 100)', loud),
                              ('PROGRAM_GAIN', 'korekta dB na wlasnej fali instrumentu', gain)):
         f.write('// %s\ninline constexpr std::array<LoudnessCurve, 128> %s = {{\n%s\n}};\n\n' % (note, name, '\n'.join(row(r) + ' // %d' % i for i, r in enumerate(rows))))
-    f.write('// waznosc instrumentu, dB: glosnosc wobec przecietnego na tych samych wysokosciach\ninline constexpr std::array<float, 128> PROGRAM_IMPORTANCE = {{\n%s\n}};\n\n' % '\n'.join('    ' + ' '.join('%.1ff,' % x for x in weight[i:i + 16]) for i in range(0, 128, 16)))
     f.write('// glosnosc fal ukladu bez korekty, fony: pulse 1/8, 1/4, 1/2, pila, trojkat\ninline constexpr std::array<LoudnessCurve, 5> WAVE_LOUDNESS = {{\n%s\n}};\n\n' % '\n'.join(map(row, waves)))
     f.write('// korekta dB uderzen; wiersze jak drums::Kit, klawisze 27..87\ninline constexpr std::array<std::array<float, 61>, %d> DRUM_GAIN = {{\n%s\n}};\n' % (len(KITS), '\n'.join(map(row, np.clip(drum, -22, 6)))))
 use = [p for p in range(120) if table[p][0] in ('Pulse', 'Saw')]

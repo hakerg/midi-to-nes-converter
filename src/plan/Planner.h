@@ -294,7 +294,6 @@ private:
     }
 
     Plan assign() const {
-        constexpr float DEEP = 57.0f; // ponizej lepszy jest pulse VRC6: siega oktawe nizej i ma dokladniejszy strojnik
         const std::vector<int> width = chooseWidths();
         Plan plan{.isMt32 = score.isMt32, .notes = {}};
         std::array<long, MELODIC_VOICES> busy{}; // do kiedy
@@ -304,7 +303,7 @@ private:
             const float octave = loudness::bassShift(*score.parts[n.part].program), pitch = n.pitch + octave;
             int voice = wave[n.part] == Wave::Saw ? SAW : TRIANGLE;
             if (wave[n.part] == Wave::Pulse) {
-                const bool needsVrc6 = vrc6 && (width[n.part] == FULL_QUARTER || width[n.part] == FULL_HALF || pitch < DEEP);
+                const bool needsVrc6 = vrc6 && (width[n.part] == FULL_QUARTER || width[n.part] == FULL_HALF || pitch < lowest(PULSE1)); // VRC6 siega oktawe nizej
                 const std::array order = needsVrc6 ? std::array{VRC_PULSE1, VRC_PULSE2, PULSE1, PULSE2} : std::array{PULSE1, PULSE2, VRC_PULSE1, VRC_PULSE2};
                 voice = *std::ranges::find_if(order, [&](int v) { return busy[static_cast<size_t>(v)] <= n.start; });
             }
