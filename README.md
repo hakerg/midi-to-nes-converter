@@ -69,7 +69,7 @@ Nothing is decided in real time. `readScore` (`src/plan/Score.h`) runs the song 
 - It is highest where melodies lie, at C5, and falls to half 9 semitones away. The bass is worth as much as C5 at any pitch.
 - The second note of a chord from the top is worth half of the first, the third a third.
 - An echo, a tone that another part started up to half a second earlier, is worth half.
-- It falls with the square of the part that is played: a note cut in the middle keeps a quarter. So a note that would be cut soon is better not started.
+- It falls with the square of the part that is played: a note cut in the middle keeps a quarter. So a note that would be cut soon is better not started. One that would be cut before twice the time of its attack never starts, even when a channel is free.
 - A note of a line that plays only half within 20 s before and after it is worth a quarter too. So whole lines play instead of scraps of many. A line is one voice of the chords of a part: the top notes, the second ones from the top, and so on. A line of which less than half would play there is silent and the others get its place, until no such line is left.
 - The loudness of a part does not matter, and neither does the velocity of a note. They only set how loud it plays.
 
@@ -110,6 +110,8 @@ The rule that whole lines play instead of scraps used to look at the whole song 
 A line was a whole part at first. In *Chaos King* from *Deltarune*, between 2:18 and 2:28, a power chord of the guitar came through in 7 of 36 strokes, because the part played more a few seconds later. Now every voice of its chords counts apart, and the plan is made again after scraps are silenced: +0.010 +-0.004 on 1126 songs not used for the choice. All or nothing is too strict: a line that must play 80% of its notes costs 0.03 for voices and 0.10 for whole parts.
 
 In *Field of Hopes and Dreams* from *Deltarune*, at 1:40, the melody was silent and its echo played, 8 dB quieter and 0.12 s late: its notes are the same but ring a little longer, so they were worth 1% more. An echo worth half scores +0.006 +-0.003 on the same 1126 songs. Preferring louder parts instead also brought the melody back, but the score fell the more, the stronger it was (-0.001 to -0.011). With the loudness of a part taken from 20 s around each note, in dB or in phons, as a mean or a sum, a weak preference next to the echo rule changes nothing (-0.002 to +0.002 on about 600 songs), and in place of it scores 0.001 to 0.008 lower in all but one of the eight variants.
+
+At the start of *BIG SHOT* from *Deltarune*, strings meant to last 1.7 s were cut by a tremolo after 0.2 s, each time just as they had swelled: a free channel always took a note, however short a piece of it would play. The rule about the attack scores +0.0009 +-0.0010 on 2252 fragments, so it stays for the ear. Leaving out every note that would play less than a fifth of its length gives nothing (0.0000), less than half costs 0.001 to 0.002.
 
 A part is not split after a long rest, although it may come back with another melody. Splitting at every rest of 8 s costs 0.011 +-0.004. Splitting only when the mean pitch differs by an octave gives +0.002 +-0.002, too little for two more constants.
 

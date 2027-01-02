@@ -165,6 +165,7 @@ public:
         return mix;
     }
 
+    float attackMs(const Note& n) const { return midi.channels[static_cast<size_t>(n.channel)].attackMs(n.program->attackMs); }
     const DrumHit* noise() const { return noiseHit.sound ? &noiseHit : nullptr; } // co slychac na kanale szumu
 
 private:
@@ -401,11 +402,11 @@ private:
         const Wave wave = n.voice == TRIANGLE ? Wave::Triangle : n.voice == SAW ? Wave::Saw : Wave::Pulse;
         const double held = n.releaseTime >= 0.0 ? std::min(time, n.releaseTime) : time; // puszczony klawisz przerywa narastanie
         const float accent = 1.0f + ACCENT * std::max(0.0f, 1.0f - n.age(time) / ACCENT_TIME);
-        const float attackMs = c.attackMs(n.program->attackMs);
+        const float attackMs = this->attackMs(n);
         const float settled = std::clamp(SETTLE * (n.age(time) - Program::attackTime(attackMs)), 0.0f, SETTLED); // dopiero od pelnej glosnosci, inaczej pady by do niej nie doszly
         const float amplitude = TONES * midiGain(n.velocity, c, midi.masterVolume) * Program::attack(n.age(held) + DT, attackMs) * accent *
                                 std::pow(10.0f, (envelope - settled + loudness::gainDb(*n.program, wave, n.pitch, n.width, static_cast<float>(n.shift))) / 20.0f);
-        return std::min(amplitude, wave == Wave::Saw ? 1.4f : 1.0f); // pila ma zapas: 42 stopnie zamiast 30
+        return std::min(amplitude, wave == Wave::Saw ? 42.0f / 37.0f : 1.0f); // pila ma zapas: 42 stopnie zamiast 37
     }
 
     static float noiseGain(const MidiChannel& c, const DrumSound& s) {

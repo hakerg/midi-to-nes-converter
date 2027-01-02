@@ -198,8 +198,10 @@ private:
         const double sum = history[s].value;
         for (size_t t = times.size(); t-- > 0; s = history[s].from)
             for (const int i : history[s].held)
-                if (const size_t n = static_cast<size_t>(i); i >= 0 && stop[n] == score.notes[n].start)
-                    stop[n] = t + 1 < times.size() ? std::min(score.notes[n].end, times[t + 1]) : score.notes[n].end;
+                if (const size_t k = static_cast<size_t>(i); i >= 0 && stop[k] == score.notes[k].start) {
+                    const ScoreNote& n = score.notes[k];
+                    if (const long to = t + 1 < times.size() ? std::min(n.end, times[t + 1]) : n.end; to == n.end || to >= n.start + n.least) stop[k] = to;
+                }
         return sum;
     }
 
