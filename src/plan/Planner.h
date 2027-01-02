@@ -15,7 +15,8 @@
 //   - najwieksza jest tam, gdzie lezy melodia, czyli przy C5. Bas ma tyle samo na kazdej wysokosci
 //   - druga z gory nuta akordu jest warta polowe pierwszej, trzecia jedna trzecia
 //   - maleje z kwadratem zagranej czesci: nuta ucieta w polowie jest warta cwierc, wiec lepiej jej nie zaczynac, gdy inna zagra cala.
-//   - nuta linii, z ktorej w poblizu gra polowa, jest warta cwierc, wiec graja raczej cale linie niz strzepy wielu
+//   - nuta linii, z ktorej w poblizu gra polowa, jest warta cwierc, wiec graja raczej cale linie niz strzepy wielu. Linia to jeden glos
+//     akordow partii: najwyzszy, drugi z gory i tak dalej
 // Glosnosc partii nie ma znaczenia. Plan szuka najwiekszej sumy wartosci.
 // ============================================================================
 class Planner {
@@ -37,10 +38,12 @@ public:
             chooseWaves();
             weighLines();
         }
-        for (double& w : weight)
-            if (w < SCRAP * SCRAP) w = 0.0;
         beam = 24;
-        for (const Wave w : WAVES) schedule(w);
+        silenceScraps();
+        do {
+            for (const Wave w : WAVES) schedule(w);
+            weighLines();
+        } while (silenceScraps());
         return assign();
     }
 
@@ -51,7 +54,7 @@ private:
     static constexpr double LOW = 57.0;                 // srednia wysokosc partii. Wyzej gra melodie takze instrument basowy
     static constexpr double FOREIGN = 0.8;              // wartosc partii na innej fali niz jej wlasna
     static constexpr double NEARBY = 20.0;              // s: tyle linii w obie strony decyduje, czy gra
-    static constexpr double SCRAP = 0.4;                // linia, z ktorej gralaby mniejsza czesc, milczy cala
+    static constexpr double SCRAP = 0.5;                // linia, z ktorej gralaby mniejsza czesc, milczy cala
 
     const Score& score;
     const bool vrc6;
@@ -104,9 +107,15 @@ private:
         const double part = static_cast<double>(std::min(to, n.end) - n.start) / static_cast<double>(n.end - n.start);
         return whole[i] * weight[i] * suits(n.part, wave[n.part]) * part * part;
     }
+    bool silenceScraps() { // czy jakas linia wlasnie zamilkla; inne dostaja jej miejsce
+        bool any = false;
+        for (double& w : weight)
+            if (w > 0.0 && w < SCRAP * SCRAP) w = 0.0, any = true;
+        return any;
+    }
     void weighLines() {
         const long nearby = std::lround(NEARBY * score.tickRate);
-        for (const Part& p : score.parts) {
+        for (const auto& [line, notes] : score.lines) {
             double plays = 0.0, all = 0.0;
             const auto add = [&](size_t i, double sign) {
                 const ScoreNote& n = score.notes[i];
@@ -114,11 +123,11 @@ private:
                 plays += sign * whole[i] * x * x, all += sign * whole[i];
             };
             size_t from = 0, to = 0;
-            for (const size_t i : p.notes) {
-                for (; to < p.notes.size() && score.notes[p.notes[to]].start <= score.notes[i].start + nearby; to++) add(p.notes[to], 1.0);
-                for (; score.notes[p.notes[from]].start < score.notes[i].start - nearby; from++) add(p.notes[from], -1.0);
+            for (const size_t i : notes) {
+                for (; to < notes.size() && score.notes[notes[to]].start <= score.notes[i].start + nearby; to++) add(notes[to], 1.0);
+                for (; score.notes[notes[from]].start < score.notes[i].start - nearby; from++) add(notes[from], -1.0);
                 const double share = std::max(0.01, plays / all);
-                weight[i] = share * share;
+                if (weight[i] > 0.0) weight[i] = share * share;
             }
         }
     }

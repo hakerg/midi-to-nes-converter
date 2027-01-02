@@ -15,13 +15,13 @@ struct ScoreNote {
     int id = 0; // Note::id
     size_t part = 0;
     float pitch = 0.0f;
-    int above = 0;           // ile wyzszych nut tej partii brzmi, gdy ta wchodzi
+    int above = 0;           // ktora z gory w akordzie swojej partii
     long start = 0, end = 0; // takty: od uderzenia do puszczenia albo wybrzmienia
 };
 struct Part {
     const Program* program = nullptr;
-    std::vector<size_t> notes; // indeksy w Score::notes
-    double pitch = 0.0;        // srednia
+    int notes = 0;
+    double pitch = 0.0; // srednia
 };
 struct Score {
     bool isMt32 = false;
@@ -29,6 +29,7 @@ struct Score {
     long chord = 0; // takty: tak rozjezdzaja sie nuty jednego akordu
     std::vector<ScoreNote> notes; // wedlug poczatku
     std::vector<Part> parts;
+    std::map<std::pair<size_t, int>, std::vector<size_t>> lines; // glosy akordow partii (ktore z gory) jako indeksy nut
 };
 
 // Utwor na MT-32, ktory sam tego nie mowi: gra tylko na kanalach 2..10, nie wybiera GM, GS ani XG, a nuty ma tak niskie, jak basy MT-32,
@@ -83,15 +84,20 @@ inline Score readScore(const MidiFile& file, double tickRate) {
             const auto [at, fresh] = known.try_emplace(n.id, score.notes.size());
             if (fresh) {
                 const auto [part, first] = parts.try_emplace({n.channel, n.program}, score.parts.size());
-                if (first) score.parts.push_back({.program = n.program, .notes = {}});
+                if (first) score.parts.push_back({.program = n.program});
                 Part& p = score.parts[part->second];
-                p.notes.push_back(at->second), p.pitch += n.pitch;
-                const auto above = std::ranges::count_if(arranger->playing(), [&](const Note& o) { return sounds(o) && o.channel == n.channel && o.program == n.program && o.pitch > n.pitch; });
-                score.notes.push_back({n.id, part->second, n.pitch, static_cast<int>(above), t, 0});
+                p.notes++, p.pitch += n.pitch;
+                score.notes.push_back({n.id, part->second, n.pitch, 0, t, 0});
             }
             score.notes[at->second].end = t + 1;
         }
     }
-    for (Part& p : score.parts) p.pitch /= static_cast<double>(p.notes.size());
+    for (Part& p : score.parts) p.pitch /= p.notes;
+    for (size_t i = 0; i < score.notes.size(); i++) {
+        ScoreNote& a = score.notes[i];
+        for (size_t k = i + 1; k < score.notes.size() && score.notes[k].start <= a.start + score.chord; k++)
+            if (ScoreNote& b = score.notes[k]; b.part == a.part) (b.pitch > a.pitch ? a : b).above++;
+        score.lines[{a.part, a.above}].push_back(i);
+    }
     return score;
 }
